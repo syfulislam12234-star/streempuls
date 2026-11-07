@@ -96,7 +96,7 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
           .channel('system_settings_changes')
           .on(
             'postgres_changes',
-            { event: '*', schema: 'public', table: 'payment_gateway_settings', filter: 'id=eq.primary' },
+            { event: '*', schema: 'public', table: 'payment_gateway_settings', filter: 'key=eq.primary' },
             (payload) => {
               if (payload.eventType === 'DELETE') {
                 void apiClient.getPaymentSettings().then((settings) => {
@@ -104,7 +104,7 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
                 });
                 return;
               }
-              const row = payload.new as Partial<PaymentGatewaySettings> & { id?: string };
+              const row = payload.new as Partial<PaymentGatewaySettings> & { key?: string };
               setPaymentSettings((prev) => ({
                 ...prev,
                 ...Object.fromEntries([

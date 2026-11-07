@@ -1942,7 +1942,7 @@ async function readPaymentGatewaySettings(): Promise<any> {
   const row = await runAdminQuery(
     supabase!.from('payment_gateway_settings')
       .select(`${PAYMENT_GATEWAY_SETTING_COLUMNS.join(',')},updated_at`)
-      .eq('id', 'primary')
+      .eq('key', 'primary')
       .maybeSingle(),
     'read payment gateway columns',
   );
@@ -1959,7 +1959,7 @@ async function writePaymentGatewaySettings(settings: any, updatedBy?: string): P
   ]));
   const row = await runAdminQuery(
     supabase!.from('payment_gateway_settings').upsert({
-      id: 'primary',
+      key: 'primary',
       ...values,
       updated_at: new Date().toISOString(),
       ...(updatedBy ? { updated_by: updatedBy } : {}),

@@ -561,7 +561,7 @@ CREATE TABLE IF NOT EXISTS public.admin_settings (
 -- Payment destinations are individual columns so they can be managed and
 -- observed directly in the Supabase Table Editor and over Supabase Realtime.
 CREATE TABLE IF NOT EXISTS public.payment_gateway_settings (
-  id TEXT PRIMARY KEY DEFAULT 'primary',
+  key TEXT PRIMARY KEY DEFAULT 'primary',
   bkash_personal TEXT NOT NULL DEFAULT '01712-345678',
   bkash_merchant TEXT NOT NULL DEFAULT '01987-654321',
   nagad_personal TEXT NOT NULL DEFAULT '01812-345678',
@@ -573,10 +573,31 @@ CREATE TABLE IF NOT EXISTS public.payment_gateway_settings (
   updated_by TEXT REFERENCES public.profiles(id) ON DELETE SET NULL
 );
 
+-- Upgrade installations where the table was previously created with a
+-- numeric/bigint `id`; API lookups and realtime filters use this text key.
+ALTER TABLE public.payment_gateway_settings ADD COLUMN IF NOT EXISTS key TEXT;
+WITH missing_keys AS (
+  SELECT ctid, row_number() OVER (ORDER BY ctid) AS row_number
+  FROM public.payment_gateway_settings
+  WHERE key IS NULL
+)
+UPDATE public.payment_gateway_settings AS settings
+SET key = CASE
+  WHEN missing_keys.row_number = 1 THEN 'primary'
+  ELSE 'legacy-' || missing_keys.row_number::TEXT
+END
+FROM missing_keys
+WHERE settings.ctid = missing_keys.ctid;
+
+ALTER TABLE public.payment_gateway_settings ALTER COLUMN key SET DEFAULT 'primary';
+ALTER TABLE public.payment_gateway_settings ALTER COLUMN key SET NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS payment_gateway_settings_key_uidx
+  ON public.payment_gateway_settings(key);
+
 -- Migrate existing JSON-backed payment values once; rerunning this schema
 -- never overwrites later Table Editor or Admin Dashboard edits.
 INSERT INTO public.payment_gateway_settings (
-  id, bkash_personal, bkash_merchant, nagad_personal, nagad_merchant,
+  key, bkash_personal, bkash_merchant, nagad_personal, nagad_merchant,
   rocket_personal, rocket_merchant, whatsapp_number
 )
 SELECT
@@ -590,11 +611,11 @@ SELECT
   COALESCE(value->>'whatsapp_number', '+8801712345678')
 FROM public.admin_settings
 WHERE id = 'payment_gateways'
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT (key) DO NOTHING;
 
-INSERT INTO public.payment_gateway_settings (id)
+INSERT INTO public.payment_gateway_settings (key)
 VALUES ('primary')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT (key) DO NOTHING;
 
 ALTER TABLE public.payment_gateway_settings ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.payment_gateway_settings FROM anon, authenticated;

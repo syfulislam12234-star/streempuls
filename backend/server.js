@@ -86,7 +86,7 @@ async function fetchPaymentGatewaySettings() {
   const { data, error } = await supabase
     .from('payment_gateway_settings')
     .select('bkash_personal,bkash_merchant,nagad_personal,nagad_merchant,rocket_personal,rocket_merchant,whatsapp_number')
-    .eq('id', 'primary')
+    .eq('key', 'primary')
     .maybeSingle();
   if (error) throw error;
   return { ...defaultPaymentSettings, ...(data || {}) };
