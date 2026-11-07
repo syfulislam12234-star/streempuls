@@ -443,7 +443,7 @@ CREATE TRIGGER trg_referral_reward_applied
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.subscription_payment_requests (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   user_email TEXT NOT NULL,
   plan_tier VARCHAR(20) NOT NULL CHECK (plan_tier IN ('basic', 'pro', 'business')),
   amount_bdt INT NOT NULL,
@@ -459,7 +459,7 @@ CREATE TABLE IF NOT EXISTS public.subscription_payment_requests (
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW(),
   approved_at TIMESTAMPTZ,
-  approved_by UUID REFERENCES public.profiles(id)
+  approved_by TEXT REFERENCES public.profiles(id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_payment_requests_user ON public.subscription_payment_requests(user_id);
@@ -470,15 +470,114 @@ ALTER TABLE public.subscription_payment_requests ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "payment_requests_select_policy"
   ON public.subscription_payment_requests
-  FOR SELECT USING (auth.uid() = user_id OR auth.role() = 'service_role' OR public.is_admin(auth.uid()));
+  FOR SELECT USING (auth.uid()::text = user_id OR auth.role() = 'service_role' OR EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid()::text AND role = 'admin'));
 
 CREATE POLICY "payment_requests_insert_policy"
   ON public.subscription_payment_requests
-  FOR INSERT WITH CHECK (auth.uid() = user_id OR auth.role() = 'service_role');
+  FOR INSERT WITH CHECK (auth.uid()::text = user_id OR auth.role() = 'service_role');
 
 CREATE POLICY "payment_requests_autonomous_update_policy"
   ON public.subscription_payment_requests
-  FOR UPDATE USING (auth.role() = 'service_role' OR auth.uid() = user_id OR public.is_admin(auth.uid()));
+  FOR UPDATE USING (auth.role() = 'service_role' OR auth.uid()::text = user_id OR EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid()::text AND role = 'admin'));
+
+-- Supabase-backed system and admin-managed application configuration.
+CREATE TABLE IF NOT EXISTS public.system_settings (
+  id VARCHAR(64) PRIMARY KEY DEFAULT 'primary_cluster',
+  cluster_name VARCHAR(100) NOT NULL DEFAULT 'StreamPulse Cluster',
+  cluster_mode VARCHAR(32) NOT NULL DEFAULT 'production',
+  worker_concurrency INTEGER NOT NULL DEFAULT 16,
+  max_global_streams INTEGER NOT NULL DEFAULT 120,
+  bullmq_job_timeout_ms INTEGER NOT NULL DEFAULT 60000,
+  bullmq_rate_limit_max INTEGER NOT NULL DEFAULT 25,
+  bullmq_rate_limit_duration_ms INTEGER NOT NULL DEFAULT 1000,
+  redis_cache_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  redis_cache_ttl_seconds INTEGER NOT NULL DEFAULT 300,
+  redis_metrics_sync_interval_ms INTEGER NOT NULL DEFAULT 5000,
+  heartbeat_timeout_seconds INTEGER NOT NULL DEFAULT 25,
+  auto_failover_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  enforce_direct_copy_mode BOOLEAN NOT NULL DEFAULT TRUE,
+  supabase_storage_bucket VARCHAR(128) NOT NULL DEFAULT 'stream-assets',
+  supabase_storage_public_url TEXT,
+  storage_signed_url_expiry_seconds INTEGER NOT NULL DEFAULT 86400,
+  last_scaled_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_by TEXT REFERENCES public.profiles(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO public.system_settings (id) VALUES ('primary_cluster') ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS public.admin_settings (
+  id TEXT PRIMARY KEY,
+  value JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_by TEXT REFERENCES public.profiles(id) ON DELETE SET NULL
+);
+
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS referral_code VARCHAR(30),
+  ADD COLUMN IF NOT EXISTS referred_by_code VARCHAR(30),
+  ADD COLUMN IF NOT EXISTS reward_credits_bdt NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS trial_days_bonus INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS auth_token_hash TEXT,
+  ADD COLUMN IF NOT EXISTS password_hash TEXT,
+  ADD COLUMN IF NOT EXISTS password_salt TEXT;
+
+CREATE TABLE IF NOT EXISTS public.creator_promo_codes (
+  id TEXT PRIMARY KEY,
+  code VARCHAR(50) UNIQUE NOT NULL,
+  creator_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  creator_email TEXT NOT NULL,
+  creator_name TEXT,
+  creator_tier VARCHAR(20) NOT NULL,
+  discount_percent NUMERIC(5, 2) NOT NULL,
+  reward_bdt_per_use NUMERIC(10, 2) NOT NULL,
+  usage_count INTEGER NOT NULL DEFAULT 0,
+  max_uses INTEGER NOT NULL DEFAULT 500,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  total_earned_bdt NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  referral_link TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_used_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS public.withdrawal_requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  user_email TEXT NOT NULL,
+  user_name TEXT,
+  amount_bdt NUMERIC(12, 2) NOT NULL CHECK (amount_bdt > 0),
+  payment_method VARCHAR(20) NOT NULL CHECK (payment_method IN ('bkash', 'nagad', 'rocket', 'bank')),
+  account_type VARCHAR(20),
+  account_number TEXT NOT NULL,
+  account_name TEXT,
+  bank_name TEXT,
+  branch_name TEXT,
+  routing_number TEXT,
+  status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  notes TEXT,
+  rejection_reason TEXT,
+  trx_id TEXT,
+  processed_by TEXT,
+  approved_by TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  processed_at TIMESTAMPTZ,
+  approved_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_withdrawal_requests_status_created ON public.withdrawal_requests(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_withdrawal_requests_user_created ON public.withdrawal_requests(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_creator_promo_codes_creator ON public.creator_promo_codes(creator_id);
+
+ALTER TABLE public.system_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.admin_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.creator_promo_codes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.withdrawal_requests ENABLE ROW LEVEL SECURITY;
+GRANT ALL ON TABLE public.system_settings, public.admin_settings, public.creator_promo_codes, public.withdrawal_requests TO service_role;
+REVOKE ALL ON TABLE public.admin_settings, public.creator_promo_codes, public.withdrawal_requests FROM anon, authenticated;
 
 -- Autonomous System Settings & Vault Security Policy
 ALTER TABLE public.system_settings ENABLE ROW LEVEL SECURITY;
@@ -489,4 +588,4 @@ CREATE POLICY "system_settings_read_policy"
 
 CREATE POLICY "system_settings_autonomous_manage_policy"
   ON public.system_settings
-  FOR ALL USING (auth.role() = 'service_role' OR public.is_admin(auth.uid()));
+  FOR ALL USING (auth.role() = 'service_role' OR EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid()::text AND role = 'admin'));

@@ -12,6 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'node:os';
 import { spawn, ChildProcess } from 'child_process';
+import { createHash } from 'node:crypto';
 import { createServer as createViteServer } from 'vite';
 import { createClient } from '@supabase/supabase-js';
 import {
@@ -99,12 +100,11 @@ app.use((_req, res, next) => {
 const supabaseUrl = process.env.SUPABASE_URL || '';
 const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || '';
 const isSupabaseConfigured = Boolean(supabaseUrl && supabaseKey && !supabaseUrl.includes('placeholder'));
+const isSupabaseAdminConfigured = Boolean(supabaseUrl && process.env.SUPABASE_SERVICE_ROLE_KEY && !supabaseUrl.includes('placeholder'));
 const supabase = isSupabaseConfigured ? createClient(supabaseUrl, supabaseKey) : null;
 
 // Persistent local JSON file fallback for streams when Supabase credentials are not injected
 const STREAMS_FILE = path.join(DATA_DIR, 'streams.json');
-const SETTINGS_FILE = path.join(DATA_DIR, 'system_settings.json');
-
 function readLocalStreams(): any[] {
   try {
     if (fs.existsSync(STREAMS_FILE)) {
@@ -120,34 +120,6 @@ function writeLocalStreams(streams: any[]) {
   } catch (e) {}
 }
 
-function readLocalSettings() {
-  try {
-    if (fs.existsSync(SETTINGS_FILE)) {
-      return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf-8'));
-    }
-  } catch (e) {}
-  return {
-    id: 'primary_cluster',
-    cluster_name: 'Hetzner-Production-Cluster-01',
-    cluster_mode: 'production',
-    worker_concurrency: 16,
-    max_global_streams: 120,
-    redis_cache_enabled: true,
-    redis_cache_ttl_seconds: 300,
-    bullmq_rate_limit_max: 25,
-    heartbeat_timeout_seconds: 25,
-    enforce_direct_copy_mode: true,
-    supabase_storage_bucket: 'stream-assets',
-    last_scaled_at: new Date().toISOString(),
-  };
-}
-
-function writeLocalSettings(settings: any) {
-  try {
-    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2), 'utf-8');
-  } catch (e) {}
-}
-
 // ----------------------------------------------------------------------------
 // User Profiles & Enterprise Subscription Data Management
 // ----------------------------------------------------------------------------
@@ -158,14 +130,8 @@ const WITHDRAWALS_FILE = path.join(DATA_DIR, 'withdrawals.json');
 const NOTIFICATIONS_FILE = path.join(DATA_DIR, 'notifications.json');
 const TUTORIALS_FILE = path.join(DATA_DIR, 'tutorials.json');
 const PAYMENTS_FILE = path.join(DATA_DIR, 'payment_requests.json');
-const PAYMENT_SETTINGS_FILE = path.join(DATA_DIR, 'payment_settings.json');
 
 function readPaymentSettings() {
-  try {
-    if (fs.existsSync(PAYMENT_SETTINGS_FILE)) {
-      return JSON.parse(fs.readFileSync(PAYMENT_SETTINGS_FILE, 'utf-8'));
-    }
-  } catch (e) {}
   return {
     bkash_personal: '01712-345678',
     bkash_merchant: '01987-654321',
@@ -177,20 +143,7 @@ function readPaymentSettings() {
   };
 }
 
-function writePaymentSettings(settings: any) {
-  try {
-    fs.writeFileSync(PAYMENT_SETTINGS_FILE, JSON.stringify(settings, null, 2), 'utf-8');
-  } catch (e) {}
-}
-
-const SITE_CONTENT_FILE = path.join(DATA_DIR, 'site_content.json');
-
 function readSiteContent() {
-  try {
-    if (fs.existsSync(SITE_CONTENT_FILE)) {
-      return JSON.parse(fs.readFileSync(SITE_CONTENT_FILE, 'utf-8'));
-    }
-  } catch (e) {}
   return {
     id: 'site_content',
     terms_of_service: `### StreamPulse Terms of Service\n\nWelcome to StreamPulse. By accessing our 24/7 automated continuous cloud live broadcasting platform, you agree to comply with our broadcast stability standards, platform rules, and subscription terms.\n\n1. **Prepaid Subscriptions**: All streaming quotas, concurrent channels, and server resources are provisioned on a prepaid basis.\n2. **Direct Copy Stream Stability**: StreamPulse provides direct copy encoding (-c:v copy) to maintain maximum visual fidelity and zero transcoding CPU load.\n3. **Account Responsibility**: You are solely responsible for securing your YouTube RTMP stream keys and broadcast destination credentials.`,
@@ -207,12 +160,6 @@ function readSiteContent() {
   };
 }
 
-function writeSiteContent(content: any) {
-  try {
-    fs.writeFileSync(SITE_CONTENT_FILE, JSON.stringify(content, null, 2), 'utf-8');
-  } catch (e) {}
-}
-
 // ----------------------------------------------------------------------------
 // Real-Time WebSocket Synchronization Bridge (/ws/sync)
 // Pushes live updates across all connected frontend client apps and workers
@@ -220,21 +167,18 @@ function writeSiteContent(content: any) {
 wss.on('connection', (ws: WebSocket) => {
   connectedClients.add(ws);
 
-  // Send initial synchronized config state upon handshake
-  try {
-    const paymentSettings = readPaymentSettings();
-    const siteContent = readSiteContent();
-    ws.send(
-      JSON.stringify({
+  // Send the latest admin-managed configuration from Supabase on connect.
+  void Promise.all([
+    readAdminSetting('payment_gateways', readPaymentSettings()),
+    readAdminSetting('site_content', readSiteContent()),
+  ]).then(([paymentSettings, siteContent]) => {
+    if (ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({
         type: 'INITIAL_CONFIG',
-        payload: {
-          paymentSettings,
-          siteContent,
-          timestamp: new Date().toISOString(),
-        },
-      })
-    );
-  } catch (err) {}
+        payload: { paymentSettings, siteContent, timestamp: new Date().toISOString() },
+      }));
+    }
+  }).catch((error) => console.error('[Supabase] Failed to load initial admin configuration:', error));
 
   ws.on('close', () => {
     connectedClients.delete(ws);
@@ -715,6 +659,7 @@ export interface WithdrawalRequest {
   status: 'pending' | 'approved' | 'rejected';
   notes?: string;
   created_at: string;
+  updated_at?: string;
   processed_at?: string;
   approved_at?: string;
   approved_by?: string;
@@ -1987,69 +1932,134 @@ app.post('/api/upload/payment-screenshot', upload.single('screenshot'), (req, re
 });
 
 // ----------------------------------------------------------------------------
-// Secure Admin Authentication & API Bridge Middleware
-// Uses x-admin-secret encrypted header, Bearer token, or verified admin session
+// Supabase-backed Admin Authentication & Data Access
+// Admin requests must present a Supabase access token; role is always read
+// from public.profiles and is never trusted from request headers or local JSON.
 // ----------------------------------------------------------------------------
-const ADMIN_SECRET_KEY = process.env.ADMIN_SECRET_KEY || 'streampulse_admin_vault_secret_9941';
+async function authenticateSupabaseProfileToken(token: string): Promise<any | null> {
+  if (!isSupabaseAdminConfigured || !supabase || !token) return null;
 
-function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const adminSecretHeader = (req.headers['x-admin-secret'] as string | undefined)?.trim();
-  const authHeader = req.headers['authorization'] as string | undefined;
-  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
-  const userId = req.headers['x-user-id'] as string | undefined;
-
-  // 1. Verify encrypted header x-admin-secret against server vault
-  if (adminSecretHeader && adminSecretHeader === ADMIN_SECRET_KEY) {
-    (req as any).isAdminAuthorized = true;
-    return next();
-  }
-
-  // 2. Verify Bearer token against ADMIN_SECRET_KEY
-  if (bearerToken && bearerToken === ADMIN_SECRET_KEY) {
-    (req as any).isAdminAuthorized = true;
-    return next();
-  }
-
-  // 3. Verify authenticated user role from local store or database
-  const users = readLocalUsers();
-  const user = userId ? users.find((u) => u.id === userId) : null;
-  if (user && (user.role === 'admin' || (user as any).role === 'super_admin')) {
-    (req as any).user = user;
-    (req as any).isAdminAuthorized = true;
-    return next();
-  }
-
-  // In development environments without a header provided yet, check if default admin tester
-  if (!userId && !adminSecretHeader && !bearerToken && process.env.NODE_ENV !== 'production') {
-    const adminUser = users.find((u) => u.role === 'admin') || users[0];
-    if (adminUser) {
-      (req as any).user = adminUser;
-      return next();
+  try {
+    const { data: authData, error: authError } = await supabase.auth.getUser(token);
+    if (!authError && authData.user) {
+      const { data: profile, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', authData.user.id)
+        .maybeSingle();
+      if (error) throw error;
+      return profile || null;
     }
+  } catch (error) {
+    console.warn('[Supabase Auth] Token lookup failed; checking custom Supabase sessions.', error);
   }
 
-  return res.status(403).json({
-    success: false,
-    error: '403 Forbidden: Invalid or missing x-admin-secret header. Access to StreamPulse Admin API is restricted.',
-    requires_admin_secret: true,
-  });
+  // The backend's custom-auth sessions store only a SHA-256 token digest.
+  // Resolve the digest in Supabase; never accept an ID-only or static-key login.
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  const { data: profile, error } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('auth_token_hash', tokenHash)
+    .maybeSingle();
+  if (error) {
+    if (error.code === '42703' || error.code === 'PGRST204') return null;
+    console.error('[Supabase Auth] Profile session lookup failed:', error);
+    throw error;
+  }
+  return profile || null;
 }
 
-// Global protection middleware for all /api/admin routes (except /api/admin/verify-secret)
+async function authenticateAdminToken(token: string): Promise<any | null> {
+  const profile = await authenticateSupabaseProfileToken(token);
+  return profile && (profile.role === 'admin' || profile.role === 'super_admin') ? profile : null;
+}
+
+function requireSupabaseAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
+  const cachedAdmin = (req as any).adminUser;
+  if (cachedAdmin) return next();
+  const match = (req.headers.authorization as string | undefined)?.match(/^Bearer\s+([^\s]+)$/i);
+  if (!isSupabaseAdminConfigured || !supabase) {
+    return res.status(503).json({ success: false, error: 'Supabase admin service is not configured.' });
+  }
+  if (!match) {
+    return res.status(401).json({ success: false, error: 'A valid Supabase Bearer token is required.' });
+  }
+
+  void authenticateAdminToken(match[1]).then((profile) => {
+    if (!profile) {
+      return res.status(403).json({ success: false, error: 'Administrator access is required.' });
+    }
+    (req as any).adminUser = profile;
+    (req as any).user = profile;
+    (req as any).isAdminAuthorized = true;
+    return next();
+  }).catch(next);
+}
+
+const requireAdmin = requireSupabaseAdmin;
+const adminKeyAuthMiddleware = requireSupabaseAdmin;
+
+async function runAdminQuery(operation: PromiseLike<any>, description: string): Promise<any> {
+  if (!isSupabaseAdminConfigured || !supabase) {
+    throw new Error('Supabase admin service is not configured.');
+  }
+  const { data, error } = await operation;
+  if (error) {
+    console.error(`[Supabase Admin] ${description} failed:`, error);
+    throw error;
+  }
+  return data;
+}
+
+function sanitizeAdminProfile(profile: any): any {
+  if (!profile) return profile;
+  const { password, password_hash, password_salt, auth_token_hash, ...safeProfile } = profile;
+  return {
+    ...safeProfile,
+    ...(safeProfile.is_banned ? { subscription_status: 'blocked' } : {}),
+  };
+}
+
+async function readAdminSetting(id: string, fallback: any): Promise<any> {
+  const row = await runAdminQuery(
+    supabase!.from('admin_settings').select('value').eq('id', id).maybeSingle(),
+    `read ${id} settings`,
+  );
+  return row?.value ?? fallback;
+}
+
+async function writeAdminSetting(id: string, value: any, updatedBy?: string): Promise<any> {
+  const row = await runAdminQuery(
+    supabase!.from('admin_settings').upsert({
+      id,
+      value,
+      updated_at: new Date().toISOString(),
+      ...(updatedBy ? { updated_by: updatedBy } : {}),
+    }, { onConflict: 'id' }).select('value').single(),
+    `write ${id} settings`,
+  );
+  return row.value;
+}
+
+// Global Supabase-role protection for all /api/admin routes except token verification.
 app.use('/api/admin', (req, res, next) => {
   if (req.path === '/verify-secret') {
     return next();
   }
-  return requireAdmin(req, res, next);
+  return requireSupabaseAdmin(req, res, next);
 });
 
 // ----------------------------------------------------------------------------
 // Coupons & Promo Codes Endpoints
 // ----------------------------------------------------------------------------
 // GET /api/admin/coupons
-app.get('/api/admin/coupons', requireAdmin, (_req, res) => {
+app.get('/api/admin/coupons', requireAdmin, async (_req, res) => {
   try {
-    const coupons = readLocalCoupons();
+    const coupons = await runAdminQuery(
+      supabase!.from('coupons').select('*').order('created_at', { ascending: false }),
+      'list coupons',
+    );
     return res.status(200).json({ success: true, coupons });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -2057,66 +2067,72 @@ app.get('/api/admin/coupons', requireAdmin, (_req, res) => {
 });
 
 // POST /api/admin/coupons
-app.post('/api/admin/coupons', (req, res) => {
+app.post('/api/admin/coupons', requireAdmin, async (req, res) => {
   try {
     const { code, discountType, discountValue, applicableTiers, maxUses } = req.body;
     if (!code || !discountType || discountValue === undefined) {
       return res.status(400).json({ success: false, error: 'code, discountType, and discountValue are required' });
     }
 
-    const coupons = readLocalCoupons();
     const cleanCode = String(code).trim().toUpperCase();
-    if (coupons.some((c) => c.code === cleanCode)) {
-      return res.status(400).json({ success: false, error: 'A coupon with this code already exists' });
+    const value = Number(discountValue);
+    if (!cleanCode || !['percent', 'fixed_bdt'].includes(discountType) || !Number.isFinite(value) || value <= 0) {
+      return res.status(400).json({ success: false, error: 'A valid code, discount type, and positive discount value are required.' });
     }
 
-    const newCoupon: Coupon = {
-      id: `cpn-${crypto.randomUUID().slice(0, 8)}`,
+    const payload: Omit<Coupon, 'id'> = {
       code: cleanCode,
       discount_type: discountType === 'fixed_bdt' ? 'fixed_bdt' : 'percent',
-      discount_value: Number(discountValue),
-      applicable_tiers: applicableTiers || ['basic', 'pro', 'business'],
+      discount_value: value,
+      applicable_tiers: Array.isArray(applicableTiers) ? applicableTiers : ['basic', 'pro', 'business'],
       max_uses: Number(maxUses) || 500,
       times_used: 0,
       is_active: true,
       created_at: new Date().toISOString(),
     };
-
-    coupons.unshift(newCoupon);
-    writeLocalCoupons(coupons);
-
+    const newCoupon = await runAdminQuery(
+      supabase!.from('coupons').insert(payload).select('*').single(),
+      'create coupon',
+    );
     return res.status(201).json({ success: true, coupon: newCoupon });
   } catch (err: any) {
+    if (err?.code === '23505') return res.status(409).json({ success: false, error: 'A coupon with this code already exists.' });
     return res.status(500).json({ success: false, error: err.message });
   }
 });
 
 // DELETE /api/admin/coupons/:id
-app.delete('/api/admin/coupons/:id', (req, res) => {
+app.delete('/api/admin/coupons/:id', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    let coupons = readLocalCoupons();
-    const idx = coupons.findIndex((c) => c.id === id || c.code === id.toUpperCase());
-    if (idx !== -1) {
-      coupons[idx].is_active = false;
-      writeLocalCoupons(coupons);
-      return res.status(200).json({ success: true, message: 'Coupon deactivated successfully' });
+    let updated = await runAdminQuery(
+      supabase!.from('coupons').update({ is_active: false }).eq('id', id).select('id').maybeSingle(),
+      'deactivate coupon',
+    );
+    if (!updated) {
+      updated = await runAdminQuery(
+        supabase!.from('coupons').update({ is_active: false }).eq('code', id.toUpperCase()).select('id').maybeSingle(),
+        'deactivate coupon by code',
+      );
     }
-    return res.status(404).json({ success: false, error: 'Coupon not found' });
+    if (!updated) return res.status(404).json({ success: false, error: 'Coupon not found' });
+    return res.status(200).json({ success: true, message: 'Coupon deactivated successfully' });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
 });
 
 // POST /api/coupons/validate
-app.post('/api/coupons/validate', (req, res) => {
+app.post('/api/coupons/validate', async (req, res) => {
   try {
     const { code, planTier } = req.body;
     if (!code) return res.status(400).json({ success: false, error: 'Coupon code is required' });
 
-    const coupons = readLocalCoupons();
     const cleanCode = String(code).trim().toUpperCase();
-    const match = coupons.find((c) => c.code.toUpperCase() === cleanCode);
+    const match = await runAdminQuery(
+      supabase!.from('coupons').select('*').eq('code', cleanCode).maybeSingle(),
+      'validate coupon',
+    );
 
     if (!match || !match.is_active) {
       return res.status(404).json({ success: false, error: 'Invalid or inactive promo code.' });
@@ -2423,7 +2439,7 @@ app.post('/api/v1/promocodes/create', handleCreatePromoCodeRoute);
 app.post('/api/v1/promocodes/request', handleCreatePromoCodeRoute);
 
 // 3. POST /api/v1/promocodes/apply (Validate and Apply Promocode at Checkout)
-app.post('/api/v1/promocodes/apply', (req, res) => {
+app.post('/api/v1/promocodes/apply', async (req, res) => {
   try {
     const { code, planTier = 'pro', buyerUserId } = req.body;
     if (!code) {
@@ -2477,8 +2493,10 @@ app.post('/api/v1/promocodes/apply', (req, res) => {
     }
 
     // Fallback to checking admin coupons (e.g. PULSE20, CREATOR500, VIP30)
-    const coupons = readLocalCoupons();
-    const matchCoupon = coupons.find((c) => c.code.toUpperCase() === cleanCode && c.is_active);
+    const matchCoupon = await runAdminQuery(
+      supabase!.from('coupons').select('*').eq('code', cleanCode).eq('is_active', true).maybeSingle(),
+      'apply admin coupon',
+    );
     if (matchCoupon) {
       const tierConfig = getTierConfig(planTier);
       const basePrice = tierConfig.price_bdt;
@@ -2510,9 +2528,12 @@ app.post('/api/v1/promocodes/apply', (req, res) => {
 });
 
 // 4. GET /api/v1/promocodes (List all for admin & monitoring)
-app.get('/api/v1/promocodes', (_req, res) => {
+app.get('/api/v1/promocodes', adminKeyAuthMiddleware, async (_req, res) => {
   try {
-    const codes = readLocalPromoCodes();
+    const codes = await runAdminQuery(
+      supabase!.from('creator_promo_codes').select('*').order('created_at', { ascending: false }),
+      'list creator promo codes for admins',
+    );
     return res.status(200).json({ success: true, count: codes.length, promoCodes: codes });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -2520,7 +2541,7 @@ app.get('/api/v1/promocodes', (_req, res) => {
 });
 
 // 5. POST /api/v1/promocodes/withdraw (Request Referral Earnings Payout)
-app.post('/api/v1/promocodes/withdraw', (req, res) => {
+app.post('/api/v1/promocodes/withdraw', async (req, res) => {
   try {
     const {
       userId,
@@ -2538,6 +2559,15 @@ app.post('/api/v1/promocodes/withdraw', (req, res) => {
     if (!userId) {
       return res.status(400).json({ success: false, error: 'User ID is required' });
     }
+
+    const bearerToken = (req.headers.authorization as string | undefined)?.match(/^Bearer\s+([^\s]+)$/i)?.[1];
+    if (!isSupabaseAdminConfigured || !supabase) {
+      return res.status(503).json({ success: false, error: 'Supabase service is not configured.' });
+    }
+    if (!bearerToken) return res.status(401).json({ success: false, error: 'A valid Supabase Bearer token is required.' });
+    const requestingProfile = await authenticateSupabaseProfileToken(bearerToken);
+    if (!requestingProfile) return res.status(401).json({ success: false, error: 'Authentication required.' });
+    if (requestingProfile.id !== userId) return res.status(403).json({ success: false, error: 'You can only request a withdrawal for your own account.' });
 
     const numAmount = Number(amountBdt);
     if (!numAmount || isNaN(numAmount) || numAmount <= 0) {
@@ -2576,8 +2606,10 @@ app.post('/api/v1/promocodes/withdraw', (req, res) => {
       }
     }
 
-    const users = readLocalUsers();
-    const user = users.find((u) => u.id === userId);
+    const user = await runAdminQuery(
+      supabase!.from('profiles').select('id,email,full_name,reward_credits_bdt').eq('id', userId).maybeSingle(),
+      'load withdrawal owner profile',
+    );
     if (!user) {
       return res.status(404).json({ success: false, error: 'User account not found' });
     }
@@ -2592,9 +2624,18 @@ app.post('/api/v1/promocodes/withdraw', (req, res) => {
     }
 
     // Deduct immediately from available reward credits
-    user.reward_credits_bdt = Math.max(0, currentBalance - numAmount);
-    user.updated_at = new Date().toISOString();
-    writeLocalUsers(users);
+    const now = new Date().toISOString();
+    const updatedProfile = await runAdminQuery(
+      supabase!.from('profiles').update({
+        reward_credits_bdt: Math.max(0, currentBalance - numAmount),
+        updated_at: now,
+      }).eq('id', userId).gte('reward_credits_bdt', numAmount).select('id,reward_credits_bdt').maybeSingle(),
+      'reserve withdrawal balance',
+    );
+    if (!updatedProfile) {
+      return res.status(409).json({ success: false, error: 'The available rewards balance changed. Refresh and try again.' });
+    }
+    user.reward_credits_bdt = updatedProfile.reward_credits_bdt;
 
     const newWithdrawal: WithdrawalRequest = {
       id: `wth-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`,
@@ -2611,34 +2652,33 @@ app.post('/api/v1/promocodes/withdraw', (req, res) => {
       routing_number: routingNumber ? String(routingNumber).trim() : undefined,
       status: 'pending',
       notes: notes ? String(notes).trim() : undefined,
-      created_at: new Date().toISOString(),
+      created_at: now,
+      updated_at: now,
     };
 
-    const withdrawals = readLocalWithdrawals();
-    withdrawals.unshift(newWithdrawal);
-    writeLocalWithdrawals(withdrawals);
+    const savedWithdrawal = await runAdminQuery(
+      supabase!.from('withdrawal_requests').insert(newWithdrawal).select('*').single(),
+      'create withdrawal request',
+    );
 
     // Send in-app notification
     try {
-      const notifs = readLocalNotifications();
-      notifs.unshift({
-        id: `notif-${Date.now()}`,
+      await runAdminQuery(supabase!.from('notifications').insert({
         user_id: user.id,
         title: 'Withdrawal Request Submitted',
         message: `Your payout request of ${numAmount.toLocaleString()} BDT via ${paymentMethod.toUpperCase()} (${cleanAccountNumber}) has been submitted and is pending verification.`,
         type: 'system',
         is_read: false,
-        created_at: new Date().toISOString(),
-      });
-      writeLocalNotifications(notifs);
-    } catch (notifErr) {}
+        created_at: now,
+      }), 'notify withdrawal submission');
+    } catch (notifErr) { console.error('[Supabase] Withdrawal notification failed:', notifErr); }
 
     // Broadcast update via WebSocket bridge
     try {
       const wsMsg = JSON.stringify({
         type: 'WITHDRAWAL_REQUEST_SUBMITTED',
         payload: {
-          withdrawal: newWithdrawal,
+          withdrawal: savedWithdrawal,
           remainingBalanceBdt: user.reward_credits_bdt,
         },
       });
@@ -2653,12 +2693,12 @@ app.post('/api/v1/promocodes/withdraw', (req, res) => {
 
     return res.status(201).json({
       success: true,
-      withdrawal: newWithdrawal,
+      withdrawal: savedWithdrawal,
       remainingBalanceBdt: user.reward_credits_bdt,
       message: `Withdrawal request of ৳${numAmount.toLocaleString()} BDT submitted successfully. Payment will be processed to ${paymentMethod.toUpperCase()} (${cleanAccountNumber}) within 24-48 hours.`,
       receipt: {
-        receiptNumber: newWithdrawal.id.toUpperCase(),
-        timestamp: newWithdrawal.created_at,
+          receiptNumber: savedWithdrawal.id.toUpperCase(),
+          timestamp: savedWithdrawal.created_at,
         amountBdt: numAmount,
         paymentMethod: paymentMethod,
         accountType: newWithdrawal.account_type,
@@ -2678,13 +2718,21 @@ app.post('/api/v1/promocodes/withdraw', (req, res) => {
 });
 
 // 6. GET /api/v1/promocodes/withdrawals/:userId (Fetch Payout Request History)
-app.get('/api/v1/promocodes/withdrawals/:userId', (req, res) => {
+app.get('/api/v1/promocodes/withdrawals/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
-    const allWithdrawals = readLocalWithdrawals();
-    const userWithdrawals = allWithdrawals
-      .filter((w) => w.user_id === userId)
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    const bearerToken = (req.headers.authorization as string | undefined)?.match(/^Bearer\s+([^\s]+)$/i)?.[1];
+    if (!isSupabaseAdminConfigured || !supabase) {
+      return res.status(503).json({ success: false, error: 'Supabase service is not configured.' });
+    }
+    if (!bearerToken) return res.status(401).json({ success: false, error: 'A valid Supabase Bearer token is required.' });
+    const requestingProfile = await authenticateSupabaseProfileToken(bearerToken);
+    if (!requestingProfile) return res.status(401).json({ success: false, error: 'Authentication required.' });
+    if (requestingProfile.id !== userId) return res.status(403).json({ success: false, error: 'You can only view your own withdrawal history.' });
+    const userWithdrawals = await runAdminQuery(
+      supabase!.from('withdrawal_requests').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
+      'list user withdrawal history',
+    );
 
     return res.status(200).json({
       success: true,
@@ -2697,56 +2745,24 @@ app.get('/api/v1/promocodes/withdrawals/:userId', (req, res) => {
 });
 
 // ============================================================================
-// ADMIN CONTROL API SUITE (Secured via x-admin-key Header Middleware)
+// ADMIN CONTROL API SUITE (Secured through Supabase profiles and Bearer sessions)
 // External Admin App Management Interface
 // ============================================================================
-const ADMIN_API_KEY = process.env.ADMIN_API_KEY || process.env.ADMIN_KEY || ADMIN_SECRET_KEY;
-
-function adminKeyAuthMiddleware(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const adminKey = (
-    (req.headers['x-admin-key'] as string) ||
-    (req.headers['x-admin-secret'] as string) ||
-    (req.headers['authorization']?.startsWith('Bearer ') ? req.headers['authorization'].slice(7) : undefined)
-  )?.trim();
-
-  if (!adminKey || (adminKey !== ADMIN_API_KEY && adminKey !== ADMIN_SECRET_KEY)) {
-    return res.status(401).json({
-      success: false,
-      error: '401 Unauthorized: Invalid or missing x-admin-key header.',
-    });
-  }
-  next();
-}
 
 // ----------------------------------------------------------------------------
 // 1. User & Plan Management API
 // ----------------------------------------------------------------------------
 
 // 1a. GET /api/v1/admin/users: List all registered users, their current subscription plans, statuses, and available reward balances.
-app.get('/api/v1/admin/users', adminKeyAuthMiddleware, (_req, res) => {
+app.get('/api/v1/admin/users', adminKeyAuthMiddleware, async (_req, res) => {
   try {
-    const users = readLocalUsers();
-    const formattedUsers = users.map((u) => ({
-      id: u.id,
-      email: u.email,
-      full_name: u.full_name,
-      role: u.role,
-      subscription_tier: u.subscription_tier,
-      subscription_status: u.subscription_status,
-      channel_limit: u.channel_limit,
-      video_limit: u.video_limit,
-      duration_days: u.duration_days,
-      hour_limit: u.hour_limit,
-      has_watermark: u.has_watermark,
-      is_brand_free: u.is_brand_free,
-      price_bdt: u.price_bdt,
-      expires_at: u.expires_at,
-      created_at: u.created_at,
-      updated_at: u.updated_at,
-      referral_code: u.referral_code,
-      reward_credits_bdt: u.reward_credits_bdt ?? 0,
-      trial_days_bonus: u.trial_days_bonus ?? 0,
-    }));
+    const formattedUsers = await runAdminQuery(
+      supabase!.from('profiles').select('id,email,full_name,role,subscription_tier,subscription_status,is_banned,channel_limit,video_limit,duration_days,hour_limit,has_watermark,is_brand_free,price_bdt,expires_at,created_at,updated_at,referral_code,reward_credits_bdt,trial_days_bonus').order('created_at', { ascending: false }),
+      'list admin users',
+    );
+    for (const user of formattedUsers) {
+      if (user.is_banned) user.subscription_status = 'blocked';
+    }
 
     return res.status(200).json({
       success: true,
@@ -2759,7 +2775,7 @@ app.get('/api/v1/admin/users', adminKeyAuthMiddleware, (_req, res) => {
 });
 
 // 1b. PUT /api/v1/admin/users/:userId/plan: Update a user's subscription tier (Free, Basic, Pro, Business) or status manually.
-app.put('/api/v1/admin/users/:userId/plan', adminKeyAuthMiddleware, (req, res) => {
+app.put('/api/v1/admin/users/:userId/plan', adminKeyAuthMiddleware, async (req, res) => {
   try {
     const { userId } = req.params;
     const {
@@ -2773,13 +2789,14 @@ app.put('/api/v1/admin/users/:userId/plan', adminKeyAuthMiddleware, (req, res) =
       reset_limits,
     } = req.body;
 
-    const users = readLocalUsers();
-    const userIndex = users.findIndex((u) => u.id === userId);
-    if (userIndex === -1) {
+    const user = await runAdminQuery(
+      supabase!.from('profiles').select('*').eq('id', userId).maybeSingle(),
+      'find user for plan update',
+    );
+    if (!user) {
       return res.status(404).json({ success: false, error: `User with ID '${userId}' not found.` });
     }
 
-    const user = users[userIndex];
     const validTiers: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
     const validStatuses: SubscriptionStatus[] = ['pending', 'unpaid', 'active', 'cancelled', 'expired', 'blocked'];
 
@@ -2799,15 +2816,8 @@ app.put('/api/v1/admin/users/:userId/plan', adminKeyAuthMiddleware, (req, res) =
 
     // Apply tier configuration if tier changed or reset_limits explicitly requested
     if (subscription_tier && (subscription_tier !== user.subscription_tier || reset_limits)) {
-      const tierCfg = getTierConfig(subscription_tier);
+      Object.assign(user, getTierConfig(subscription_tier));
       user.subscription_tier = subscription_tier;
-      user.channel_limit = tierCfg.channel_limit;
-      user.video_limit = tierCfg.video_limit;
-      user.duration_days = tierCfg.duration_days;
-      user.hour_limit = tierCfg.hour_limit;
-      user.has_watermark = tierCfg.has_watermark;
-      user.is_brand_free = tierCfg.is_brand_free;
-      user.price_bdt = tierCfg.price_bdt;
     }
 
     // Manual overrides
@@ -2819,7 +2829,7 @@ app.put('/api/v1/admin/users/:userId/plan', adminKeyAuthMiddleware, (req, res) =
     }
 
     if (subscription_status) {
-      user.subscription_status = subscription_status;
+      if (subscription_status !== 'blocked') user.subscription_status = subscription_status;
       if (subscription_status === 'active' && !user.expires_at) {
         user.expires_at = new Date(Date.now() + (user.duration_days || 30) * 86400000).toISOString();
       }
@@ -2832,29 +2842,41 @@ app.put('/api/v1/admin/users/:userId/plan', adminKeyAuthMiddleware, (req, res) =
     }
 
     user.updated_at = new Date().toISOString();
-    users[userIndex] = user;
-    writeLocalUsers(users);
+    const updatedUser = await runAdminQuery(
+      supabase!.from('profiles').update({
+        subscription_tier: user.subscription_tier,
+        ...(subscription_status === 'blocked'
+          ? { is_banned: true }
+          : subscription_status ? { subscription_status, is_banned: false } : {}),
+        duration_days: user.duration_days,
+        expires_at: user.expires_at ?? null,
+        reward_credits_bdt: user.reward_credits_bdt ?? 0,
+        channel_limit: user.channel_limit,
+        video_limit: user.video_limit,
+        hour_limit: user.hour_limit ?? null,
+        has_watermark: user.has_watermark,
+        is_brand_free: user.is_brand_free,
+        price_bdt: user.price_bdt,
+        updated_at: user.updated_at,
+      }).eq('id', userId).select('*').single(),
+      'update user plan',
+    );
 
-    // Send in-app notification to user
-    try {
-      const notifs = readLocalNotifications();
-      notifs.unshift({
-        id: `notif-${Date.now()}`,
-        user_id: user.id,
-        title: 'Subscription Plan Updated',
-        message: `Your account subscription plan has been set to ${user.subscription_tier.toUpperCase()} (${user.subscription_status.toUpperCase()}) by Platform Administration.`,
-        type: 'system',
-        is_read: false,
-        created_at: new Date().toISOString(),
-      });
-      writeLocalNotifications(notifs);
-    } catch {}
+    // Send the update notification through Supabase as part of the admin operation.
+    await runAdminQuery(supabase!.from('notifications').insert({
+      user_id: user.id,
+      title: 'Subscription Plan Updated',
+      message: `Your account subscription plan has been set to ${user.subscription_tier.toUpperCase()} (${user.subscription_status.toUpperCase()}) by Platform Administration.`,
+      type: 'system',
+      is_read: false,
+      created_at: new Date().toISOString(),
+    }), 'notify user of plan update');
 
     // Broadcast update via WebSocket bridge
     try {
       const wsMsg = JSON.stringify({
         type: 'USER_SUBSCRIPTION_UPDATED',
-        payload: { user },
+        payload: { user: sanitizeAdminProfile(updatedUser) },
       });
       for (const client of connectedClients) {
         if (client.readyState === WebSocket.OPEN) {
@@ -2866,7 +2888,7 @@ app.put('/api/v1/admin/users/:userId/plan', adminKeyAuthMiddleware, (req, res) =
     return res.status(200).json({
       success: true,
       message: `User '${user.email}' subscription updated to ${user.subscription_tier} (${user.subscription_status}).`,
-      user,
+      user: sanitizeAdminProfile(updatedUser),
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -2878,20 +2900,13 @@ app.put('/api/v1/admin/users/:userId/plan', adminKeyAuthMiddleware, (req, res) =
 // ----------------------------------------------------------------------------
 
 // 2a. GET /api/v1/admin/withdrawals: Fetch all pending/approved/rejected withdrawal requests (bKash, Nagad, Rocket, Bank Transfer).
-app.get('/api/v1/admin/withdrawals', adminKeyAuthMiddleware, (req, res) => {
+app.get('/api/v1/admin/withdrawals', adminKeyAuthMiddleware, async (req, res) => {
   try {
     const { status, method } = req.query;
-    let withdrawals = readLocalWithdrawals();
-
-    if (status && typeof status === 'string') {
-      withdrawals = withdrawals.filter((w) => w.status.toLowerCase() === status.toLowerCase());
-    }
-
-    if (method && typeof method === 'string') {
-      withdrawals = withdrawals.filter((w) => w.payment_method.toLowerCase() === method.toLowerCase());
-    }
-
-    withdrawals.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+    let query = supabase!.from('withdrawal_requests').select('*').order('created_at', { ascending: false });
+    if (typeof status === 'string') query = query.eq('status', status.toLowerCase());
+    if (typeof method === 'string') query = query.eq('payment_method', method.toLowerCase());
+    const withdrawals = await runAdminQuery(query, 'list withdrawal requests') as WithdrawalRequest[];
 
     const summary = {
       total: withdrawals.length,
@@ -2914,10 +2929,10 @@ app.get('/api/v1/admin/withdrawals', adminKeyAuthMiddleware, (req, res) => {
 });
 
 // 2b. PUT /api/v1/admin/withdrawals/:withdrawalId: Approve or reject a payout request, automatically updating user balances and sending a notification.
-app.put('/api/v1/admin/withdrawals/:withdrawalId', adminKeyAuthMiddleware, (req, res) => {
+app.put('/api/v1/admin/withdrawals/:withdrawalId', adminKeyAuthMiddleware, async (req, res) => {
   try {
     const { withdrawalId } = req.params;
-    const { status, notes, trx_id, rejection_reason, processed_by } = req.body;
+    const { status, notes, trx_id, rejection_reason } = req.body;
 
     if (!status || !['approved', 'rejected', 'pending'].includes(status)) {
       return res.status(400).json({
@@ -2926,17 +2941,19 @@ app.put('/api/v1/admin/withdrawals/:withdrawalId', adminKeyAuthMiddleware, (req,
       });
     }
 
-    const withdrawals = readLocalWithdrawals();
-    const wIndex = withdrawals.findIndex((w) => w.id === withdrawalId);
-    if (wIndex === -1) {
+    const withdrawal = await runAdminQuery(
+      supabase!.from('withdrawal_requests').select('*').eq('id', withdrawalId).maybeSingle(),
+      'find withdrawal request',
+    );
+    if (!withdrawal) {
       return res.status(404).json({ success: false, error: `Withdrawal request '${withdrawalId}' not found.` });
     }
 
-    const withdrawal = withdrawals[wIndex];
     const prevStatus = withdrawal.status;
-
-    const users = readLocalUsers();
-    const user = users.find((u) => u.id === withdrawal.user_id);
+    const user = await runAdminQuery(
+      supabase!.from('profiles').select('id,email,full_name,reward_credits_bdt').eq('id', withdrawal.user_id).maybeSingle(),
+      'find withdrawal account',
+    );
 
     let refundedAmount = 0;
 
@@ -2944,8 +2961,10 @@ app.put('/api/v1/admin/withdrawals/:withdrawalId', adminKeyAuthMiddleware, (req,
     if (status === 'rejected' && prevStatus === 'pending') {
       if (user) {
         user.reward_credits_bdt = (user.reward_credits_bdt || 0) + withdrawal.amount_bdt;
-        user.updated_at = new Date().toISOString();
-        writeLocalUsers(users);
+        await runAdminQuery(supabase!.from('profiles').update({
+          reward_credits_bdt: user.reward_credits_bdt,
+          updated_at: new Date().toISOString(),
+        }).eq('id', user.id), 'refund rejected withdrawal');
         refundedAmount = withdrawal.amount_bdt;
       }
     }
@@ -2953,54 +2972,60 @@ app.put('/api/v1/admin/withdrawals/:withdrawalId', adminKeyAuthMiddleware, (req,
     else if (prevStatus === 'rejected' && status !== 'rejected') {
       if (user) {
         user.reward_credits_bdt = Math.max(0, (user.reward_credits_bdt || 0) - withdrawal.amount_bdt);
-        user.updated_at = new Date().toISOString();
-        writeLocalUsers(users);
+        await runAdminQuery(supabase!.from('profiles').update({
+          reward_credits_bdt: user.reward_credits_bdt,
+          updated_at: new Date().toISOString(),
+        }).eq('id', user.id), 'deduct reopened withdrawal');
       }
     }
 
-    withdrawal.status = status;
-    if (notes) withdrawal.notes = notes.trim();
-    if (trx_id) withdrawal.trx_id = trx_id.trim();
-    if (processed_by) withdrawal.approved_by = processed_by.trim();
+    const updatedAt = new Date().toISOString();
+    const withdrawalPatch: Record<string, any> = {
+      status,
+      updated_at: updatedAt,
+      processed_by: (req as any).adminUser?.id || null,
+    };
+    if (notes) withdrawalPatch.notes = String(notes).trim();
+    if (trx_id) withdrawalPatch.trx_id = String(trx_id).trim();
 
     if (status === 'approved') {
-      withdrawal.approved_at = new Date().toISOString();
-      withdrawal.processed_at = new Date().toISOString();
+      withdrawalPatch.approved_at = updatedAt;
+      withdrawalPatch.processed_at = updatedAt;
     } else if (status === 'rejected') {
-      withdrawal.processed_at = new Date().toISOString();
-      if (rejection_reason) withdrawal.notes = rejection_reason.trim();
+      withdrawalPatch.processed_at = updatedAt;
+      if (rejection_reason) withdrawalPatch.rejection_reason = String(rejection_reason).trim();
     }
 
-    withdrawals[wIndex] = withdrawal;
-    writeLocalWithdrawals(withdrawals);
+    const updatedWithdrawal = await runAdminQuery(
+      supabase!.from('withdrawal_requests').update(withdrawalPatch).eq('id', withdrawalId).select('*').single(),
+      'update withdrawal request',
+    );
 
     // Send in-app notification to the user
     if (user) {
       try {
-        const notifs = readLocalNotifications();
+        const notification = {
+          user_id: user.id,
+          is_read: false,
+          created_at: updatedAt,
+        };
         if (status === 'approved') {
-          notifs.unshift({
-            id: `notif-${Date.now()}`,
-            user_id: user.id,
+          Object.assign(notification, {
             title: 'Payout Request Approved!',
             message: `Your withdrawal of ৳${withdrawal.amount_bdt.toLocaleString()} BDT via ${withdrawal.payment_method.toUpperCase()} (${withdrawal.account_number}) has been approved and sent!${trx_id ? ` (TrxID: ${trx_id})` : ''}`,
             type: 'referral_reward',
-            is_read: false,
-            created_at: new Date().toISOString(),
           });
         } else if (status === 'rejected') {
-          notifs.unshift({
-            id: `notif-${Date.now()}`,
-            user_id: user.id,
+          Object.assign(notification, {
             title: 'Payout Request Declined',
             message: `Your withdrawal of ৳${withdrawal.amount_bdt.toLocaleString()} BDT via ${withdrawal.payment_method.toUpperCase()} was declined${rejection_reason || notes ? `: ${rejection_reason || notes}` : ''}. ৳${withdrawal.amount_bdt.toLocaleString()} BDT has been refunded back to your available balance.`,
             type: 'system',
-            is_read: false,
-            created_at: new Date().toISOString(),
           });
         }
-        writeLocalNotifications(notifs);
-      } catch {}
+        await runAdminQuery(supabase!.from('notifications').insert(notification), 'notify withdrawal status');
+      } catch (error) {
+        throw error;
+      }
     }
 
     // Broadcast via WebSocket
@@ -3008,7 +3033,7 @@ app.put('/api/v1/admin/withdrawals/:withdrawalId', adminKeyAuthMiddleware, (req,
       const wsMsg = JSON.stringify({
         type: 'WITHDRAWAL_STATUS_UPDATED',
         payload: {
-          withdrawal,
+          withdrawal: updatedWithdrawal,
           userBalance: user ? user.reward_credits_bdt : undefined,
         },
       });
@@ -3021,8 +3046,8 @@ app.put('/api/v1/admin/withdrawals/:withdrawalId', adminKeyAuthMiddleware, (req,
 
     return res.status(200).json({
       success: true,
-      message: `Withdrawal request '${withdrawal.id}' has been ${status}.`,
-      withdrawal,
+      message: `Withdrawal request '${updatedWithdrawal.id}' has been ${status}.`,
+      withdrawal: updatedWithdrawal,
       refundedAmountBdt: refundedAmount,
       userRemainingBalanceBdt: user ? user.reward_credits_bdt : undefined,
     });
@@ -3038,21 +3063,23 @@ app.put('/api/v1/admin/withdrawals/:withdrawalId', adminKeyAuthMiddleware, (req,
 // 3a. GET /api/v1/admin/stats: Get total revenue, active subscriptions, total payouts, and system analytics.
 app.get('/api/v1/admin/stats', adminKeyAuthMiddleware, async (_req, res) => {
   try {
-    const users = readLocalUsers();
-    const payments = readLocalPayments();
-    const withdrawals = readLocalWithdrawals();
-    const promoCodes = readLocalPromoCodes();
-    const streams = readLocalStreams();
-    const storageHealth = await getStorageHealthStatus();
+    const [users, payments, withdrawals, promoCodes, streams, storageHealth] = await Promise.all([
+      runAdminQuery(supabase!.from('profiles').select('id,subscription_tier,subscription_status,reward_credits_bdt'), 'load user statistics'),
+      runAdminQuery(supabase!.from('subscription_payment_requests').select('id,amount_bdt,status'), 'load payment statistics'),
+      runAdminQuery(supabase!.from('withdrawal_requests').select('id,amount_bdt,status'), 'load withdrawal statistics'),
+      runAdminQuery(supabase!.from('creator_promo_codes').select('id,is_active,usage_count,total_earned_bdt'), 'load referral statistics'),
+      runAdminQuery(supabase!.from('streams').select('id,status'), 'load stream statistics'),
+      getStorageHealthStatus(),
+    ]) as [any[], any[], any[], any[], any[], Awaited<ReturnType<typeof getStorageHealthStatus>>];
 
     // 1. Revenue Calculations
-    const approvedPayments = payments.filter((p) => p.status === 'approved');
+    const approvedPayments = payments.filter((p: any) => p.status === 'approved');
     const totalPaymentsRevenue = approvedPayments.reduce((sum, p) => sum + (p.amount_bdt || 0), 0);
 
     const tierCounts: Record<SubscriptionTier, number> = { free: 0, basic: 0, pro: 0, business: 0 };
     const statusCounts: Record<string, number> = { active: 0, pending: 0, unpaid: 0, expired: 0, cancelled: 0, blocked: 0 };
 
-    users.forEach((u) => {
+    users.forEach((u: any) => {
       const t = (u.subscription_tier as SubscriptionTier) || 'free';
       const s = u.subscription_status || 'unpaid';
       if (tierCounts[t] !== undefined) tierCounts[t]++;
@@ -3060,9 +3087,9 @@ app.get('/api/v1/admin/stats', adminKeyAuthMiddleware, async (_req, res) => {
     });
 
     // 2. Payouts Calculations
-    const approvedWithdrawals = withdrawals.filter((w) => w.status === 'approved');
-    const pendingWithdrawals = withdrawals.filter((w) => w.status === 'pending');
-    const rejectedWithdrawals = withdrawals.filter((w) => w.status === 'rejected');
+    const approvedWithdrawals = withdrawals.filter((w: any) => w.status === 'approved');
+    const pendingWithdrawals = withdrawals.filter((w: any) => w.status === 'pending');
+    const rejectedWithdrawals = withdrawals.filter((w: any) => w.status === 'rejected');
 
     const totalPaidOutBdt = approvedWithdrawals.reduce((sum, w) => sum + (w.amount_bdt || 0), 0);
     const totalPendingPayoutBdt = pendingWithdrawals.reduce((sum, w) => sum + (w.amount_bdt || 0), 0);
@@ -3132,43 +3159,22 @@ app.get('/api/v1/admin/stats', adminKeyAuthMiddleware, async (_req, res) => {
 // Tutorial Videos Endpoints (Public GET / Admin-Only POST, PUT, DELETE)
 // ----------------------------------------------------------------------------
 // GET /api/tutorials - Available to all users (view tutorials)
-app.get('/api/tutorials', (_req, res) => {
+app.get('/api/tutorials', async (_req, res) => {
   try {
-    const tutorials = readLocalTutorials();
+    const tutorials = await runAdminQuery(
+      supabase!.from('tutorial_videos').select('*').order('created_at', { ascending: false }),
+      'list tutorial videos',
+    );
     return res.status(200).json({ success: true, tutorials });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
 });
 
-// Helper to authenticate Admin role for tutorial mutations
-function checkAdminPermission(req: express.Request, res: express.Response): UserProfile | null {
-  const adminSecretHeader = (req.headers['x-admin-secret'] as string | undefined)?.trim();
-  const authHeader = req.headers['authorization'] as string | undefined;
-  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : undefined;
-  const users = readLocalUsers();
-
-  if ((adminSecretHeader && adminSecretHeader === ADMIN_SECRET_KEY) || (bearerToken && bearerToken === ADMIN_SECRET_KEY)) {
-    return users.find((u) => u.role === 'admin') || users[0];
-  }
-
-  const userId = (req.headers['x-user-id'] as string) || req.body?.adminUserId;
-  const user = userId ? users.find((u) => u.id === userId) : users.find((u) => u.role === 'admin');
-  if (!user || user.role !== 'admin') {
-    res.status(403).json({
-      success: false,
-      error: '403 Forbidden: Administrator role or valid x-admin-secret required.',
-    });
-    return null;
-  }
-  return user;
-}
-
 // POST /api/tutorials - Admin only: Add new tutorial
-app.post('/api/tutorials', (req, res) => {
+app.post('/api/tutorials', requireAdmin, async (req, res) => {
   try {
-    const adminUser = checkAdminPermission(req, res);
-    if (!adminUser) return;
+    const adminUser = (req as any).adminUser;
 
     const { title, description, video_url, category, duration_minutes, thumbnail_url } = req.body;
     if (!title || !String(title).trim()) {
@@ -3180,8 +3186,6 @@ app.post('/api/tutorials', (req, res) => {
 
     const cleanUrl = String(video_url).trim();
     const ytId = extractYouTubeId(cleanUrl);
-    const tutorials = readLocalTutorials();
-
     const newTutorial: TutorialVideo = {
       id: `tut-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       title: String(title).trim(),
@@ -3196,41 +3200,39 @@ app.post('/api/tutorials', (req, res) => {
           : ytId
           ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`
           : undefined,
-      created_by: adminUser.full_name || 'StreamPulse Admin',
+      created_by: adminUser.full_name || adminUser.email || 'StreamPulse Admin',
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
 
-    tutorials.unshift(newTutorial);
-    writeLocalTutorials(tutorials);
+    const savedTutorial = await runAdminQuery(
+      supabase!.from('tutorial_videos').insert(newTutorial).select('*').single(),
+      'create tutorial video',
+    );
 
-    return res.status(201).json({ success: true, tutorial: newTutorial, message: 'Tutorial video published successfully' });
+    return res.status(201).json({ success: true, tutorial: savedTutorial, message: 'Tutorial video published successfully' });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
 });
 
 // PUT /api/tutorials/:id - Admin only: Edit tutorial
-app.put('/api/tutorials/:id', (req, res) => {
+app.put('/api/tutorials/:id', requireAdmin, async (req, res) => {
   try {
-    const adminUser = checkAdminPermission(req, res);
-    if (!adminUser) return;
-
     const { id } = req.params;
     const { title, description, video_url, category, duration_minutes, thumbnail_url } = req.body;
-    const tutorials = readLocalTutorials();
-    const idx = tutorials.findIndex((t) => t.id === id);
-
-    if (idx === -1) {
+    const current = await runAdminQuery(
+      supabase!.from('tutorial_videos').select('*').eq('id', id).maybeSingle(),
+      'find tutorial video',
+    );
+    if (!current) {
       return res.status(404).json({ success: false, error: 'Tutorial video not found' });
     }
 
-    const current = tutorials[idx];
     const newVideoUrl = video_url !== undefined ? String(video_url).trim() : current.video_url;
     const ytId = extractYouTubeId(newVideoUrl);
 
-    tutorials[idx] = {
-      ...current,
+    const patch = {
       title: title !== undefined ? String(title).trim() : current.title,
       description: description !== undefined ? String(description).trim() : current.description,
       video_url: newVideoUrl,
@@ -3246,28 +3248,28 @@ app.put('/api/tutorials/:id', (req, res) => {
       updated_at: new Date().toISOString(),
     };
 
-    writeLocalTutorials(tutorials);
-    return res.status(200).json({ success: true, tutorial: tutorials[idx], message: 'Tutorial video updated successfully' });
+    const updatedTutorial = await runAdminQuery(
+      supabase!.from('tutorial_videos').update(patch).eq('id', id).select('*').single(),
+      'update tutorial video',
+    );
+    return res.status(200).json({ success: true, tutorial: updatedTutorial, message: 'Tutorial video updated successfully' });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
 });
 
 // DELETE /api/tutorials/:id - Admin only: Delete tutorial
-app.delete('/api/tutorials/:id', (req, res) => {
+app.delete('/api/tutorials/:id', requireAdmin, async (req, res) => {
   try {
-    const adminUser = checkAdminPermission(req, res);
-    if (!adminUser) return;
-
     const { id } = req.params;
-    let tutorials = readLocalTutorials();
-    const exists = tutorials.some((t) => t.id === id);
-    if (!exists) {
+    const deleted = await runAdminQuery(
+      supabase!.from('tutorial_videos').delete().eq('id', id).select('id').maybeSingle(),
+      'delete tutorial video',
+    );
+    if (!deleted) {
       return res.status(404).json({ success: false, error: 'Tutorial video not found' });
     }
 
-    tutorials = tutorials.filter((t) => t.id !== id);
-    writeLocalTutorials(tutorials);
     return res.status(200).json({ success: true, message: 'Tutorial video deleted successfully' });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -3282,14 +3284,28 @@ app.delete('/api/tutorials/:id', (req, res) => {
 // In-App Automated Expiry & Renewal Notifications Endpoints
 // ----------------------------------------------------------------------------
 // GET /api/notifications
-app.get('/api/notifications', (req, res) => {
+app.get('/api/notifications', async (req, res) => {
   try {
     const userId = req.headers['x-user-id'] as string;
     const users = readLocalUsers();
     const user = (userId ? users.find((u) => u.id === userId) : null) || users[0];
     if (!user) return res.status(200).json({ success: true, notifications: [], unreadCount: 0 });
 
-    const notifications = readLocalNotifications().filter((n) => n.user_id === user.id);
+    const [databaseNotifications, localNotifications] = await Promise.all([
+      runAdminQuery(
+        supabase!.from('notifications').select('*').eq('user_id', user.id).order('created_at', { ascending: false }),
+        'load Supabase user notifications',
+      ).catch((error) => {
+        console.error('[Supabase] Could not load user notifications:', error);
+        return [];
+      }),
+      Promise.resolve(readLocalNotifications().filter((notification) => notification.user_id === user.id)),
+    ]);
+    const notificationsById = new Map<string, any>();
+    for (const notification of [...localNotifications, ...databaseNotifications]) notificationsById.set(notification.id, notification);
+    const notifications = [...notificationsById.values()].sort(
+      (left, right) => new Date(right.created_at).getTime() - new Date(left.created_at).getTime(),
+    );
     const unreadCount = notifications.filter((n) => !n.is_read).length;
     return res.status(200).json({ success: true, notifications, unreadCount });
   } catch (err: any) {
@@ -3298,9 +3314,18 @@ app.get('/api/notifications', (req, res) => {
 });
 
 // POST /api/notifications/:id/read
-app.post('/api/notifications/:id/read', (req, res) => {
+app.post('/api/notifications/:id/read', async (req, res) => {
   try {
     const { id } = req.params;
+    const updated = await runAdminQuery(
+      supabase!.from('notifications').update({ is_read: true }).eq('id', id).select('id').maybeSingle(),
+      'mark Supabase notification as read',
+    ).catch((error) => {
+      console.error('[Supabase] Could not update notification status:', error);
+      return null;
+    });
+    if (updated) return res.status(200).json({ success: true, message: 'Notification marked as read' });
+
     const notifications = readLocalNotifications();
     const notif = notifications.find((n) => n.id === id);
     if (notif) {
@@ -4692,11 +4717,10 @@ app.get('/api/streams/:id/logs', (req, res) => {
 // 8. GET /api/system-settings & POST /api/admin/scale
 app.get('/api/system-settings', async (_req, res) => {
   try {
-    if (supabase) {
-      const { data } = await supabase.from('system_settings').select('*').eq('id', 'primary_cluster').single();
-      if (data) return res.status(200).json({ success: true, settings: data });
-    }
-    const settings = readLocalSettings();
+    const settings = await runAdminQuery(
+      supabase!.from('system_settings').select('*').eq('id', 'primary_cluster').single(),
+      'read cluster settings',
+    );
     return res.status(200).json({ success: true, settings });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -4720,18 +4744,18 @@ app.post('/api/admin/scale', requireAdmin, async (req, res) => {
       updated_at: new Date().toISOString(),
     };
 
-    if (supabase) {
-      const { data } = await supabase.from('system_settings').update(payload).eq('id', 'primary_cluster').select().single();
-      if (data) return res.status(200).json({ success: true, settings: data });
-    }
-
-    const current = readLocalSettings();
-    const updated = { ...current, ...payload };
-    writeLocalSettings(updated);
+    const updated = await runAdminQuery(
+      supabase!.from('system_settings').upsert({
+        id: 'primary_cluster',
+        updated_by: (req as any).adminUser?.id || null,
+        ...payload,
+      }, { onConflict: 'id' }).select('*').single(),
+      'scale cluster settings',
+    );
 
     return res.status(200).json({
       success: true,
-      message: '1-Click dynamic scaling updated in memory and persistent storage',
+      message: '1-Click dynamic scaling updated in Supabase',
       settings: updated,
     });
   } catch (err: any) {
@@ -4739,33 +4763,36 @@ app.post('/api/admin/scale', requireAdmin, async (req, res) => {
   }
 });
 
-// POST /api/admin/verify-secret (Authenticate Admin Secret Key for API Bridge)
-app.post('/api/admin/verify-secret', (req, res) => {
-  const { secret } = req.body;
-  if (!secret) {
-    return res.status(400).json({ success: false, error: 'Admin secret is required' });
+// POST /api/admin/verify-secret (Verify a Supabase administrator access token)
+app.post('/api/admin/verify-secret', async (req, res, next) => {
+  const secret = typeof req.body?.secret === 'string' ? req.body.secret.trim() : '';
+  const bearerToken = (req.headers.authorization as string | undefined)?.match(/^Bearer\s+([^\s]+)$/i)?.[1];
+  const token = bearerToken || secret;
+  if (!token) return res.status(400).json({ success: false, error: 'A Supabase access token is required.' });
+  if (!isSupabaseAdminConfigured || !supabase) {
+    return res.status(503).json({ success: false, error: 'Supabase admin service is not configured.' });
   }
-
-  if (String(secret).trim() === ADMIN_SECRET_KEY) {
-    return res.status(200).json({
-      success: true,
-      message: 'Admin Secret Key verified successfully. Secure API bridge established.',
-      token: ADMIN_SECRET_KEY,
-    });
+  try {
+    const profile = await authenticateAdminToken(token);
+    if (!profile) return res.status(401).json({ success: false, error: 'Supabase administrator authentication failed.' });
+    return res.status(200).json({ success: true, message: 'Supabase administrator session verified.', token });
+  } catch (error) {
+    return next(error);
   }
-
-  return res.status(401).json({
-    success: false,
-    error: 'Invalid Admin Secret Key. Access denied.',
-  });
 });
 
 
 // 9b. Admin User Management Endpoints
 app.get('/api/admin/users', requireAdmin, async (_req, res) => {
   try {
-    const users = readLocalUsers();
-    const safeUsers = users.map(({ password, ...u }) => u);
+    const profiles = await runAdminQuery(
+      supabase!.from('profiles').select('id,email,full_name,role,subscription_tier,subscription_status,is_banned,channel_limit,video_limit,duration_days,hour_limit,has_watermark,is_brand_free,price_bdt,expires_at,created_at,updated_at,referral_code,referred_by_code,reward_credits_bdt,trial_days_bonus').order('created_at', { ascending: false }),
+      'list admin users',
+    );
+    const safeUsers = profiles.map((profile: any) => ({
+      ...profile,
+      subscription_status: profile.is_banned ? 'blocked' : profile.subscription_status,
+    }));
     return res.status(200).json({ success: true, users: safeUsers });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -4776,22 +4803,17 @@ app.post('/api/admin/users/:id/status', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
-    const users = readLocalUsers();
-    const idx = users.findIndex((u) => u.id === id);
-    if (idx === -1) return res.status(404).json({ success: false, error: 'User not found' });
-
-    users[idx].subscription_status = status;
-    users[idx].updated_at = new Date().toISOString();
-    writeLocalUsers(users);
-
-    if (supabase) {
-      try {
-        await supabase.from('profiles').update({ subscription_status: status, updated_at: users[idx].updated_at }).eq('id', id);
-      } catch (e) {}
-    }
-
-    const { password, ...safeUser } = users[idx];
-    return res.status(200).json({ success: true, user: safeUser, message: `User status updated to ${status}` });
+    const validStatuses: SubscriptionStatus[] = ['pending', 'unpaid', 'active', 'cancelled', 'expired', 'blocked'];
+    if (!validStatuses.includes(status)) return res.status(400).json({ success: false, error: 'Invalid subscription status.' });
+    const updatedUser = await runAdminQuery(
+      supabase!.from('profiles').update({
+        ...(status === 'blocked' ? { is_banned: true } : { subscription_status: status, is_banned: false }),
+        updated_at: new Date().toISOString(),
+      }).eq('id', id).select('id,email,full_name,role,subscription_tier,subscription_status,is_banned,channel_limit,video_limit,duration_days,hour_limit,has_watermark,is_brand_free,price_bdt,expires_at,created_at,updated_at,reward_credits_bdt,trial_days_bonus').maybeSingle(),
+      'update user status',
+    );
+    if (!updatedUser) return res.status(404).json({ success: false, error: 'User not found' });
+    return res.status(200).json({ success: true, user: sanitizeAdminProfile(updatedUser), message: `User status updated to ${status}` });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -4806,32 +4828,20 @@ app.post('/api/admin/users/:id/plan', requireAdmin, async (req, res) => {
       return res.status(400).json({ success: false, error: 'Invalid plan tier' });
     }
 
-    const users = readLocalUsers();
-    const idx = users.findIndex((u) => u.id === id);
-    if (idx === -1) return res.status(404).json({ success: false, error: 'User not found' });
-
     const tierConfig = getTierConfig(tier);
     const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
-
-    users[idx] = {
-      ...users[idx],
+    const updatedUser = await runAdminQuery(
+      supabase!.from('profiles').update({
       subscription_tier: tier,
       subscription_status: 'active',
       expires_at: expiresAt,
       ...tierConfig,
       updated_at: new Date().toISOString(),
-    };
-
-    writeLocalUsers(users);
-
-    if (supabase) {
-      try {
-        await supabase.from('profiles').update(users[idx]).eq('id', id);
-      } catch (e) {}
-    }
-
-    const { password, ...safeUser } = users[idx];
-    return res.status(200).json({ success: true, user: safeUser, message: `User plan updated to ${tier.toUpperCase()}` });
+      }).eq('id', id).select('id,email,full_name,role,subscription_tier,subscription_status,channel_limit,video_limit,duration_days,hour_limit,has_watermark,is_brand_free,price_bdt,expires_at,created_at,updated_at,reward_credits_bdt,trial_days_bonus').maybeSingle(),
+      'update user plan',
+    );
+    if (!updatedUser) return res.status(404).json({ success: false, error: 'User not found' });
+    return res.status(200).json({ success: true, user: sanitizeAdminProfile(updatedUser), message: `User plan updated to ${tier.toUpperCase()}` });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -4845,22 +4855,12 @@ app.post('/api/admin/users/:id/role', requireAdmin, async (req, res) => {
       return res.status(400).json({ success: false, error: 'Invalid role' });
     }
 
-    const users = readLocalUsers();
-    const idx = users.findIndex((u) => u.id === id);
-    if (idx === -1) return res.status(404).json({ success: false, error: 'User not found' });
-
-    users[idx].role = role;
-    users[idx].updated_at = new Date().toISOString();
-    writeLocalUsers(users);
-
-    if (supabase) {
-      try {
-        await supabase.from('profiles').update({ role, updated_at: users[idx].updated_at }).eq('id', id);
-      } catch (e) {}
-    }
-
-    const { password, ...safeUser } = users[idx];
-    return res.status(200).json({ success: true, user: safeUser, message: `User role updated to ${role}` });
+    const updatedUser = await runAdminQuery(
+      supabase!.from('profiles').update({ role, updated_at: new Date().toISOString() }).eq('id', id).select('id,email,full_name,role,subscription_tier,subscription_status,created_at,updated_at').maybeSingle(),
+      'update user role',
+    );
+    if (!updatedUser) return res.status(404).json({ success: false, error: 'User not found' });
+    return res.status(200).json({ success: true, user: sanitizeAdminProfile(updatedUser), message: `User role updated to ${role}` });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -4869,9 +4869,9 @@ app.post('/api/admin/users/:id/role', requireAdmin, async (req, res) => {
 // ----------------------------------------------------------------------------
 // Dynamic Payment Settings & User Statistics APIs
 // ----------------------------------------------------------------------------
-app.get('/api/payment-settings', (_req, res) => {
+app.get('/api/payment-settings', async (_req, res) => {
   try {
-    const settings = readPaymentSettings();
+    const settings = await readAdminSetting('payment_gateways', readPaymentSettings());
     return res.status(200).json({ success: true, settings });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -4882,10 +4882,12 @@ app.get('/api/payment-settings', (_req, res) => {
 // Dynamic Legal & Site Content APIs (TOS, Privacy Policy, AUP, Tier Limits)
 // ----------------------------------------------------------------------------
 // Public GET /api/site-content (Consumed by user-facing pages and LegalTermsModal)
-app.get('/api/site-content', (_req, res) => {
+app.get('/api/site-content', async (_req, res) => {
   try {
-    const content = readSiteContent();
-    const payments = readPaymentSettings();
+    const [content, payments] = await Promise.all([
+      readAdminSetting('site_content', readSiteContent()),
+      readAdminSetting('payment_gateways', readPaymentSettings()),
+    ]);
     return res.status(200).json({
       success: true,
       content: {
@@ -4901,7 +4903,7 @@ app.get('/api/site-content', (_req, res) => {
 // Protected GET /api/admin/site-content
 app.get('/api/admin/site-content', requireAdmin, async (_req, res) => {
   try {
-    const content = readSiteContent();
+    const content = await readAdminSetting('site_content', readSiteContent());
     return res.status(200).json({ success: true, content });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -4911,29 +4913,20 @@ app.get('/api/admin/site-content', requireAdmin, async (_req, res) => {
 // Protected PUT /api/admin/site-content (Real-time updates saved to Supabase and local file)
 app.put('/api/admin/site-content', requireAdmin, async (req, res) => {
   try {
-    const current = readSiteContent();
+    const current = await readAdminSetting('site_content', readSiteContent());
     const updated = {
       ...current,
       ...req.body,
       last_updated: new Date().toISOString(),
     };
-    writeSiteContent(updated);
-
-    if (supabase) {
-      try {
-        await supabase.from('system_settings').upsert({
-          id: 'site_content',
-          ...updated,
-        });
-      } catch (e) {}
-    }
+    const saved = await writeAdminSetting('site_content', updated, (req as any).adminUser?.id);
 
     // Broadcast in real-time across all connected WebSocket clients
-    broadcastConfigUpdate('site_content', updated);
+    broadcastConfigUpdate('site_content', saved);
 
     return res.status(200).json({
       success: true,
-      content: updated,
+      content: saved,
       message: 'Legal policies, AUP, and subscription limits updated and propagated across the platform!',
     });
   } catch (err: any) {
@@ -4943,21 +4936,16 @@ app.put('/api/admin/site-content', requireAdmin, async (req, res) => {
 
 app.put('/api/admin/payment-settings', requireAdmin, async (req, res) => {
   try {
-    const current = readPaymentSettings();
+    const current = await readAdminSetting('payment_gateways', readPaymentSettings());
     const updated = { ...current, ...req.body, updated_at: new Date().toISOString() };
-    writePaymentSettings(updated);
-    if (supabase) {
-      try {
-        await supabase.from('system_settings').upsert({ id: 'payment_gateways', ...updated });
-      } catch (e) {}
-    }
+    const saved = await writeAdminSetting('payment_gateways', updated, (req as any).adminUser?.id);
 
     // Broadcast in real-time across all connected WebSocket clients
-    broadcastConfigUpdate('payment_settings', updated);
+    broadcastConfigUpdate('payment_settings', saved);
 
     return res.status(200).json({
       success: true,
-      settings: updated,
+      settings: saved,
       message: 'Payment gateway numbers and WhatsApp support number updated successfully',
     });
   } catch (err: any) {
@@ -4968,7 +4956,7 @@ app.put('/api/admin/payment-settings', requireAdmin, async (req, res) => {
 // ----------------------------------------------------------------------------
 // Instant API Handshake & Auto-Discovery Endpoint
 // POST /api/admin/sync-config
-// Verifies ADMIN_SECRET_KEY, updates configs, and pushes live broadcasts
+// Updates Supabase-backed configs and pushes live broadcasts
 // to all active worker nodes & connected frontend clients seamlessly.
 // ----------------------------------------------------------------------------
 app.post('/api/admin/sync-config', requireAdmin, async (req, res) => {
@@ -4978,36 +4966,26 @@ app.post('/api/admin/sync-config', requireAdmin, async (req, res) => {
     let updatedSiteContent = null;
 
     if (settings) {
-      const current = readPaymentSettings();
+      const current = await readAdminSetting('payment_gateways', readPaymentSettings());
       updatedPaymentSettings = { ...current, ...settings, updated_at: new Date().toISOString() };
-      writePaymentSettings(updatedPaymentSettings);
-      if (supabase) {
-        try {
-          await supabase.from('system_settings').upsert({ id: 'payment_gateways', ...updatedPaymentSettings });
-        } catch (e) {}
-      }
+      updatedPaymentSettings = await writeAdminSetting('payment_gateways', updatedPaymentSettings, (req as any).adminUser?.id);
     }
 
     if (content || tier_limits) {
-      const current = readSiteContent();
+      const current = await readAdminSetting('site_content', readSiteContent());
       updatedSiteContent = {
         ...current,
         ...(content || {}),
         tier_limits: tier_limits || content?.tier_limits || current.tier_limits,
         last_updated: new Date().toISOString(),
       };
-      writeSiteContent(updatedSiteContent);
-      if (supabase) {
-        try {
-          await supabase.from('system_settings').upsert({ id: 'site_content', ...updatedSiteContent });
-        } catch (e) {}
-      }
+      updatedSiteContent = await writeAdminSetting('site_content', updatedSiteContent, (req as any).adminUser?.id);
     }
 
     const payload = {
       section: section || 'all',
-      paymentSettings: updatedPaymentSettings || readPaymentSettings(),
-      siteContent: updatedSiteContent || readSiteContent(),
+      paymentSettings: updatedPaymentSettings || await readAdminSetting('payment_gateways', readPaymentSettings()),
+      siteContent: updatedSiteContent || await readAdminSetting('site_content', readSiteContent()),
       message: announce_message || 'Admin configuration synchronized instantly',
       syncedAt: new Date().toISOString(),
     };
@@ -5032,10 +5010,12 @@ app.post('/api/admin/sync-config', requireAdmin, async (req, res) => {
 // GET /api/admin/system-config (Unified VPS Subdomain & Dynamic Settings Bridge)
 app.get('/api/admin/system-config', requireAdmin, async (_req, res) => {
   try {
-    const paymentSettings = readPaymentSettings();
-    const clusterSettings = readLocalSettings();
-    const users = readLocalUsers();
-    const payments = readLocalPayments();
+    const [paymentSettings, clusterSettings, users, payments] = await Promise.all([
+      readAdminSetting('payment_gateways', readPaymentSettings()),
+      runAdminQuery(supabase!.from('system_settings').select('*').eq('id', 'primary_cluster').single(), 'read admin cluster settings'),
+      runAdminQuery(supabase!.from('profiles').select('id,subscription_status'), 'load admin system user metrics'),
+      runAdminQuery(supabase!.from('subscription_payment_requests').select('id,status'), 'load admin system payment metrics'),
+    ]) as [any, any, any[], any[]];
 
     return res.status(200).json({
       success: true,
@@ -5050,13 +5030,13 @@ app.get('/api/admin/system-config', requireAdmin, async (_req, res) => {
           reverse_proxy: 'Nginx TLS Reverse Proxy',
         },
         security: {
-          admin_secret_protected: true,
-          header_name: 'x-admin-secret',
-          token_lockdown: '100% Server Vault Isolation',
+          supabase_auth_required: true,
+          header_name: 'Authorization: Bearer',
+          role_source: 'public.profiles',
         },
         stats: {
-          totalRegisteredUsers: 10482 + users.length,
-          activeUsers: 3415 + Math.round(users.length * 0.4),
+          totalRegisteredUsers: users.length,
+          activeUsers: users.filter((user: any) => user.subscription_status === 'active').length,
           totalPayments: payments.length,
           pendingPayments: payments.filter((p) => p.status === 'pending').length,
           approvedPayments: payments.filter((p) => p.status === 'approved').length,
@@ -5076,32 +5056,31 @@ app.put('/api/admin/system-config', requireAdmin, async (req, res) => {
     let updatedCluster = null;
 
     if (payment_settings) {
-      const current = readPaymentSettings();
+      const current = await readAdminSetting('payment_gateways', readPaymentSettings());
       updatedPayments = { ...current, ...payment_settings, updated_at: new Date().toISOString() };
-      writePaymentSettings(updatedPayments);
-      if (supabase) {
-        try {
-          await supabase.from('system_settings').upsert({ id: 'payment_gateways', ...updatedPayments });
-        } catch (e) {}
-      }
+      updatedPayments = await writeAdminSetting('payment_gateways', updatedPayments, (req as any).adminUser?.id);
     }
 
     if (cluster_settings) {
-      const currentCluster = readLocalSettings();
+      const currentCluster = await runAdminQuery(
+        supabase!.from('system_settings').select('*').eq('id', 'primary_cluster').single(),
+        'read cluster settings before update',
+      );
       updatedCluster = { ...currentCluster, ...cluster_settings, last_scaled_at: new Date().toISOString() };
-      writeLocalSettings(updatedCluster);
-      if (supabase) {
-        try {
-          await supabase.from('system_settings').upsert(updatedCluster);
-        } catch (e) {}
-      }
+      updatedCluster = await runAdminQuery(
+        supabase!.from('system_settings').upsert({
+          ...updatedCluster,
+          updated_by: (req as any).adminUser?.id || null,
+        }, { onConflict: 'id' }).select('*').single(),
+        'update cluster settings',
+      );
     }
 
     return res.status(200).json({
       success: true,
       message: 'System settings and payment gateway configurations updated in real-time!',
-      payment_settings: updatedPayments || readPaymentSettings(),
-      cluster_settings: updatedCluster || readLocalSettings(),
+      payment_settings: updatedPayments || await readAdminSetting('payment_gateways', readPaymentSettings()),
+      cluster_settings: updatedCluster || await runAdminQuery(supabase!.from('system_settings').select('*').eq('id', 'primary_cluster').single(), 'read cluster settings'),
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -5110,13 +5089,17 @@ app.put('/api/admin/system-config', requireAdmin, async (req, res) => {
 
 app.get('/api/admin/user-stats', requireAdmin, async (_req, res) => {
   try {
-    const users = readLocalUsers();
-    const baseTotal = 10482;
-    const baseActive = 3415;
-    const totalRegisteredUsers = baseTotal + users.length;
-    const activeUsers = baseActive + Math.round(users.length * 0.4);
+    const users: any[] = await runAdminQuery(
+      supabase!.from('profiles').select('id,subscription_status'),
+      'load admin user statistics',
+    );
+    const totalRegisteredUsers = users.length;
+    const activeUsers = users.filter((user: any) => user.subscription_status === 'active').length;
     const activeSubscriptions = users.filter((u) => u.subscription_status === 'active').length;
-    const payments = readLocalPayments();
+    const payments: any[] = await runAdminQuery(
+      supabase!.from('subscription_payment_requests').select('id,status'),
+      'load admin payment statistics',
+    );
     const pendingPaymentsCount = payments.filter((p) => p.status === 'pending').length;
 
     return res.status(200).json({
@@ -5140,11 +5123,12 @@ app.get('/api/admin/user-stats', requireAdmin, async (_req, res) => {
 app.get('/api/admin/payment-requests', requireAdmin, async (req, res) => {
   try {
     const status = req.query.status as string;
-    let payments = readLocalPayments();
-    if (status && ['pending', 'approved', 'rejected'].includes(status)) {
-      payments = payments.filter((p) => p.status === status);
-    }
-    const all = readLocalPayments();
+    let query = supabase!.from('subscription_payment_requests').select('*').order('created_at', { ascending: false });
+    if (status && ['pending', 'approved', 'rejected'].includes(status)) query = query.eq('status', status);
+    const [payments, all] = await Promise.all([
+      runAdminQuery(query, 'list admin payment requests'),
+      runAdminQuery(supabase!.from('subscription_payment_requests').select('id,status'), 'count admin payment requests'),
+    ]) as [any[], any[]];
     return res.status(200).json({
       success: true,
       paymentRequests: payments,
@@ -5160,82 +5144,64 @@ app.get('/api/admin/payment-requests', requireAdmin, async (req, res) => {
 app.post('/api/admin/payment-requests/:id/approve', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    const adminUser = (req as any).user as UserProfile;
-
-    const payments = readLocalPayments();
-    const payIdx = payments.findIndex((p) => p.id === id);
-    if (payIdx === -1) {
+    const adminUser = (req as any).adminUser;
+    const payReq = await runAdminQuery(
+      supabase!.from('subscription_payment_requests').select('*').eq('id', id).maybeSingle(),
+      'find payment request for approval',
+    );
+    if (!payReq) {
       return res.status(404).json({ success: false, error: 'Payment request not found' });
     }
-
-    const payReq = payments[payIdx];
     if (payReq.status === 'approved') {
       return res.status(400).json({ success: false, error: 'This payment has already been approved' });
     }
 
-    // Update payment request
-    payReq.status = 'approved';
-    payReq.approved_at = new Date().toISOString();
-    payReq.approved_by = adminUser ? adminUser.id : 'admin';
-    payReq.updated_at = new Date().toISOString();
-    payments[payIdx] = payReq;
-    writeLocalPayments(payments);
+    const targetUser = await runAdminQuery(
+      supabase!.from('profiles').select('*').eq('id', payReq.user_id).maybeSingle(),
+      'find payment owner profile',
+    ) || await runAdminQuery(
+      supabase!.from('profiles').select('*').eq('email', String(payReq.user_email).toLowerCase()).maybeSingle(),
+      'find payment owner profile by email',
+    );
+    if (!targetUser) return res.status(404).json({ success: false, error: 'Payment owner profile not found' });
 
-    // Upgrade target user in users.json
-    const users = readLocalUsers();
-    const userIdx = users.findIndex((u) => u.id === payReq.user_id || u.email.toLowerCase() === payReq.user_email.toLowerCase());
-
-    let updatedUser: UserProfile | null = null;
-    if (userIdx !== -1) {
-      const tierConfig = getTierConfig(payReq.plan_tier);
-      const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
-
-      updatedUser = {
-        ...users[userIdx],
+    const now = new Date().toISOString();
+    const tierConfig = getTierConfig(payReq.plan_tier as SubscriptionTier);
+    const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
+    const updatedUser = await runAdminQuery(
+      supabase!.from('profiles').update({
         subscription_tier: payReq.plan_tier,
         subscription_status: 'active',
         expires_at: expiresAt,
         ...tierConfig,
-        updated_at: new Date().toISOString(),
-      };
-
-      users[userIdx] = updatedUser;
-      writeLocalUsers(users);
-
-      if (supabase) {
-        try {
-          await supabase.from('profiles').update(updatedUser).eq('id', users[userIdx].id);
-        } catch (e) {}
-      }
-    }
-
-    if (supabase) {
-      try {
-        await supabase.from('subscription_payment_requests').update({
-          status: 'approved',
-          approved_at: payReq.approved_at,
-          approved_by: payReq.approved_by,
-        }).eq('id', id);
-      } catch (e) {}
-    }
+        updated_at: now,
+      }).eq('id', targetUser.id).select('*').single(),
+      'activate profile after payment approval',
+    );
+    const updatedPayment = await runAdminQuery(
+      supabase!.from('subscription_payment_requests').update({
+        status: 'approved',
+        approved_at: now,
+        approved_by: adminUser?.id || null,
+        updated_at: now,
+      }).eq('id', id).select('*').single(),
+      'approve subscription payment request',
+    );
 
     // In-app celebration notification for the user
-    const notifications = readLocalNotifications();
-    notifications.unshift({
-      id: crypto.randomUUID(),
+    await runAdminQuery(supabase!.from('notifications').insert({
       user_id: payReq.user_id,
       title: `🎉 ${payReq.plan_tier.toUpperCase()} Plan Approved & Activated!`,
       message: `Your payment of ${payReq.amount_bdt} BDT via ${payReq.payment_method.toUpperCase()} (TrxID: ${payReq.trx_id}) has been approved by admin. 24/7 continuous cloud streaming is now unlocked!`,
       type: 'system',
       is_read: false,
-      created_at: new Date().toISOString(),
-    });
-    writeLocalNotifications(notifications);
+      created_at: now,
+    }), 'notify user of payment approval');
 
     return res.status(200).json({
       success: true,
-      paymentRequest: payReq,
-      updatedUser: updatedUser ? (({ password, ...u }) => u)(updatedUser) : null,
+      paymentRequest: updatedPayment,
+      updatedUser: sanitizeAdminProfile(updatedUser),
       message: `Payment approved! User ${payReq.user_email} upgraded to ${payReq.plan_tier.toUpperCase()} Plan.`,
     });
   } catch (err: any) {
@@ -5249,53 +5215,48 @@ app.post('/api/admin/payment-requests/:id/reject', requireAdmin, async (req, res
     const { id } = req.params;
     const { reason } = req.body;
 
-    const payments = readLocalPayments();
-    const payIdx = payments.findIndex((p) => p.id === id);
-    if (payIdx === -1) {
+    const payReq = await runAdminQuery(
+      supabase!.from('subscription_payment_requests').select('*').eq('id', id).maybeSingle(),
+      'find payment request for rejection',
+    );
+    if (!payReq) {
       return res.status(404).json({ success: false, error: 'Payment request not found' });
     }
 
-    const payReq = payments[payIdx];
-    payReq.status = 'rejected';
-    payReq.rejection_reason = reason ? String(reason).trim() : 'Invalid Transaction ID or payment amount mismatch';
-    payReq.updated_at = new Date().toISOString();
-    payments[payIdx] = payReq;
-    writeLocalPayments(payments);
-
-    // If user was pending, revert to unpaid
-    const users = readLocalUsers();
-    const userIdx = users.findIndex((u) => u.id === payReq.user_id);
-    if (userIdx !== -1 && users[userIdx].subscription_status === 'pending') {
-      users[userIdx].subscription_status = 'unpaid';
-      users[userIdx].updated_at = new Date().toISOString();
-      writeLocalUsers(users);
-    }
-
-    if (supabase) {
-      try {
-        await supabase.from('subscription_payment_requests').update({
-          status: 'rejected',
-          rejection_reason: payReq.rejection_reason,
-        }).eq('id', id);
-      } catch (e) {}
+    const now = new Date().toISOString();
+    const rejectionReason = reason ? String(reason).trim() : 'Invalid Transaction ID or payment amount mismatch';
+    const updatedPayment = await runAdminQuery(
+      supabase!.from('subscription_payment_requests').update({
+        status: 'rejected',
+        rejection_reason: rejectionReason,
+        updated_at: now,
+      }).eq('id', id).select('*').single(),
+      'reject subscription payment request',
+    );
+    const user = await runAdminQuery(
+      supabase!.from('profiles').select('id,subscription_status').eq('id', payReq.user_id).maybeSingle(),
+      'find rejected payment owner',
+    );
+    if (user?.subscription_status === 'pending') {
+      await runAdminQuery(supabase!.from('profiles').update({
+        subscription_status: 'unpaid',
+        updated_at: now,
+      }).eq('id', user.id), 'revert pending profile after payment rejection');
     }
 
     // In-app notification for the user
-    const notifications = readLocalNotifications();
-    notifications.unshift({
-      id: crypto.randomUUID(),
+    await runAdminQuery(supabase!.from('notifications').insert({
       user_id: payReq.user_id,
       title: '❌ Payment Verification Issue',
-      message: `Your payment submission for ${payReq.plan_tier.toUpperCase()} Plan (TrxID: ${payReq.trx_id}) could not be verified. Reason: ${payReq.rejection_reason}. Please contact WhatsApp support.`,
+      message: `Your payment submission for ${payReq.plan_tier.toUpperCase()} Plan (TrxID: ${payReq.trx_id}) could not be verified. Reason: ${rejectionReason}. Please contact WhatsApp support.`,
       type: 'system',
       is_read: false,
-      created_at: new Date().toISOString(),
-    });
-    writeLocalNotifications(notifications);
+      created_at: now,
+    }), 'notify user of payment rejection');
 
     return res.status(200).json({
       success: true,
-      paymentRequest: payReq,
+      paymentRequest: updatedPayment,
       message: 'Payment request marked as rejected.',
     });
   } catch (err: any) {
