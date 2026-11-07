@@ -96,6 +96,34 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
           .channel('system_settings_changes')
           .on(
             'postgres_changes',
+            { event: '*', schema: 'public', table: 'payment_gateway_settings', filter: 'id=eq.primary' },
+            (payload) => {
+              if (payload.eventType === 'DELETE') {
+                void apiClient.getPaymentSettings().then((settings) => {
+                  if (settings) setPaymentSettings((prev) => ({ ...prev, ...settings }));
+                });
+                return;
+              }
+              const row = payload.new as Partial<PaymentGatewaySettings> & { id?: string };
+              setPaymentSettings((prev) => ({
+                ...prev,
+                ...Object.fromEntries([
+                  'bkash_personal',
+                  'bkash_merchant',
+                  'nagad_personal',
+                  'nagad_merchant',
+                  'rocket_personal',
+                  'rocket_merchant',
+                  'whatsapp_number',
+                ].filter((key) => typeof (row as any)[key] === 'string').map((key) => [key, (row as any)[key]])),
+              }));
+              setLastSyncedAt(new Date());
+              setBroadcastNotice('Payment methods updated by administrator in real time.');
+              setTimeout(() => setBroadcastNotice(null), 4000);
+            }
+          )
+          .on(
+            'postgres_changes',
             { event: '*', schema: 'public', table: 'system_settings' },
             (payload) => {
               console.log('[Supabase Real-Time] Received system_settings postgres_changes event:', payload);

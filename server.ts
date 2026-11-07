@@ -169,7 +169,7 @@ wss.on('connection', (ws: WebSocket) => {
 
   // Send the latest admin-managed configuration from Supabase on connect.
   void Promise.all([
-    readAdminSetting('payment_gateways', readPaymentSettings()),
+    readPaymentGatewaySettings(),
     readAdminSetting('site_content', readSiteContent()),
   ]).then(([paymentSettings, siteContent]) => {
     if (ws.readyState === WebSocket.OPEN) {
@@ -2027,6 +2027,47 @@ async function readAdminSetting(id: string, fallback: any): Promise<any> {
     `read ${id} settings`,
   );
   return row?.value ?? fallback;
+}
+
+const PAYMENT_GATEWAY_SETTING_COLUMNS = [
+  'bkash_personal',
+  'bkash_merchant',
+  'nagad_personal',
+  'nagad_merchant',
+  'rocket_personal',
+  'rocket_merchant',
+  'whatsapp_number',
+] as const;
+
+async function readPaymentGatewaySettings(): Promise<any> {
+  const row = await runAdminQuery(
+    supabase!.from('payment_gateway_settings')
+      .select(`${PAYMENT_GATEWAY_SETTING_COLUMNS.join(',')},updated_at`)
+      .eq('id', 'primary')
+      .maybeSingle(),
+    'read payment gateway columns',
+  );
+  const fallback = readPaymentSettings();
+  return row
+    ? Object.fromEntries(PAYMENT_GATEWAY_SETTING_COLUMNS.map((column) => [column, row[column] ?? fallback[column]]))
+    : fallback;
+}
+
+async function writePaymentGatewaySettings(settings: any, updatedBy?: string): Promise<any> {
+  const values = Object.fromEntries(PAYMENT_GATEWAY_SETTING_COLUMNS.map((column) => [
+    column,
+    typeof settings?.[column] === 'string' ? settings[column].trim() : readPaymentSettings()[column],
+  ]));
+  const row = await runAdminQuery(
+    supabase!.from('payment_gateway_settings').upsert({
+      id: 'primary',
+      ...values,
+      updated_at: new Date().toISOString(),
+      ...(updatedBy ? { updated_by: updatedBy } : {}),
+    }, { onConflict: 'id' }).select(`${PAYMENT_GATEWAY_SETTING_COLUMNS.join(',')},updated_at`).single(),
+    'write payment gateway columns',
+  );
+  return Object.fromEntries(PAYMENT_GATEWAY_SETTING_COLUMNS.map((column) => [column, row[column]]));
 }
 
 async function writeAdminSetting(id: string, value: any, updatedBy?: string): Promise<any> {
@@ -4871,7 +4912,7 @@ app.post('/api/admin/users/:id/role', requireAdmin, async (req, res) => {
 // ----------------------------------------------------------------------------
 app.get('/api/payment-settings', async (_req, res) => {
   try {
-    const settings = await readAdminSetting('payment_gateways', readPaymentSettings());
+    const settings = await readPaymentGatewaySettings();
     return res.status(200).json({ success: true, settings });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -4886,7 +4927,7 @@ app.get('/api/site-content', async (_req, res) => {
   try {
     const [content, payments] = await Promise.all([
       readAdminSetting('site_content', readSiteContent()),
-      readAdminSetting('payment_gateways', readPaymentSettings()),
+      readPaymentGatewaySettings(),
     ]);
     return res.status(200).json({
       success: true,
@@ -4936,9 +4977,7 @@ app.put('/api/admin/site-content', requireAdmin, async (req, res) => {
 
 app.put('/api/admin/payment-settings', requireAdmin, async (req, res) => {
   try {
-    const current = await readAdminSetting('payment_gateways', readPaymentSettings());
-    const updated = { ...current, ...req.body, updated_at: new Date().toISOString() };
-    const saved = await writeAdminSetting('payment_gateways', updated, (req as any).adminUser?.id);
+    const saved = await writePaymentGatewaySettings(req.body, (req as any).adminUser?.id);
 
     // Broadcast in real-time across all connected WebSocket clients
     broadcastConfigUpdate('payment_settings', saved);
@@ -4966,9 +5005,7 @@ app.post('/api/admin/sync-config', requireAdmin, async (req, res) => {
     let updatedSiteContent = null;
 
     if (settings) {
-      const current = await readAdminSetting('payment_gateways', readPaymentSettings());
-      updatedPaymentSettings = { ...current, ...settings, updated_at: new Date().toISOString() };
-      updatedPaymentSettings = await writeAdminSetting('payment_gateways', updatedPaymentSettings, (req as any).adminUser?.id);
+      updatedPaymentSettings = await writePaymentGatewaySettings(settings, (req as any).adminUser?.id);
     }
 
     if (content || tier_limits) {
@@ -4984,7 +5021,7 @@ app.post('/api/admin/sync-config', requireAdmin, async (req, res) => {
 
     const payload = {
       section: section || 'all',
-      paymentSettings: updatedPaymentSettings || await readAdminSetting('payment_gateways', readPaymentSettings()),
+      paymentSettings: updatedPaymentSettings || await readPaymentGatewaySettings(),
       siteContent: updatedSiteContent || await readAdminSetting('site_content', readSiteContent()),
       message: announce_message || 'Admin configuration synchronized instantly',
       syncedAt: new Date().toISOString(),
@@ -5011,7 +5048,7 @@ app.post('/api/admin/sync-config', requireAdmin, async (req, res) => {
 app.get('/api/admin/system-config', requireAdmin, async (_req, res) => {
   try {
     const [paymentSettings, clusterSettings, users, payments] = await Promise.all([
-      readAdminSetting('payment_gateways', readPaymentSettings()),
+      readPaymentGatewaySettings(),
       runAdminQuery(supabase!.from('system_settings').select('*').eq('id', 'primary_cluster').single(), 'read admin cluster settings'),
       runAdminQuery(supabase!.from('profiles').select('id,subscription_status'), 'load admin system user metrics'),
       runAdminQuery(supabase!.from('subscription_payment_requests').select('id,status'), 'load admin system payment metrics'),
@@ -5056,9 +5093,7 @@ app.put('/api/admin/system-config', requireAdmin, async (req, res) => {
     let updatedCluster = null;
 
     if (payment_settings) {
-      const current = await readAdminSetting('payment_gateways', readPaymentSettings());
-      updatedPayments = { ...current, ...payment_settings, updated_at: new Date().toISOString() };
-      updatedPayments = await writeAdminSetting('payment_gateways', updatedPayments, (req as any).adminUser?.id);
+      updatedPayments = await writePaymentGatewaySettings(payment_settings, (req as any).adminUser?.id);
     }
 
     if (cluster_settings) {
@@ -5079,7 +5114,7 @@ app.put('/api/admin/system-config', requireAdmin, async (req, res) => {
     return res.status(200).json({
       success: true,
       message: 'System settings and payment gateway configurations updated in real-time!',
-      payment_settings: updatedPayments || await readAdminSetting('payment_gateways', readPaymentSettings()),
+      payment_settings: updatedPayments || await readPaymentGatewaySettings(),
       cluster_settings: updatedCluster || await runAdminQuery(supabase!.from('system_settings').select('*').eq('id', 'primary_cluster').single(), 'read cluster settings'),
     });
   } catch (err: any) {

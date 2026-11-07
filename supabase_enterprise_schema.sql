@@ -514,6 +514,67 @@ CREATE TABLE IF NOT EXISTS public.admin_settings (
   updated_by TEXT REFERENCES public.profiles(id) ON DELETE SET NULL
 );
 
+-- Payment destinations are individual columns so they can be managed and
+-- observed directly in the Supabase Table Editor and over Supabase Realtime.
+CREATE TABLE IF NOT EXISTS public.payment_gateway_settings (
+  id TEXT PRIMARY KEY DEFAULT 'primary',
+  bkash_personal TEXT NOT NULL DEFAULT '01712-345678',
+  bkash_merchant TEXT NOT NULL DEFAULT '01987-654321',
+  nagad_personal TEXT NOT NULL DEFAULT '01812-345678',
+  nagad_merchant TEXT NOT NULL DEFAULT '01612-345678',
+  rocket_personal TEXT NOT NULL DEFAULT '01712-345678',
+  rocket_merchant TEXT NOT NULL DEFAULT '01987-654321',
+  whatsapp_number TEXT NOT NULL DEFAULT '+8801712345678',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_by TEXT REFERENCES public.profiles(id) ON DELETE SET NULL
+);
+
+-- Migrate existing JSON-backed payment values once; rerunning this schema
+-- never overwrites later Table Editor or Admin Dashboard edits.
+INSERT INTO public.payment_gateway_settings (
+  id, bkash_personal, bkash_merchant, nagad_personal, nagad_merchant,
+  rocket_personal, rocket_merchant, whatsapp_number
+)
+SELECT
+  'primary',
+  COALESCE(value->>'bkash_personal', value->>'bkash_number', '01712-345678'),
+  COALESCE(value->>'bkash_merchant', '01987-654321'),
+  COALESCE(value->>'nagad_personal', value->>'nagad_number', '01812-345678'),
+  COALESCE(value->>'nagad_merchant', '01612-345678'),
+  COALESCE(value->>'rocket_personal', value->>'rocket_number', '01712-345678'),
+  COALESCE(value->>'rocket_merchant', '01987-654321'),
+  COALESCE(value->>'whatsapp_number', '+8801712345678')
+FROM public.admin_settings
+WHERE id = 'payment_gateways'
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.payment_gateway_settings (id)
+VALUES ('primary')
+ON CONFLICT (id) DO NOTHING;
+
+ALTER TABLE public.payment_gateway_settings ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.payment_gateway_settings FROM anon, authenticated;
+GRANT SELECT ON TABLE public.payment_gateway_settings TO anon, authenticated;
+GRANT ALL ON TABLE public.payment_gateway_settings TO service_role;
+DROP POLICY IF EXISTS "Public read payment gateway settings" ON public.payment_gateway_settings;
+CREATE POLICY "Public read payment gateway settings"
+  ON public.payment_gateway_settings FOR SELECT USING (TRUE);
+
+-- Enable Table Editor changes to publish postgres_changes events when the
+-- standard Supabase Realtime publication is present.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_publication_tables
+       WHERE pubname = 'supabase_realtime'
+         AND schemaname = 'public'
+         AND tablename = 'payment_gateway_settings'
+     ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.payment_gateway_settings;
+  END IF;
+END $$;
+
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ,
