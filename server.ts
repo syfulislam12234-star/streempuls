@@ -5111,12 +5111,9 @@ app.post('/api/admin/payment-requests/:id/approve', requireAdmin, async (req, re
     const expiresAt = alreadyActiveOnPaidTier && targetUser.expires_at
       ? targetUser.expires_at
       : new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
-    const legacyPlanTier = payReq.plan_tier === 'basic'
-      ? 'starter'
-      : payReq.plan_tier === 'business' ? 'enterprise' : payReq.plan_tier;
     const updatedUser = await runAdminQuery(
       supabase!.from('profiles').update({
-        plan_tier: legacyPlanTier,
+        plan_tier: payReq.plan_tier,
         subscription_tier: payReq.plan_tier,
         subscription_status: 'active',
         expires_at: expiresAt,

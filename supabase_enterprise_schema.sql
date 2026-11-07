@@ -49,6 +49,23 @@ ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS auth_token_hash TEXT,
   ADD COLUMN IF NOT EXISTS plan_tier TEXT;
 
+-- Payment plans use the same public tier labels (basic/pro/business). Older
+-- installs may still have the legacy plan_tier_enum (starter/pro/enterprise),
+-- so make this profile field text before syncing directly from payments.plan_tier.
+DROP POLICY IF EXISTS "profiles_update_self_policy" ON public.profiles;
+ALTER TABLE public.profiles ALTER COLUMN plan_tier DROP DEFAULT;
+ALTER TABLE public.profiles ALTER COLUMN plan_tier TYPE TEXT USING plan_tier::TEXT;
+ALTER TABLE public.profiles ALTER COLUMN plan_tier SET DEFAULT 'starter';
+CREATE POLICY "profiles_update_self_policy"
+  ON public.profiles
+  FOR UPDATE
+  USING (auth.uid()::text = id)
+  WITH CHECK (
+    auth.uid()::text = id
+    AND role = (SELECT role FROM public.profiles WHERE id = auth.uid()::text)
+    AND plan_tier = (SELECT plan_tier FROM public.profiles WHERE id = auth.uid()::text)
+  );
+
 -- Index for speedy lookups
 CREATE INDEX IF NOT EXISTS idx_profiles_email ON public.profiles(email);
 CREATE INDEX IF NOT EXISTS idx_profiles_ref_code ON public.profiles(referral_code);
@@ -533,6 +550,9 @@ DECLARE
   tier_is_brand_free BOOLEAN;
   tier_price_bdt NUMERIC(10, 2);
   expires_on TIMESTAMPTZ := NOW() + INTERVAL '30 days';
+  existing_subscription_tier TEXT;
+  existing_subscription_status TEXT;
+  existing_expiry TIMESTAMPTZ;
   profile_values JSONB;
   typed_profile public.profiles;
 BEGIN
@@ -556,9 +576,20 @@ BEGIN
     RAISE EXCEPTION 'Cannot activate payment %: matching profile was not found', NEW.id;
   END IF;
 
+  SELECT subscription_tier::TEXT, subscription_status::TEXT, expires_at
+  INTO existing_subscription_tier, existing_subscription_status, existing_expiry
+  FROM public.profiles
+  WHERE id = target_profile_id;
+
+  IF existing_subscription_status = 'active'
+     AND existing_subscription_tier = NEW.plan_tier
+     AND existing_expiry IS NOT NULL THEN
+    expires_on := existing_expiry;
+  END IF;
+
   CASE NEW.plan_tier
     WHEN 'basic' THEN
-      legacy_tier := 'starter';
+      legacy_tier := 'basic';
       tier_channel_limit := 1;
       tier_video_limit := 1;
       tier_duration_days := 30;
@@ -576,7 +607,7 @@ BEGIN
       tier_is_brand_free := TRUE;
       tier_price_bdt := 4000;
     WHEN 'business' THEN
-      legacy_tier := 'enterprise';
+      legacy_tier := 'business';
       tier_channel_limit := 4;
       tier_video_limit := 4;
       tier_duration_days := 30;
@@ -637,8 +668,7 @@ DROP TRIGGER IF EXISTS trg_activate_profile_on_payment_status_update ON public.p
 CREATE TRIGGER trg_activate_profile_on_payment_status_update
   AFTER UPDATE OF status ON public.payments
   FOR EACH ROW
-  WHEN (NEW.status IN ('approved', 'completed', 'active')
-        AND OLD.status NOT IN ('approved', 'completed', 'active'))
+  WHEN (NEW.status IN ('approved', 'completed', 'active'))
   EXECUTE FUNCTION public.activate_profile_for_successful_payment();
 
 INSERT INTO public.payments (
@@ -652,6 +682,12 @@ SELECT
   coupon_code, discount_bdt, created_at, updated_at, approved_at, approved_by
 FROM public.subscription_payment_requests
 ON CONFLICT (id) DO NOTHING;
+
+-- Backfill profiles for already-approved payment rows when this migration is
+-- installed or re-applied; the trigger preserves existing matching expiry.
+UPDATE public.payments
+SET status = status
+WHERE status IN ('approved', 'completed', 'active');
 
 -- Supabase-backed system and admin-managed application configuration.
 CREATE TABLE IF NOT EXISTS public.system_settings (
