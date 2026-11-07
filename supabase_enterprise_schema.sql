@@ -480,6 +480,50 @@ CREATE POLICY "payment_requests_autonomous_update_policy"
   ON public.subscription_payment_requests
   FOR UPDATE USING (auth.role() = 'service_role' OR auth.uid()::text = user_id OR EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid()::text AND role = 'admin'));
 
+-- Canonical payments table used by the API, payment screen, and admin review.
+-- The legacy subscription_payment_requests table is retained for compatibility.
+CREATE TABLE IF NOT EXISTS public.payments (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  user_email TEXT NOT NULL,
+  user_name TEXT,
+  plan_tier VARCHAR(20) NOT NULL CHECK (plan_tier IN ('basic', 'pro', 'business')),
+  amount_bdt INTEGER NOT NULL CHECK (amount_bdt >= 0),
+  payment_method VARCHAR(20) NOT NULL CHECK (payment_method IN ('bkash', 'nagad', 'rocket')),
+  account_number VARCHAR(50) NOT NULL,
+  sender_phone VARCHAR(30),
+  trx_id VARCHAR(100) NOT NULL,
+  screenshot_url TEXT,
+  status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  rejection_reason TEXT,
+  coupon_code VARCHAR(50),
+  discount_bdt INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  approved_at TIMESTAMPTZ,
+  approved_by TEXT REFERENCES public.profiles(id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_payments_user_created ON public.payments(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_payments_status_created ON public.payments(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_payments_trx_id ON public.payments(trx_id);
+
+ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.payments FROM anon, authenticated;
+GRANT ALL ON TABLE public.payments TO service_role;
+
+INSERT INTO public.payments (
+  id, user_id, user_email, user_name, plan_tier, amount_bdt, payment_method,
+  account_number, sender_phone, trx_id, screenshot_url, status, rejection_reason,
+  coupon_code, discount_bdt, created_at, updated_at, approved_at, approved_by
+)
+SELECT
+  id::text, user_id, user_email, NULL, plan_tier, amount_bdt, payment_method,
+  account_number, sender_phone, trx_id, screenshot_url, status, rejection_reason,
+  coupon_code, discount_bdt, created_at, updated_at, approved_at, approved_by
+FROM public.subscription_payment_requests
+ON CONFLICT (id) DO NOTHING;
+
 -- Supabase-backed system and admin-managed application configuration.
 CREATE TABLE IF NOT EXISTS public.system_settings (
   id VARCHAR(64) PRIMARY KEY DEFAULT 'primary_cluster',

@@ -1664,7 +1664,7 @@ app.post('/api/subscription/renew', async (req, res) => {
 // Manual bKash / Nagad / Rocket Payment Submissions
 // ----------------------------------------------------------------------------
 // G3. POST /api/subscription/manual-payment (Submit Manual bKash / Nagad / Rocket Payment for Admin Approval)
-app.post('/api/subscription/manual-payment', async (req, res) => {
+app.post('/api/subscription/manual-payment', requireSupabaseUser, async (req, res) => {
   try {
     const {
       userId,
@@ -1693,6 +1693,17 @@ app.post('/api/subscription/manual-payment', async (req, res) => {
         error: `Invalid plan tier. Manual subscription requires one of: ${validTiers.join(', ')}`,
       });
     }
+    if (!['bkash', 'nagad', 'rocket'].includes(paymentMethod)) {
+      return res.status(400).json({ success: false, error: 'Payment method must be bKash, Nagad, or Rocket.' });
+    }
+    const gatewaySettings = await readPaymentGatewaySettings();
+    const validReceiverNumbers = [
+      gatewaySettings[`${paymentMethod}_personal`],
+      gatewaySettings[`${paymentMethod}_merchant`],
+    ].filter((number) => typeof number === 'string' && number.trim());
+    if (!accountNumber || !validReceiverNumbers.includes(String(accountNumber).trim())) {
+      return res.status(409).json({ success: false, error: 'The payment destination was updated. Refresh the payment screen and use the current number.' });
+    }
 
     const cleanSenderPhone = senderPhone ? String(senderPhone).trim() : undefined;
     const cleanScreenshotUrl = screenshotUrl ? String(screenshotUrl).trim() : undefined;
@@ -1710,18 +1721,14 @@ app.post('/api/subscription/manual-payment', async (req, res) => {
       ? String(trxId).trim().toUpperCase()
       : `RCPT-${(paymentMethod || 'PAY').toUpperCase().slice(0, 3)}-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
 
-    const users = readLocalUsers();
-    const user = users.find((u) => u.id === userId);
-    if (!user) {
-      return res.status(404).json({ success: false, error: 'User account not found.' });
-    }
-
-    const payments = readLocalPayments();
+    const user = (req as any).profile;
+    if (user.id !== userId) return res.status(403).json({ success: false, error: 'You can only submit a payment for your own account.' });
 
     // Check for duplicate only if an explicit manual trxId was provided
     if (trxId && String(trxId).trim().length > 0) {
-      const existing = payments.find(
-        (p) => p.trx_id && p.trx_id.toUpperCase() === cleanTrxId && p.status !== 'rejected'
+      const existing = await runAdminQuery(
+        supabase!.from('payments').select('id,status').eq('trx_id', cleanTrxId).neq('status', 'rejected').maybeSingle(),
+        'check duplicate payment transaction',
       );
       if (existing) {
         return res.status(400).json({
@@ -1732,16 +1739,13 @@ app.post('/api/subscription/manual-payment', async (req, res) => {
     }
 
     const tierConfig = getTierConfig(planTier);
-    const finalAmount = typeof amountBdt === 'number' && amountBdt >= 0 ? amountBdt : tierConfig.price_bdt;
+    const requestedAmount = amountBdt === undefined ? tierConfig.price_bdt : Number(amountBdt);
+    if (!Number.isFinite(requestedAmount) || requestedAmount < 0) {
+      return res.status(400).json({ success: false, error: 'A valid payment amount is required.' });
+    }
+    const finalAmount = requestedAmount;
 
     const nowIso = new Date().toISOString();
-    const expiresIso = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-
-    // ============================================================================
-    // ZERO-ADMIN AUTONOMOUS ENGINE: Instant Verification & Subscription Activation
-    // Eliminates human-dependent manual approvals. Automatically verifies TrxID,
-    // provisions plan quotas, and unlocks 24/7 Live Studio instantly.
-    // ============================================================================
     const newPaymentRequest: PaymentRequest = {
       id: crypto.randomUUID(),
       user_id: user.id,
@@ -1750,148 +1754,31 @@ app.post('/api/subscription/manual-payment', async (req, res) => {
       plan_tier: planTier,
       amount_bdt: finalAmount,
       payment_method: paymentMethod === 'nagad' ? 'nagad' : paymentMethod === 'rocket' ? 'rocket' : 'bkash',
-      account_number: accountNumber || (paymentMethod === 'nagad' ? '01812-345678' : paymentMethod === 'rocket' ? '01712-345678' : '01712-345678'),
+      account_number: String(accountNumber).trim(),
       sender_phone: senderPhone ? String(senderPhone).trim() : undefined,
       trx_id: cleanTrxId,
       screenshot_url: screenshotUrl || undefined,
-      status: 'approved',
-      approved_at: nowIso,
-      approved_by: 'system_autonomous_engine',
+      status: 'pending',
       coupon_code: couponCode ? String(couponCode).trim().toUpperCase() : undefined,
       discount_bdt: typeof discountBdt === 'number' ? discountBdt : 0,
       created_at: nowIso,
       updated_at: nowIso,
     };
 
-    payments.unshift(newPaymentRequest);
-    writeLocalPayments(payments);
-
-    // Update user's status to 'active' autonomously with upgraded limits
-    const userIdx = users.findIndex((u) => u.id === userId);
-    let updatedUser: UserProfile | null = null;
-    if (userIdx !== -1) {
-      users[userIdx] = {
-        ...users[userIdx],
-        subscription_status: 'active',
-        subscription_tier: planTier,
-        channel_limit: tierConfig.channel_limit,
-        video_limit: tierConfig.video_limit,
-        duration_days: tierConfig.duration_days,
-        hour_limit: tierConfig.hour_limit,
-        has_watermark: tierConfig.has_watermark,
-        is_brand_free: tierConfig.is_brand_free,
-        expires_at: expiresIso,
+    const savedPayment = await runAdminQuery(
+      supabase!.from('payments').insert({
+        ...newPaymentRequest,
         updated_at: nowIso,
-      };
-      updatedUser = users[userIdx];
-      writeLocalUsers(users);
-      if (supabase) {
-        try {
-          await supabase.from('profiles').update({
-            subscription_status: 'active',
-            subscription_tier: planTier,
-            channel_limit: tierConfig.channel_limit,
-            video_limit: tierConfig.video_limit,
-            duration_days: tierConfig.duration_days,
-            hour_limit: tierConfig.hour_limit,
-            has_watermark: tierConfig.has_watermark,
-            is_brand_free: tierConfig.is_brand_free,
-            subscription_expires_at: expiresIso,
-            updated_at: nowIso,
-          }).eq('id', userId);
-        } catch (e) {}
-      }
-    }
-
-    // Save approved record to Supabase
-    if (supabase) {
-      try {
-        await supabase.from('subscription_payment_requests').insert({
-          id: newPaymentRequest.id,
-          user_id: newPaymentRequest.user_id,
-          user_email: newPaymentRequest.user_email,
-          plan_tier: newPaymentRequest.plan_tier,
-          amount_bdt: newPaymentRequest.amount_bdt,
-          payment_method: newPaymentRequest.payment_method,
-          account_number: newPaymentRequest.account_number,
-          sender_phone: newPaymentRequest.sender_phone,
-          trx_id: newPaymentRequest.trx_id,
-          screenshot_url: newPaymentRequest.screenshot_url,
-          status: 'approved',
-          approved_at: nowIso,
-          coupon_code: newPaymentRequest.coupon_code,
-          discount_bdt: newPaymentRequest.discount_bdt,
-        });
-      } catch (e) {}
-    }
-
-    // In-app celebration notification for the user
-    const proofDescriptor = cleanScreenshotUrl && cleanSenderPhone
-      ? `Receipt Attached & Sender: ${cleanSenderPhone}`
-      : cleanScreenshotUrl
-      ? 'Receipt Screenshot Attached'
-      : cleanSenderPhone
-      ? `Sender: ${cleanSenderPhone}`
-      : `Ref: ${cleanTrxId}`;
-
-    const notifications = readLocalNotifications();
-    notifications.unshift({
-      id: crypto.randomUUID(),
-      user_id: user.id,
-      title: `⚡ ${planTier.toUpperCase()} Plan Activated Autonomously!`,
-      message: `Your payment of ${finalAmount} BDT via ${newPaymentRequest.payment_method.toUpperCase()} (${proofDescriptor}) was verified automatically by the Autonomous Gateway Engine. 24/7 continuous cloud streaming is now unlocked!`,
-      type: 'system',
-      is_read: false,
-      created_at: nowIso,
-    });
-    writeLocalNotifications(notifications);
-
-    // ============================================================================
-    // Promocode & Creator Referral Reward Tracking Hook
-    // ============================================================================
-    if (newPaymentRequest.coupon_code) {
-      try {
-        const promoCodes = readLocalPromoCodes();
-        const matchedPromo = promoCodes.find((p) => p.code.toUpperCase() === newPaymentRequest.coupon_code?.toUpperCase());
-        if (matchedPromo) {
-          matchedPromo.usage_count = (matchedPromo.usage_count || 0) + 1;
-          matchedPromo.total_earned_bdt = (matchedPromo.total_earned_bdt || 0) + matchedPromo.reward_bdt_per_use;
-          matchedPromo.last_used_at = nowIso;
-          writeLocalPromoCodes(promoCodes);
-
-          // Credit creator account with referral reward
-          const creatorIdx = users.findIndex((u) => u.id === matchedPromo.creator_id);
-          if (creatorIdx !== -1) {
-            users[creatorIdx].reward_credits_bdt = (users[creatorIdx].reward_credits_bdt || 0) + matchedPromo.reward_bdt_per_use;
-            writeLocalUsers(users);
-
-            // Notify creator in-app
-            notifications.unshift({
-              id: crypto.randomUUID(),
-              user_id: matchedPromo.creator_id,
-              title: '🎉 Referral Earning Received!',
-              message: `Your promo code ${matchedPromo.code} was used for a ${planTier.toUpperCase()} subscription! You earned ${matchedPromo.reward_bdt_per_use} BDT in cash referral credits.`,
-              type: 'referral_reward',
-              is_read: false,
-              action_url: '/plans',
-              created_at: nowIso,
-            });
-            writeLocalNotifications(notifications);
-          }
-        }
-      } catch (promoErr: any) {
-        console.warn('[Promo Code Tracking Error]', promoErr.message);
-      }
-    }
-
-    const safeUser = updatedUser ? (({ password, ...u }) => u)(updatedUser) : null;
+      }).select('*').single(),
+      'save manual payment request',
+    );
 
     return res.status(201).json({
       success: true,
-      autoActivated: true,
-      paymentRequest: newPaymentRequest,
-      updatedUser: safeUser,
-      message: `⚡ Payment verified autonomously! Your ${planTier.toUpperCase()} Plan is now active. 24/7 Live Studio is unlocked.`,
+      autoActivated: false,
+      paymentRequest: savedPayment,
+      updatedUser: null,
+      message: 'Payment submitted successfully and is pending administrator verification.',
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -1899,14 +1786,13 @@ app.post('/api/subscription/manual-payment', async (req, res) => {
 });
 
 // G4. GET /api/subscription/manual-payments/me (Get Current User's Manual Payment Submissions)
-app.get('/api/subscription/manual-payments/me', (req, res) => {
+app.get('/api/subscription/manual-payments/me', requireSupabaseUser, async (req, res) => {
   try {
-    const userId = req.headers['x-user-id'] as string;
-    const payments = readLocalPayments();
-    if (!userId) {
-      return res.status(200).json({ success: true, paymentRequests: payments.slice(0, 5) });
-    }
-    const userPayments = payments.filter((p) => p.user_id === userId);
+    const userId = (req as any).profile.id;
+    const userPayments = await runAdminQuery(
+      supabase!.from('payments').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
+      'load current user payment requests',
+    );
     return res.status(200).json({ success: true, paymentRequests: userPayments });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -1968,6 +1854,19 @@ async function authenticateSupabaseProfileToken(token: string): Promise<any | nu
     throw error;
   }
   return profile || null;
+}
+
+function requireSupabaseUser(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (!isSupabaseAdminConfigured || !supabase) {
+    return res.status(503).json({ success: false, error: 'Supabase service is not configured.' });
+  }
+  const token = (req.headers.authorization as string | undefined)?.match(/^Bearer\s+([^\s]+)$/i)?.[1];
+  if (!token) return res.status(401).json({ success: false, error: 'A valid Supabase Bearer token is required.' });
+  void authenticateSupabaseProfileToken(token).then((profile) => {
+    if (!profile) return res.status(401).json({ success: false, error: 'Authentication required.' });
+    (req as any).profile = profile;
+    return next();
+  }).catch(next);
 }
 
 async function authenticateAdminToken(token: string): Promise<any | null> {
@@ -3106,7 +3005,7 @@ app.get('/api/v1/admin/stats', adminKeyAuthMiddleware, async (_req, res) => {
   try {
     const [users, payments, withdrawals, promoCodes, streams, storageHealth] = await Promise.all([
       runAdminQuery(supabase!.from('profiles').select('id,subscription_tier,subscription_status,reward_credits_bdt'), 'load user statistics'),
-      runAdminQuery(supabase!.from('subscription_payment_requests').select('id,amount_bdt,status'), 'load payment statistics'),
+      runAdminQuery(supabase!.from('payments').select('id,amount_bdt,status'), 'load payment statistics'),
       runAdminQuery(supabase!.from('withdrawal_requests').select('id,amount_bdt,status'), 'load withdrawal statistics'),
       runAdminQuery(supabase!.from('creator_promo_codes').select('id,is_active,usage_count,total_earned_bdt'), 'load referral statistics'),
       runAdminQuery(supabase!.from('streams').select('id,status'), 'load stream statistics'),
@@ -5051,7 +4950,7 @@ app.get('/api/admin/system-config', requireAdmin, async (_req, res) => {
       readPaymentGatewaySettings(),
       runAdminQuery(supabase!.from('system_settings').select('*').eq('id', 'primary_cluster').single(), 'read admin cluster settings'),
       runAdminQuery(supabase!.from('profiles').select('id,subscription_status'), 'load admin system user metrics'),
-      runAdminQuery(supabase!.from('subscription_payment_requests').select('id,status'), 'load admin system payment metrics'),
+      runAdminQuery(supabase!.from('payments').select('id,status'), 'load admin system payment metrics'),
     ]) as [any, any, any[], any[]];
 
     return res.status(200).json({
@@ -5132,7 +5031,7 @@ app.get('/api/admin/user-stats', requireAdmin, async (_req, res) => {
     const activeUsers = users.filter((user: any) => user.subscription_status === 'active').length;
     const activeSubscriptions = users.filter((u) => u.subscription_status === 'active').length;
     const payments: any[] = await runAdminQuery(
-      supabase!.from('subscription_payment_requests').select('id,status'),
+      supabase!.from('payments').select('id,status'),
       'load admin payment statistics',
     );
     const pendingPaymentsCount = payments.filter((p) => p.status === 'pending').length;
@@ -5158,11 +5057,11 @@ app.get('/api/admin/user-stats', requireAdmin, async (_req, res) => {
 app.get('/api/admin/payment-requests', requireAdmin, async (req, res) => {
   try {
     const status = req.query.status as string;
-    let query = supabase!.from('subscription_payment_requests').select('*').order('created_at', { ascending: false });
+    let query = supabase!.from('payments').select('*').order('created_at', { ascending: false });
     if (status && ['pending', 'approved', 'rejected'].includes(status)) query = query.eq('status', status);
     const [payments, all] = await Promise.all([
       runAdminQuery(query, 'list admin payment requests'),
-      runAdminQuery(supabase!.from('subscription_payment_requests').select('id,status'), 'count admin payment requests'),
+      runAdminQuery(supabase!.from('payments').select('id,status'), 'count admin payment requests'),
     ]) as [any[], any[]];
     return res.status(200).json({
       success: true,
@@ -5181,7 +5080,7 @@ app.post('/api/admin/payment-requests/:id/approve', requireAdmin, async (req, re
     const { id } = req.params;
     const adminUser = (req as any).adminUser;
     const payReq = await runAdminQuery(
-      supabase!.from('subscription_payment_requests').select('*').eq('id', id).maybeSingle(),
+      supabase!.from('payments').select('*').eq('id', id).maybeSingle(),
       'find payment request for approval',
     );
     if (!payReq) {
@@ -5214,7 +5113,7 @@ app.post('/api/admin/payment-requests/:id/approve', requireAdmin, async (req, re
       'activate profile after payment approval',
     );
     const updatedPayment = await runAdminQuery(
-      supabase!.from('subscription_payment_requests').update({
+      supabase!.from('payments').update({
         status: 'approved',
         approved_at: now,
         approved_by: adminUser?.id || null,
@@ -5251,7 +5150,7 @@ app.post('/api/admin/payment-requests/:id/reject', requireAdmin, async (req, res
     const { reason } = req.body;
 
     const payReq = await runAdminQuery(
-      supabase!.from('subscription_payment_requests').select('*').eq('id', id).maybeSingle(),
+      supabase!.from('payments').select('*').eq('id', id).maybeSingle(),
       'find payment request for rejection',
     );
     if (!payReq) {
@@ -5261,7 +5160,7 @@ app.post('/api/admin/payment-requests/:id/reject', requireAdmin, async (req, res
     const now = new Date().toISOString();
     const rejectionReason = reason ? String(reason).trim() : 'Invalid Transaction ID or payment amount mismatch';
     const updatedPayment = await runAdminQuery(
-      supabase!.from('subscription_payment_requests').update({
+      supabase!.from('payments').update({
         status: 'rejected',
         rejection_reason: rejectionReason,
         updated_at: now,

@@ -81,6 +81,17 @@ function readPaymentSettings() {
   return { ...defaultPaymentSettings, ...readJsonFile(PAYMENT_SETTINGS_FILE, {}) };
 }
 
+async function fetchPaymentGatewaySettings() {
+  if (!SUPABASE_ADMIN_CONFIGURED) return { ...defaultPaymentSettings };
+  const { data, error } = await supabase
+    .from('payment_gateway_settings')
+    .select('bkash_personal,bkash_merchant,nagad_personal,nagad_merchant,rocket_personal,rocket_merchant,whatsapp_number')
+    .eq('id', 'primary')
+    .maybeSingle();
+  if (error) throw error;
+  return { ...defaultPaymentSettings, ...(data || {}) };
+}
+
 function readSiteContent() {
   return readJsonFile(SITE_CONTENT_FILE, {
     id: 'site_content',
@@ -361,18 +372,133 @@ app.get('/api/users', (_req, res) => {
   return res.json({ success: true, users: readUsers().map(safeUser) });
 });
 
-app.get('/api/payment-settings', (_req, res, next) => {
+app.get('/api/payment-settings', async (_req, res, next) => {
   try {
-    return res.status(200).json({ success: true, settings: readPaymentSettings() });
+    const settings = await fetchPaymentGatewaySettings();
+    return res.status(200).json({ success: true, settings });
   } catch (error) {
     return next(error);
   }
 });
 
-app.get('/api/site-content', (_req, res, next) => {
+app.post('/api/subscription/manual-payment', requireStreamAuthentication, async (req, res, next) => {
+  try {
+    if (!SUPABASE_ADMIN_CONFIGURED) {
+      return res.status(503).json({ success: false, error: 'Supabase payment service is not configured.' });
+    }
+    const profile = req.streamUser;
+    const {
+      userId,
+      planTier,
+      amountBdt,
+      paymentMethod,
+      accountNumber,
+      senderPhone,
+      trxId,
+      screenshotUrl,
+      couponCode,
+      discountBdt,
+    } = req.body || {};
+
+    if (userId && userId !== profile.id) {
+      return res.status(403).json({ success: false, error: 'You can only submit a payment for your own account.' });
+    }
+    if (!['basic', 'pro', 'business'].includes(planTier)) {
+      return res.status(400).json({ success: false, error: 'A valid paid plan tier is required.' });
+    }
+    if (!['bkash', 'nagad', 'rocket'].includes(paymentMethod)) {
+      return res.status(400).json({ success: false, error: 'Payment method must be bKash, Nagad, or Rocket.' });
+    }
+    if (typeof accountNumber !== 'string' || !accountNumber.trim()) {
+      return res.status(400).json({ success: false, error: 'The payment receiver number is required.' });
+    }
+    const gatewaySettings = await fetchPaymentGatewaySettings();
+    const validReceiverNumbers = [
+      gatewaySettings[`${paymentMethod}_personal`],
+      gatewaySettings[`${paymentMethod}_merchant`],
+    ].filter((number) => typeof number === 'string' && number.trim());
+    if (!validReceiverNumbers.includes(accountNumber.trim())) {
+      return res.status(409).json({ success: false, error: 'The payment destination was updated. Refresh the payment screen and use the current number.' });
+    }
+    if (!senderPhone && !trxId && !screenshotUrl) {
+      return res.status(400).json({ success: false, error: 'Provide a transaction ID, sender phone, or payment receipt.' });
+    }
+
+    const tierPrices = { basic: 1200, pro: 4000, business: 12000 };
+    const amount = amountBdt === undefined ? tierPrices[planTier] : Number(amountBdt);
+    if (!Number.isFinite(amount) || amount < 0) {
+      return res.status(400).json({ success: false, error: 'A valid payment amount is required.' });
+    }
+    const now = new Date().toISOString();
+    const transactionId = typeof trxId === 'string' && trxId.trim()
+      ? trxId.trim().toUpperCase()
+      : `RCPT-${paymentMethod.toUpperCase()}-${randomUUID()}`;
+
+    const { data: duplicate, error: duplicateError } = await supabase
+      .from('payments')
+      .select('id,status')
+      .eq('trx_id', transactionId)
+      .neq('status', 'rejected')
+      .maybeSingle();
+    if (duplicateError) throw duplicateError;
+    if (duplicate) {
+      return res.status(409).json({ success: false, error: 'This transaction reference has already been submitted.' });
+    }
+
+    const payload = {
+      id: randomUUID(),
+      user_id: profile.id,
+      user_email: profile.email,
+      user_name: profile.full_name || profile.email?.split('@')[0] || null,
+      plan_tier: planTier,
+      amount_bdt: amount,
+      payment_method: paymentMethod,
+      account_number: accountNumber.trim(),
+      sender_phone: typeof senderPhone === 'string' && senderPhone.trim() ? senderPhone.trim() : null,
+      trx_id: transactionId,
+      screenshot_url: typeof screenshotUrl === 'string' && screenshotUrl.trim() ? screenshotUrl.trim() : null,
+      status: 'pending',
+      coupon_code: typeof couponCode === 'string' && couponCode.trim() ? couponCode.trim().toUpperCase() : null,
+      discount_bdt: Number.isFinite(Number(discountBdt)) ? Number(discountBdt) : 0,
+      created_at: now,
+      updated_at: now,
+    };
+    const { data: payment, error } = await supabase.from('payments').insert(payload).select('*').single();
+    if (error) throw error;
+
+    return res.status(201).json({
+      success: true,
+      autoActivated: false,
+      paymentRequest: payment,
+      updatedUser: null,
+      message: 'Payment submitted successfully and is pending administrator verification.',
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get('/api/subscription/manual-payments/me', requireStreamAuthentication, async (req, res, next) => {
+  try {
+    if (!SUPABASE_ADMIN_CONFIGURED) {
+      return res.status(503).json({ success: false, error: 'Supabase payment service is not configured.' });
+    }
+    const { data, error } = await supabase
+      .from('payments')
+      .select('*')
+      .eq('user_id', req.streamUser.id)
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return res.status(200).json({ success: true, paymentRequests: data || [] });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get('/api/site-content', async (_req, res, next) => {
   try {
     const content = readSiteContent();
-    const paymentSettings = readPaymentSettings();
+    const paymentSettings = await fetchPaymentGatewaySettings();
     return res.status(200).json({
       success: true,
       content: {
