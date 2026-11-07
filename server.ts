@@ -5095,10 +5095,6 @@ app.post('/api/admin/payment-requests/:id/approve', requireAdmin, async (req, re
     if (!payReq) {
       return res.status(404).json({ success: false, error: 'Payment request not found' });
     }
-    if (payReq.status === 'approved') {
-      return res.status(400).json({ success: false, error: 'This payment has already been approved' });
-    }
-
     const targetUser = await runAdminQuery(
       supabase!.from('profiles').select('*').eq('id', payReq.user_id).maybeSingle(),
       'find payment owner profile',
@@ -5110,9 +5106,17 @@ app.post('/api/admin/payment-requests/:id/approve', requireAdmin, async (req, re
 
     const now = new Date().toISOString();
     const tierConfig = getTierConfig(payReq.plan_tier as SubscriptionTier);
-    const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
+    const alreadyActiveOnPaidTier = targetUser.subscription_status === 'active'
+      && targetUser.subscription_tier === payReq.plan_tier;
+    const expiresAt = alreadyActiveOnPaidTier && targetUser.expires_at
+      ? targetUser.expires_at
+      : new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
+    const legacyPlanTier = payReq.plan_tier === 'basic'
+      ? 'starter'
+      : payReq.plan_tier === 'business' ? 'enterprise' : payReq.plan_tier;
     const updatedUser = await runAdminQuery(
       supabase!.from('profiles').update({
+        plan_tier: legacyPlanTier,
         subscription_tier: payReq.plan_tier,
         subscription_status: 'active',
         expires_at: expiresAt,

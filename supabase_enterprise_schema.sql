@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS password_hash TEXT,
   ADD COLUMN IF NOT EXISTS password_salt TEXT,
-  ADD COLUMN IF NOT EXISTS auth_token_hash TEXT;
+  ADD COLUMN IF NOT EXISTS auth_token_hash TEXT,
+  ADD COLUMN IF NOT EXISTS plan_tier TEXT;
 
 -- Index for speedy lookups
 CREATE INDEX IF NOT EXISTS idx_profiles_email ON public.profiles(email);
@@ -452,7 +453,7 @@ CREATE TABLE IF NOT EXISTS public.subscription_payment_requests (
   sender_phone VARCHAR(30),
   trx_id VARCHAR(100) NOT NULL,
   screenshot_url TEXT,
-  status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+  status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'completed', 'active', 'rejected')),
   rejection_reason TEXT,
   coupon_code VARCHAR(50),
   discount_bdt INT DEFAULT 0,
@@ -511,6 +512,134 @@ CREATE INDEX IF NOT EXISTS idx_payments_trx_id ON public.payments(trx_id);
 ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.payments FROM anon, authenticated;
 GRANT ALL ON TABLE public.payments TO service_role;
+
+-- Upgrade payment tables created by earlier schema revisions to recognize all
+-- terminal success states used by admin tools and direct Table Editor updates.
+ALTER TABLE public.payments DROP CONSTRAINT IF EXISTS payments_status_check;
+ALTER TABLE public.payments
+  ADD CONSTRAINT payments_status_check
+  CHECK (status IN ('pending', 'approved', 'completed', 'active', 'rejected'));
+
+CREATE OR REPLACE FUNCTION public.activate_profile_for_successful_payment()
+RETURNS TRIGGER AS $$
+DECLARE
+  target_profile_id TEXT;
+  legacy_tier TEXT;
+  tier_channel_limit INTEGER;
+  tier_video_limit INTEGER;
+  tier_duration_days INTEGER;
+  tier_hour_limit INTEGER;
+  tier_has_watermark BOOLEAN;
+  tier_is_brand_free BOOLEAN;
+  tier_price_bdt NUMERIC(10, 2);
+  expires_on TIMESTAMPTZ := NOW() + INTERVAL '30 days';
+  profile_values JSONB;
+  typed_profile public.profiles;
+BEGIN
+  IF NEW.status NOT IN ('approved', 'completed', 'active') THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT id INTO target_profile_id
+  FROM public.profiles
+  WHERE id = NEW.user_id
+  LIMIT 1;
+
+  IF target_profile_id IS NULL AND NEW.user_email IS NOT NULL THEN
+    SELECT id INTO target_profile_id
+    FROM public.profiles
+    WHERE lower(email) = lower(NEW.user_email)
+    LIMIT 1;
+  END IF;
+
+  IF target_profile_id IS NULL THEN
+    RAISE EXCEPTION 'Cannot activate payment %: matching profile was not found', NEW.id;
+  END IF;
+
+  CASE NEW.plan_tier
+    WHEN 'basic' THEN
+      legacy_tier := 'starter';
+      tier_channel_limit := 1;
+      tier_video_limit := 1;
+      tier_duration_days := 30;
+      tier_hour_limit := NULL;
+      tier_has_watermark := FALSE;
+      tier_is_brand_free := TRUE;
+      tier_price_bdt := 1200;
+    WHEN 'pro' THEN
+      legacy_tier := 'pro';
+      tier_channel_limit := 2;
+      tier_video_limit := 2;
+      tier_duration_days := 30;
+      tier_hour_limit := NULL;
+      tier_has_watermark := FALSE;
+      tier_is_brand_free := TRUE;
+      tier_price_bdt := 4000;
+    WHEN 'business' THEN
+      legacy_tier := 'enterprise';
+      tier_channel_limit := 4;
+      tier_video_limit := 4;
+      tier_duration_days := 30;
+      tier_hour_limit := NULL;
+      tier_has_watermark := FALSE;
+      tier_is_brand_free := TRUE;
+      tier_price_bdt := 12000;
+    ELSE
+      RAISE EXCEPTION 'Cannot activate payment %: unsupported plan tier %', NEW.id, NEW.plan_tier;
+  END CASE;
+
+  profile_values := jsonb_build_object(
+    'plan_tier', legacy_tier,
+    'subscription_tier', NEW.plan_tier,
+    'subscription_status', 'active',
+    'channel_limit', tier_channel_limit,
+    'video_limit', tier_video_limit,
+    'duration_days', tier_duration_days,
+    'hour_limit', tier_hour_limit,
+    'has_watermark', tier_has_watermark,
+    'is_brand_free', tier_is_brand_free,
+    'price_bdt', tier_price_bdt,
+    'expires_at', expires_on,
+    'updated_at', NOW()
+  );
+
+  -- Populate through the actual column types so legacy enum-backed plan_tier
+  -- columns and text-based schemas are both supported.
+  typed_profile := jsonb_populate_record(NULL::public.profiles, profile_values);
+
+  UPDATE public.profiles
+  SET plan_tier = typed_profile.plan_tier,
+      subscription_tier = typed_profile.subscription_tier,
+      subscription_status = typed_profile.subscription_status,
+      channel_limit = typed_profile.channel_limit,
+      video_limit = typed_profile.video_limit,
+      duration_days = typed_profile.duration_days,
+      hour_limit = typed_profile.hour_limit,
+      has_watermark = typed_profile.has_watermark,
+      is_brand_free = typed_profile.is_brand_free,
+      price_bdt = typed_profile.price_bdt,
+      expires_at = typed_profile.expires_at,
+      updated_at = NOW()
+  WHERE id = target_profile_id;
+
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+DROP TRIGGER IF EXISTS trg_activate_profile_on_payment_insert ON public.payments;
+CREATE TRIGGER trg_activate_profile_on_payment_insert
+  AFTER INSERT ON public.payments
+  FOR EACH ROW
+  WHEN (NEW.status IN ('approved', 'completed', 'active'))
+  EXECUTE FUNCTION public.activate_profile_for_successful_payment();
+
+DROP TRIGGER IF EXISTS trg_activate_profile_on_payment_status_update ON public.payments;
+CREATE TRIGGER trg_activate_profile_on_payment_status_update
+  AFTER UPDATE OF status ON public.payments
+  FOR EACH ROW
+  WHEN (NEW.status IN ('approved', 'completed', 'active')
+        AND OLD.status NOT IN ('approved', 'completed', 'active'))
+  EXECUTE FUNCTION public.activate_profile_for_successful_payment();
 
 INSERT INTO public.payments (
   id, user_id, user_email, user_name, plan_tier, amount_bdt, payment_method,
