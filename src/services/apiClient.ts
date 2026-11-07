@@ -1417,17 +1417,15 @@ export const apiClient = {
   },
 
   async getMyPaymentRequests(userId?: string): Promise<PaymentRequest[]> {
-    try {
-      const activeUserId = userId || this.getStoredUserId();
-      const headers: Record<string, string> = {};
-      if (activeUserId) headers['x-user-id'] = activeUserId;
-      const res = await fetch('/api/subscription/manual-payments/me', { headers });
-      if (res.ok) {
-        const data = await res.json();
-        return data.paymentRequests || [];
-      }
-    } catch (e) {}
-    return [];
+    const activeUserId = userId || this.getStoredUserId();
+    const headers: Record<string, string> = {};
+    if (activeUserId) headers['x-user-id'] = activeUserId;
+    const res = await fetch('/api/subscription/manual-payments/me', { headers });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'Failed to check pending payment requests');
+    }
+    return (data.paymentRequests || []).filter((payment: PaymentRequest) => payment.status === 'pending');
   },
 
   async uploadPaymentScreenshot(file: File): Promise<string> {

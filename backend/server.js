@@ -487,6 +487,7 @@ app.get('/api/subscription/manual-payments/me', requireStreamAuthentication, asy
       .from('payments')
       .select('*')
       .eq('user_id', req.streamUser.id)
+      .eq('status', 'pending')
       .order('created_at', { ascending: false });
     if (error) throw error;
     return res.status(200).json({ success: true, paymentRequests: data || [] });
@@ -987,8 +988,120 @@ app.post('/api/notifications/:id/read', (req, res, next) => {
   }
 });
 
-app.get('/api/auth/me', (req, res) => {
-  const user = getAuthenticatedUser(req);
+// POST /api/v1/promocodes/apply
+// Express routes are registered with their full path; no separate router mount
+// is required for the /api/v1/promocodes prefix in this API gateway.
+app.post('/api/v1/promocodes/apply', async (req, res, next) => {
+  try {
+    if (!SUPABASE_ADMIN_CONFIGURED) {
+      return res.status(503).json({ success: false, error: 'Supabase promo code service is not configured.' });
+    }
+
+    const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const planTier = req.body?.planTier || 'pro';
+    const buyerUserId = typeof req.body?.buyerUserId === 'string' ? req.body.buyerUserId : null;
+    const cleanCode = rawCode.toUpperCase();
+    const tierPrices = { free: 0, basic: 1200, pro: 4000, business: 12000 };
+
+    if (!cleanCode) return res.status(400).json({ success: false, error: 'Promo code is required.' });
+    if (!Object.hasOwn(tierPrices, planTier)) {
+      return res.status(400).json({ success: false, error: 'A valid plan tier is required.' });
+    }
+
+    const { data: creatorPromo, error: creatorPromoError } = await supabase
+      .from('creator_promo_codes')
+      .select('*')
+      .eq('code', cleanCode)
+      .maybeSingle();
+    if (creatorPromoError && creatorPromoError.code !== '42P01' && creatorPromoError.code !== 'PGRST205') {
+      throw creatorPromoError;
+    }
+
+    const basePrice = tierPrices[planTier];
+    if (creatorPromo) {
+      if (!creatorPromo.is_active) {
+        return res.status(400).json({ success: false, error: 'This promo code is currently inactive.' });
+      }
+      if (Number(creatorPromo.usage_count || 0) >= Number(creatorPromo.max_uses || 0)) {
+        return res.status(400).json({ success: false, error: 'Promo code usage limit has been reached.' });
+      }
+      if (buyerUserId && creatorPromo.creator_id === buyerUserId) {
+        return res.status(400).json({ success: false, error: 'You cannot use your own referral promo code on your subscription.' });
+      }
+      if (creatorPromo.creator_id) {
+        const { data: creator, error: creatorError } = await supabase
+          .from('profiles')
+          .select('subscription_tier,subscription_status')
+          .eq('id', creatorPromo.creator_id)
+          .maybeSingle();
+        if (creatorError) throw creatorError;
+        if (creator && (creator.subscription_status !== 'active' || creator.subscription_tier === 'free')) {
+          return res.status(400).json({ success: false, error: 'This creator referral code is temporarily inactive because the creator does not have an active paid plan.' });
+        }
+      }
+
+      const discountPercent = Number(creatorPromo.discount_percent) || 0;
+      const discountBdt = Math.min(basePrice, Math.round((basePrice * discountPercent) / 100));
+      return res.status(200).json({
+        success: true,
+        valid: true,
+        code: creatorPromo.code,
+        discountPercent,
+        discountBdt,
+        originalPriceBdt: basePrice,
+        finalPriceBdt: Math.max(0, basePrice - discountBdt),
+        creatorId: creatorPromo.creator_id,
+        creatorName: creatorPromo.creator_name,
+        rewardBdt: Number(creatorPromo.reward_bdt_per_use) || 0,
+        message: `Promo code '${creatorPromo.code}' applied! ${discountPercent}% discount saved ${discountBdt.toLocaleString()} BDT.`,
+      });
+    }
+
+    const { data: coupon, error: couponError } = await supabase
+      .from('coupons')
+      .select('*')
+      .eq('code', cleanCode)
+      .eq('is_active', true)
+      .maybeSingle();
+    if (couponError) throw couponError;
+    if (!coupon) return res.status(404).json({ success: false, error: `Promo code '${cleanCode}' is invalid or expired.` });
+    if (Number(coupon.times_used || 0) >= Number(coupon.max_uses || 0)) {
+      return res.status(400).json({ success: false, error: 'Promo code usage limit has been reached.' });
+    }
+    if (coupon.valid_until && new Date(coupon.valid_until).getTime() < Date.now()) {
+      return res.status(400).json({ success: false, error: 'This promo code has expired.' });
+    }
+    if (Array.isArray(coupon.applicable_tiers) && !coupon.applicable_tiers.includes(planTier)) {
+      return res.status(400).json({ success: false, error: `Code '${cleanCode}' is not valid for the ${planTier} tier.` });
+    }
+
+    const discountValue = Number(coupon.discount_value) || 0;
+    const discountBdt = coupon.discount_type === 'percent'
+      ? Math.min(basePrice, Math.round((basePrice * discountValue) / 100))
+      : Math.min(basePrice, discountValue);
+    const discountPercent = basePrice > 0
+      ? (coupon.discount_type === 'percent' ? discountValue : Math.round((discountBdt / basePrice) * 100))
+      : 0;
+
+    return res.status(200).json({
+      success: true,
+      valid: true,
+      code: coupon.code,
+      discountPercent,
+      discountBdt,
+      originalPriceBdt: basePrice,
+      finalPriceBdt: Math.max(0, basePrice - discountBdt),
+      creatorId: null,
+      rewardBdt: 0,
+      message: `Coupon code '${coupon.code}' applied! Saved ${discountBdt.toLocaleString()} BDT.`,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get('/api/auth/me', requireStreamAuthentication, (req, res) => {
+  const user = req.streamUser;
   if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
   return res.json({ success: true, user: safeUser(user) });
 });

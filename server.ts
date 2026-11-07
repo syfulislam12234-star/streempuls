@@ -1403,19 +1403,15 @@ app.post('/api/auth/login', async (req, res) => {
 });
 
 // E. GET /api/auth/me (Returns active session user)
-app.get('/api/auth/me', (req, res) => {
+app.get('/api/auth/me', requireSupabaseUser, (req, res) => {
   try {
-    const userId = req.headers['x-user-id'] as string;
-    const users = readLocalUsers();
-    let user = userId ? users.find((u) => u.id === userId) : null;
-    if (!user && users.length > 0) {
-      user = users[0];
+    const profile = (req as any).profile;
+    if (!profile) return res.status(404).json({ success: false, error: 'No user session found' });
+    const safeProfile = sanitizeAdminProfile(profile);
+    if (!safeProfile.subscription_tier && safeProfile.plan_tier) {
+      safeProfile.subscription_tier = safeProfile.plan_tier;
     }
-    if (user) {
-      const { password, ...safeUser } = user;
-      return res.status(200).json({ success: true, user: safeUser });
-    }
-    return res.status(404).json({ success: false, error: 'No user session found' });
+    return res.status(200).json({ success: true, user: safeProfile });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -1790,8 +1786,8 @@ app.get('/api/subscription/manual-payments/me', requireSupabaseUser, async (req,
   try {
     const userId = (req as any).profile.id;
     const userPayments = await runAdminQuery(
-      supabase!.from('payments').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
-      'load current user payment requests',
+      supabase!.from('payments').select('*').eq('user_id', userId).eq('status', 'pending').order('created_at', { ascending: false }),
+      'load current user pending payment requests',
     );
     return res.status(200).json({ success: true, paymentRequests: userPayments });
   } catch (err: any) {

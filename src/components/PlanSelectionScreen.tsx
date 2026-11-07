@@ -65,16 +65,48 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
   // Autonomous payment requests tracking state
   const [myPaymentRequests, setMyPaymentRequests] = useState<PaymentRequest[]>([]);
 
-  const fetchMyPayments = async () => {
-    try {
-      const list = await apiClient.getMyPaymentRequests(currentUser.id);
-      setMyPaymentRequests(list);
-    } catch (e) {}
-  };
-
   React.useEffect(() => {
-    fetchMyPayments();
-  }, [currentUser]);
+    let active = true;
+    let refreshInProgress = false;
+
+    const refreshPaymentState = async () => {
+      if (refreshInProgress) return;
+      refreshInProgress = true;
+      try {
+        const pendingPayments = await apiClient.getMyPaymentRequests(currentUser.id);
+        if (active) setMyPaymentRequests(pendingPayments.filter((payment) => payment.status === 'pending'));
+      } catch {
+        // Keep the last known pending state visible during temporary API failures.
+      }
+
+      try {
+        const latestUser = await apiClient.getCurrentUser();
+        if (!active || !latestUser) return;
+
+        const profileChanged = latestUser.subscription_status !== currentUser.subscription_status
+          || latestUser.subscription_tier !== currentUser.subscription_tier
+          || latestUser.expires_at !== currentUser.expires_at
+          || latestUser.updated_at !== currentUser.updated_at;
+        if (profileChanged && latestUser.subscription_status === 'active') {
+          setMyPaymentRequests([]);
+          onPlanActivated(latestUser);
+        }
+      } catch {
+        // The next poll will retry the profile refresh.
+      } finally {
+        refreshInProgress = false;
+      }
+    };
+
+    void refreshPaymentState();
+    const intervalId = window.setInterval(refreshPaymentState, 5000);
+    window.addEventListener('focus', refreshPaymentState);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', refreshPaymentState);
+    };
+  }, [currentUser.id, currentUser.subscription_status, currentUser.subscription_tier, currentUser.expires_at, currentUser.updated_at, onPlanActivated]);
 
   const handleOpenLegalClick = (tab?: 'terms' | 'privacy', sectionId?: string) => {
     if (onOpenLegal) {
@@ -544,8 +576,10 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
           currentUser={currentUser}
           planTier={selectedPlanForPayment}
           onPlanActivated={onPlanActivated}
-          onPaymentSubmitted={(_payment) => {
-            fetchMyPayments();
+          onPaymentSubmitted={(payment) => {
+            if (payment.status === 'pending') {
+              setMyPaymentRequests((previous) => [payment, ...previous.filter((item) => item.id !== payment.id)]);
+            }
           }}
           onOpenLegal={onOpenLegal}
         />
