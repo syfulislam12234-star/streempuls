@@ -1282,6 +1282,21 @@ app.get('/api/uploads', async (_req, res) => {
 // User Authentication & Subscription Tier Guard Endpoints
 // ----------------------------------------------------------------------------
 
+async function upsertAuthProfile(user: Pick<UserProfile, 'id' | 'email' | 'full_name'>): Promise<void> {
+  if (!supabase) return;
+
+  const { error } = await supabase.from('profiles').upsert({
+    id: user.id,
+    email: user.email.trim().toLowerCase(),
+    full_name: user.full_name?.trim() || user.email.trim().split('@')[0],
+  }, { onConflict: 'id' });
+
+  if (error) {
+    console.error('[Auth] Supabase profile upsert failed:', error);
+    throw new Error('Unable to save the user profile to Supabase. Please try again later.');
+  }
+}
+
 // A. GET /api/users (Query database user table to confirm subscription_status defaults to unpaid/pending)
 app.get('/api/users', async (_req, res) => {
   try {
@@ -1340,11 +1355,7 @@ app.post('/api/auth/register', async (req, res) => {
       updated_at: new Date().toISOString(),
     };
 
-    if (supabase) {
-      try {
-        await supabase.from('profiles').insert(newProfile);
-      } catch (e) {}
-    }
+    await upsertAuthProfile(newProfile);
 
     users.unshift(newProfile);
     writeLocalUsers(users);
@@ -1390,6 +1401,8 @@ app.post('/api/auth/login', async (req, res) => {
       users.unshift(user);
       writeLocalUsers(users);
     }
+
+    await upsertAuthProfile(user);
 
     const { password: _, ...safeUser } = user;
     return res.status(200).json({
