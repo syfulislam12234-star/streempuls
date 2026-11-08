@@ -207,7 +207,7 @@ export function broadcastConfigUpdate(section: string, payload: any) {
 }
 
 export type SubscriptionTier = 'free' | 'basic' | 'pro' | 'business';
-export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'cancelled' | 'expired' | 'blocked';
+export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'paid' | 'cancelled' | 'expired' | 'blocked';
 
 export interface PaymentRequest {
   id: string;
@@ -1502,9 +1502,8 @@ app.post('/api/subscription/select-plan', async (req, res) => {
       return res.status(400).json({ success: false, error: 'userId and planTier are required' });
     }
 
-    const validTiers: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
-    if (!validTiers.includes(planTier)) {
-      return res.status(400).json({ success: false, error: `Invalid planTier. Must be one of: ${validTiers.join(', ')}` });
+    if (!VALID_SUBSCRIPTION_TIERS.includes(planTier)) {
+      return res.status(400).json({ success: false, error: `Invalid planTier. Must be one of: ${VALID_SUBSCRIPTION_TIERS.join(', ')}` });
     }
 
     const users = readLocalUsers();
@@ -1566,8 +1565,7 @@ app.post('/api/subscription/checkout', async (req, res) => {
       return res.status(400).json({ success: false, error: 'userId and planTier are required' });
     }
 
-    const validTiers: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
-    if (!validTiers.includes(planTier)) {
+    if (!VALID_SUBSCRIPTION_TIERS.includes(planTier)) {
       return res.status(400).json({ success: false, error: 'Invalid plan tier' });
     }
 
@@ -2812,13 +2810,12 @@ app.put('/api/v1/admin/users/:userId/plan', adminKeyAuthMiddleware, async (req, 
       return res.status(404).json({ success: false, error: `User with ID '${userId}' not found.` });
     }
 
-    const validTiers: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
-    const validStatuses: SubscriptionStatus[] = ['pending', 'unpaid', 'active', 'cancelled', 'expired', 'blocked'];
+    const validStatuses: SubscriptionStatus[] = ['pending', 'unpaid', 'active', 'paid', 'cancelled', 'expired', 'blocked'];
 
-    if (subscription_tier && !validTiers.includes(subscription_tier)) {
+    if (subscription_tier && !VALID_SUBSCRIPTION_TIERS.includes(subscription_tier)) {
       return res.status(400).json({
         success: false,
-        error: `Invalid subscription tier '${subscription_tier}'. Allowed tiers: ${validTiers.join(', ')}`,
+        error: `Invalid subscription tier '${subscription_tier}'. Allowed tiers: ${VALID_SUBSCRIPTION_TIERS.join(', ')}`,
       });
     }
 
@@ -4818,7 +4815,7 @@ app.post('/api/admin/users/:id/status', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
-    const validStatuses: SubscriptionStatus[] = ['pending', 'unpaid', 'active', 'cancelled', 'expired', 'blocked'];
+    const validStatuses: SubscriptionStatus[] = ['pending', 'unpaid', 'active', 'paid', 'cancelled', 'expired', 'blocked'];
     if (!validStatuses.includes(status)) return res.status(400).json({ success: false, error: 'Invalid subscription status.' });
     const updatedUser = await runAdminQuery(
       supabase!.from('profiles').update({
@@ -4841,8 +4838,7 @@ app.post('/api/admin/users/:id/plan', requireAdmin, async (req, res) => {
     const tier = typeof requestedTier === 'string'
       ? requestedTier.trim().toLowerCase() as SubscriptionTier
       : '' as SubscriptionTier;
-    const validTiers: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
-    if (!validTiers.includes(tier)) {
+    if (!VALID_SUBSCRIPTION_TIERS.includes(tier)) {
       return res.status(400).json({ success: false, error: 'Invalid plan tier' });
     }
 

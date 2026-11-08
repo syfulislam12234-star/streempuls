@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   full_name TEXT,
   role VARCHAR(20) DEFAULT 'user' CHECK (role IN ('user', 'admin')),
   subscription_tier VARCHAR(20) DEFAULT 'free' CHECK (subscription_tier IN ('free', 'basic', 'pro', 'business')),
-  subscription_status VARCHAR(20) DEFAULT 'unpaid' CHECK (subscription_status IN ('pending', 'unpaid', 'active', 'cancelled', 'expired')),
+  subscription_status VARCHAR(20) DEFAULT 'unpaid' CHECK (subscription_status IN ('pending', 'unpaid', 'active', 'paid', 'cancelled', 'expired')),
   channel_limit INT DEFAULT 1,
   video_limit INT DEFAULT 1,
   duration_days INT DEFAULT 3,
@@ -463,7 +463,7 @@ CREATE TABLE IF NOT EXISTS public.subscription_payment_requests (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   user_email TEXT NOT NULL,
-  plan_tier VARCHAR(20) NOT NULL CHECK (plan_tier IN ('basic', 'pro', 'business')),
+  plan_tier VARCHAR(20) NOT NULL CHECK (plan_tier IN ('free', 'basic', 'pro', 'business')),
   amount_bdt INT NOT NULL,
   payment_method VARCHAR(20) NOT NULL CHECK (payment_method IN ('bkash', 'nagad', 'rocket')),
   account_number VARCHAR(30) NOT NULL,
@@ -483,6 +483,11 @@ CREATE TABLE IF NOT EXISTS public.subscription_payment_requests (
 CREATE INDEX IF NOT EXISTS idx_payment_requests_user ON public.subscription_payment_requests(user_id);
 CREATE INDEX IF NOT EXISTS idx_payment_requests_status ON public.subscription_payment_requests(status);
 CREATE INDEX IF NOT EXISTS idx_payment_requests_trx ON public.subscription_payment_requests(trx_id);
+
+ALTER TABLE public.subscription_payment_requests DROP CONSTRAINT IF EXISTS subscription_payment_requests_plan_tier_check;
+ALTER TABLE public.subscription_payment_requests
+  ADD CONSTRAINT subscription_payment_requests_plan_tier_check
+  CHECK (plan_tier IN ('free', 'basic', 'pro', 'business'));
 
 ALTER TABLE public.subscription_payment_requests ENABLE ROW LEVEL SECURITY;
 
@@ -505,7 +510,7 @@ CREATE TABLE IF NOT EXISTS public.payments (
   user_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   user_email TEXT NOT NULL,
   user_name TEXT,
-  plan_tier VARCHAR(20) NOT NULL CHECK (plan_tier IN ('basic', 'pro', 'business')),
+  plan_tier VARCHAR(20) NOT NULL CHECK (plan_tier IN ('free', 'basic', 'pro', 'business')),
   amount_bdt INTEGER NOT NULL CHECK (amount_bdt >= 0),
   payment_method VARCHAR(20) NOT NULL CHECK (payment_method IN ('bkash', 'nagad', 'rocket')),
   account_number VARCHAR(50) NOT NULL,
@@ -536,6 +541,10 @@ ALTER TABLE public.payments DROP CONSTRAINT IF EXISTS payments_status_check;
 ALTER TABLE public.payments
   ADD CONSTRAINT payments_status_check
   CHECK (status IN ('pending', 'approved', 'completed', 'active', 'rejected'));
+ALTER TABLE public.payments DROP CONSTRAINT IF EXISTS payments_plan_tier_check;
+ALTER TABLE public.payments
+  ADD CONSTRAINT payments_plan_tier_check
+  CHECK (plan_tier IN ('free', 'basic', 'pro', 'business'));
 
 CREATE OR REPLACE FUNCTION public.activate_profile_for_successful_payment()
 RETURNS TRIGGER AS $$
@@ -588,6 +597,15 @@ BEGIN
   END IF;
 
   CASE NEW.plan_tier
+    WHEN 'free' THEN
+      legacy_tier := 'free';
+      tier_channel_limit := 1;
+      tier_video_limit := 1;
+      tier_duration_days := 3;
+      tier_hour_limit := 10;
+      tier_has_watermark := TRUE;
+      tier_is_brand_free := FALSE;
+      tier_price_bdt := 0;
     WHEN 'basic' THEN
       legacy_tier := 'basic';
       tier_channel_limit := 1;

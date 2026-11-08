@@ -14,10 +14,13 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 -- ============================================================================
 
 DO $$ BEGIN
-    CREATE TYPE plan_tier_enum AS ENUM ('free', 'starter', 'pro', 'enterprise');
+    CREATE TYPE plan_tier_enum AS ENUM ('free', 'basic', 'pro', 'business', 'starter', 'enterprise');
 EXCEPTION
     WHEN duplicate_object THEN NULL;
 END $$;
+
+ALTER TYPE plan_tier_enum ADD VALUE IF NOT EXISTS 'basic';
+ALTER TYPE plan_tier_enum ADD VALUE IF NOT EXISTS 'business';
 
 DO $$ BEGIN
     CREATE TYPE stream_status_enum AS ENUM (
@@ -51,7 +54,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     full_name TEXT,
     avatar_url TEXT,
     role user_role_enum DEFAULT 'user'::user_role_enum NOT NULL,
-    plan_tier plan_tier_enum DEFAULT 'starter'::plan_tier_enum NOT NULL,
+    plan_tier plan_tier_enum DEFAULT 'free'::plan_tier_enum NOT NULL,
     
     -- Resource & Concurrency Quotas
     max_concurrent_streams INTEGER DEFAULT 2 NOT NULL CHECK (max_concurrent_streams >= 0),
@@ -242,7 +245,7 @@ BEGIN
         COALESCE(NEW.raw_user_meta_data->>'full_name', split_part(NEW.email, '@', 1)),
         COALESCE(NEW.raw_user_meta_data->>'avatar_url', ''),
         'user'::user_role_enum,
-        'starter'::plan_tier_enum,
+        'free'::plan_tier_enum,
         2,
         6000
     )
