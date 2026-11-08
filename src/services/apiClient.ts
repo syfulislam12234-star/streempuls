@@ -4,7 +4,7 @@
  */
 
 export type SubscriptionTier = 'free' | 'basic' | 'pro' | 'business';
-export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'cancelled' | 'expired' | 'blocked';
+export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'paid' | 'cancelled' | 'expired' | 'blocked';
 const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
 
 export function getSubscriptionTier(user: Partial<UserProfile> | null | undefined): SubscriptionTier {
@@ -25,7 +25,7 @@ export function hasActiveSubscription(user: Partial<UserProfile> | null | undefi
     ? user.subscription_tier
     : (user as any)?.plan_tier;
   const normalizedTier = typeof tier === 'string' ? tier.trim().toLowerCase() : '';
-  return status === 'active'
+  return ['active', 'paid'].includes(status)
     && VALID_SUBSCRIPTION_TIERS.includes(normalizedTier as SubscriptionTier);
 }
 
@@ -375,7 +375,7 @@ function normalizeUserProfile(user: any): UserProfile {
   const normalizedStatus = typeof user?.subscription_status === 'string'
     ? user.subscription_status.trim().toLowerCase() as SubscriptionStatus
     : 'unpaid';
-  const hasActivePaidPlan = normalizedStatus === 'active' && normalizedTier !== 'free';
+  const hasActivePaidPlan = ['active', 'paid'].includes(normalizedStatus) && normalizedTier !== 'free';
   return {
     ...user,
     subscription_tier: normalizedTier,
