@@ -6,3 +6,5 @@ coverage/
 !.env.example
 dist/
 backend/dist/
+data/users.json
+data/streams.json

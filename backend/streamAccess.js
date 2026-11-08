@@ -32,11 +32,8 @@ export async function fetchUsersFromSupabase() {
     }
   }
 
-  // Keep old local-only accounts usable, but treat the configured database as
-  // authoritative for profile fields and token revocation.
-  const usersById = new Map(readLocalUsers().map((user) => [user.id, user]));
-  for (const user of databaseUsers) usersById.set(user.id, user);
-  return [...usersById.values()];
+  if (SUPABASE_ADMIN_CONFIGURED) return databaseUsers;
+  return readLocalUsers();
 }
 
 /** Persist custom-auth credentials and profile data in public.profiles. */

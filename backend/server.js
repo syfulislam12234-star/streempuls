@@ -2,6 +2,7 @@ import express from 'express';
 import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import cors from 'cors';
+import rateLimit from 'express-rate-limit';
 import multer from 'multer';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,7 +12,7 @@ import bcrypt from 'bcryptjs';
 import { getR2Configuration } from './r2Config.js';
 import { validateStreamConfiguration } from './streamDestinations.js';
 import { ensureStreamRecord, StreamPersistenceError } from './streamPersistence.js';
-import { authenticateBearerToken, createStreamAuthMiddleware, getAccessibleStreams, getAuthorizedStream, isStreamAdmin, upsertUserToSupabase } from './streamAccess.js';
+import { createStreamAuthMiddleware, getAccessibleStreams, getAuthorizedStream, isStreamAdmin, upsertUserToSupabase } from './streamAccess.js';
 import { enqueueStreamStart } from './streamStart.js';
 import { redisClient, streamQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
@@ -19,6 +20,7 @@ import { getCatalogSync, getTierConfig, isPlanCatalogReady, startPlanCatalogRefr
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
+app.set('trust proxy', 1);
 startPlanCatalogRefresh();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.DATA_DIR || path.resolve(__dirname, '../data');
@@ -248,13 +250,6 @@ function normalizeStreamPayload(payload = {}) {
   };
 }
 
-function getStreamUser(userId) {
-  const users = readUsers();
-  return users.find((user) => user.id === userId)
-    || users.find((user) => ['active', 'paid'].includes(String(user.subscription_status || '').trim().toLowerCase()))
-    || users[0];
-}
-
 function normalizeSubscriptionTier(tier) {
   const normalized = typeof tier === 'string' ? tier.trim().toLowerCase() : '';
   return ['free', 'starter', 'basic', 'pro', 'business'].includes(normalized) ? normalized : 'free';
@@ -291,11 +286,14 @@ function safeUser(user) {
   };
 }
 
-function getAuthenticatedUser(req) {
-  return authenticateBearerToken(req.get('authorization'), readUsers());
-}
-
 const requireStreamAuthentication = createStreamAuthMiddleware();
+const authRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_req, res) => res.status(429).json({ success: false, error: 'Too many attempts. Please try again later.' }),
+});
 const telemetrySubscribers = new Map();
 
 function subscribeToStreamTelemetry(streamId, callback) {
@@ -379,13 +377,6 @@ async function verifyPassword(user, password) {
     }
   }
 
-  // Support accounts created by the legacy local JSON auth implementation.
-  if (typeof user.password === 'string') {
-    const actualHash = createHash('sha256').update(password).digest();
-    const expectedHash = createHash('sha256').update(user.password).digest();
-    return timingSafeEqual(actualHash, expectedHash);
-  }
-
   return false;
 }
 
@@ -395,10 +386,6 @@ app.get(['/health', '/healthz', '/api/health'], (_req, res) => {
     ready: true,
     timestamp: new Date().toISOString(),
   });
-});
-
-app.get('/api/users', (_req, res) => {
-  return res.json({ success: true, users: readUsers().map(safeUser) });
 });
 
 app.get('/api/plans', (_req, res) => {
@@ -548,10 +535,9 @@ app.get('/api/site-content', async (_req, res, next) => {
   }
 });
 
-app.post('/api/storage/presigned-upload', async (req, res, next) => {
+app.post('/api/storage/presigned-upload', requireStreamAuthentication, async (req, res, next) => {
   try {
-    const user = getAuthenticatedUser(req);
-    if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
+    const user = req.streamUser;
 
     const {
       fileName,
@@ -651,12 +637,11 @@ app.post('/api/storage/presigned-upload', async (req, res, next) => {
 
 // Initiate a private, owner-scoped R2 multipart upload. Video parts stream
 // directly from the browser to R2; the API only signs control calls.
-app.post('/api/storage/multipart/initiate', async (req, res, next) => {
+app.post('/api/storage/multipart/initiate', requireStreamAuthentication, async (req, res, next) => {
   let createdUploadId;
   let createdKey;
   try {
-    const user = getAuthenticatedUser(req);
-    if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
+    const user = req.streamUser;
     const { fileName, contentType, fileSizeBytes, partSizeBytes = 10 * 1024 * 1024 } = req.body || {};
     if (typeof fileName !== 'string' || !fileName.trim()) {
       return res.status(400).json({ success: false, error: 'fileName is required.' });
@@ -738,10 +723,9 @@ app.post('/api/storage/multipart/initiate', async (req, res, next) => {
   }
 });
 
-app.post('/api/storage/multipart/presign-part', async (req, res, next) => {
+app.post('/api/storage/multipart/presign-part', requireStreamAuthentication, async (req, res, next) => {
   try {
-    const user = getAuthenticatedUser(req);
-    if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
+    const user = req.streamUser;
     const { key, uploadId, partNumber } = req.body || {};
     const number = Number(partNumber);
     if (typeof key !== 'string' || !key.startsWith('media/') || key.split('/').includes('..') || typeof uploadId !== 'string') {
@@ -786,10 +770,9 @@ app.post('/api/storage/multipart/presign-part', async (req, res, next) => {
   }
 });
 
-app.post('/api/storage/multipart/complete', async (req, res, next) => {
+app.post('/api/storage/multipart/complete', requireStreamAuthentication, async (req, res, next) => {
   try {
-    const user = getAuthenticatedUser(req);
-    if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
+    const user = req.streamUser;
     const { key, uploadId, parts } = req.body || {};
     if (typeof key !== 'string' || !key.startsWith('media/') || key.split('/').includes('..') || typeof uploadId !== 'string' || !Array.isArray(parts)) {
       return res.status(400).json({ success: false, error: 'A valid key, uploadId, and parts array are required.' });
@@ -836,10 +819,9 @@ app.post('/api/storage/multipart/complete', async (req, res, next) => {
   }
 });
 
-app.post('/api/storage/multipart/abort', async (req, res, next) => {
+app.post('/api/storage/multipart/abort', requireStreamAuthentication, async (req, res, next) => {
   try {
-    const user = getAuthenticatedUser(req);
-    if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
+    const user = req.streamUser;
     const { key, uploadId } = req.body || {};
     if (typeof key !== 'string' || !key.startsWith('media/') || key.split('/').includes('..') || typeof uploadId !== 'string') {
       return res.status(400).json({ success: false, error: 'A valid key and uploadId are required.' });
@@ -864,10 +846,9 @@ app.post('/api/storage/multipart/abort', async (req, res, next) => {
   }
 });
 
-app.post('/api/storage/confirm-upload', async (req, res, next) => {
+app.post('/api/storage/confirm-upload', requireStreamAuthentication, async (req, res, next) => {
   try {
-    const user = getAuthenticatedUser(req);
-    if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
+    const user = req.streamUser;
 
     const key = typeof req.body?.key === 'string' ? req.body.key.trim() : '';
     if (!key || !key.startsWith('media/') || key.split('/').some((part) => part === '..')) {
@@ -935,10 +916,9 @@ app.post('/api/storage/confirm-upload', async (req, res, next) => {
   }
 });
 
-app.get('/api/uploads', async (req, res, next) => {
+app.get('/api/uploads', requireStreamAuthentication, async (req, res, next) => {
   try {
-    const user = getAuthenticatedUser(req);
-    if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
+    const user = req.streamUser;
 
     const assets = readUploadedAssets().filter(
       (asset) => asset.status === 'confirmed' && asset.ownerUserId === user.id,
@@ -967,10 +947,9 @@ app.get('/api/uploads', async (req, res, next) => {
   }
 });
 
-app.post('/api/storage/preview-url', async (req, res, next) => {
+app.post('/api/storage/preview-url', requireStreamAuthentication, async (req, res, next) => {
   try {
-    const user = getAuthenticatedUser(req);
-    if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
+    const user = req.streamUser;
 
     const videoUrl = typeof req.body?.videoUrl === 'string' ? req.body.videoUrl.trim() : '';
     if (!videoUrl) return res.status(400).json({ success: false, error: 'videoUrl is required.' });
@@ -990,9 +969,9 @@ app.post('/api/storage/preview-url', async (req, res, next) => {
   }
 });
 
-app.get('/api/notifications', (req, res, next) => {
+app.get('/api/notifications', requireStreamAuthentication, (req, res, next) => {
   try {
-    const userId = req.get('x-user-id') || req.query.userId;
+    const userId = req.streamUser.id;
     const allNotifications = readJsonFile(NOTIFICATIONS_FILE, []);
     const notifications = (Array.isArray(allNotifications) ? allNotifications : [])
       .filter((notification) => !userId || notification.user_id === userId)
@@ -1008,9 +987,9 @@ app.get('/api/notifications', (req, res, next) => {
   }
 });
 
-app.post('/api/notifications/:id/read', (req, res, next) => {
+app.post('/api/notifications/:id/read', requireStreamAuthentication, (req, res, next) => {
   try {
-    const userId = req.get('x-user-id');
+    const userId = req.streamUser.id;
     const notifications = readJsonFile(NOTIFICATIONS_FILE, []);
     const notification = (Array.isArray(notifications) ? notifications : [])
       .find((item) => item.id === req.params.id && (!userId || item.user_id === userId));
@@ -1164,7 +1143,7 @@ app.post('/api/upload/payment-screenshot', screenshotUpload.single('screenshot')
   }
 });
 
-app.post('/api/auth/register', async (req, res) => {
+app.post('/api/auth/register', authRateLimit, async (req, res) => {
   try {
     const { email, password, full_name, fullName } = req.body || {};
     const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
@@ -1244,7 +1223,7 @@ app.post('/api/auth/register', async (req, res) => {
   }
 });
 
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', authRateLimit, async (req, res) => {
   try {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = req.body?.password;
@@ -1275,7 +1254,7 @@ app.post('/api/auth/login', async (req, res) => {
     const accessToken = randomBytes(32).toString('hex');
     const user = { ...persistedUser };
 
-    // Upgrade legacy scrypt/plaintext records after successful verification.
+    // Upgrade legacy scrypt records after successful verification.
     if (!/^\$2[aby]\$/.test(user.password_hash || '')) {
       user.password_hash = await bcrypt.hash(password, 12);
       delete user.password;
@@ -1311,32 +1290,55 @@ app.post('/api/auth/login', async (req, res) => {
   }
 });
 
-app.post('/api/subscription/select-plan', (req, res, next) => {
+app.post('/api/subscription/select-plan', requireStreamAuthentication, async (req, res, next) => {
   try {
     const { userId, planTier: requestedPlanTier } = req.body || {};
-    const planTier = normalizeSubscriptionTier(requestedPlanTier);
-    const tierConfig = getTierConfig(planTier);
-    if (!userId || !tierConfig) {
+    if (userId && userId !== req.streamUser.id) {
+      return res.status(403).json({ success: false, error: 'You can only select a plan for your own account.' });
+    }
+    const requestedTier = typeof requestedPlanTier === 'string' ? requestedPlanTier.trim().toLowerCase() : '';
+    if (!['free', 'starter', 'basic', 'pro', 'business'].includes(requestedTier)) {
       return res.status(400).json({ success: false, error: 'A valid userId and planTier are required' });
     }
+    const planTier = requestedTier === 'starter' ? 'free' : requestedTier;
+    const tierConfig = getTierConfig(planTier);
+    if (!tierConfig) {
+      return res.status(400).json({ success: false, error: 'A valid userId and planTier are required' });
+    }
+    if (!isStreamAdmin(req.streamUser) && requestedTier !== 'free') {
+      return res.status(403).json({ success: false, error: 'Paid plans are activated after payment verification.' });
+    }
 
-    const users = readUsers();
-    const userIndex = users.findIndex((user) => user.id === userId);
-    if (userIndex === -1) return res.status(404).json({ success: false, error: 'User profile not found' });
+    const profile = req.streamUser;
+    const existingTier = normalizeSubscriptionTier(profile.plan_tier || profile.subscription_tier);
+    const existingExpiry = profile.expires_at ? Date.parse(profile.expires_at) : NaN;
+    if (planTier === 'free' && existingTier === 'free'
+      && profile.subscription_status === 'active' && Number.isFinite(existingExpiry) && existingExpiry > Date.now()) {
+      return res.status(200).json({ success: true, user: safeUser(profile), message: 'FREE plan activated successfully.' });
+    }
 
-    const durationDays = tierConfig.duration_days + (users[userIndex].trial_days_bonus || 0);
-    const updatedUser = {
-      ...users[userIndex],
+    const now = new Date();
+    const updatedFields = {
       plan_tier: planTier,
       subscription_tier: planTier,
       subscription_status: 'active',
-      expires_at: new Date(Date.now() + durationDays * 86400000).toISOString(),
+      expires_at: new Date(now.getTime() + tierConfig.duration_days * 86400000).toISOString(),
       ...tierConfig,
-      duration_days: durationDays,
-      updated_at: new Date().toISOString(),
+      duration_days: tierConfig.duration_days,
+      updated_at: now.toISOString(),
     };
-    users[userIndex] = updatedUser;
-    writeUsers(users);
+    const { data: updatedUser, error } = await supabase
+      .from('profiles')
+      .update(updatedFields)
+      .eq('id', profile.id)
+      .select('*')
+      .single();
+    if (error) {
+      if (String(error.message || '').includes('FREE_TRIAL_ALREADY_USED')) {
+        return res.status(409).json({ success: false, error: 'You have already used your free trial.' });
+      }
+      throw error;
+    }
 
     return res.status(200).json({
       success: true,
@@ -1348,30 +1350,44 @@ app.post('/api/subscription/select-plan', (req, res, next) => {
   }
 });
 
-app.post('/api/subscription/checkout', (req, res, next) => {
+app.post('/api/subscription/checkout', requireStreamAuthentication, async (req, res, next) => {
   try {
     const { userId, planTier: requestedPlanTier, paymentMethod } = req.body || {};
+    if (!isStreamAdmin(req.streamUser)) {
+      return res.status(403).json({ success: false, error: 'Administrator approval is required to activate paid plans.' });
+    }
     const planTier = normalizeSubscriptionTier(requestedPlanTier);
     const tierConfig = getTierConfig(planTier);
-    if (!userId || !tierConfig) {
+    if (!userId || !['basic', 'pro', 'business'].includes(planTier) || !tierConfig) {
       return res.status(400).json({ success: false, error: 'A valid userId and planTier are required' });
     }
 
-    const users = readUsers();
-    const userIndex = users.findIndex((user) => user.id === userId);
-    if (userIndex === -1) return res.status(404).json({ success: false, error: 'User profile not found' });
+    const { data: profile, error: profileError } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', userId)
+      .maybeSingle();
+    if (profileError) throw profileError;
+    if (!profile) return res.status(404).json({ success: false, error: 'User profile not found' });
 
-    const updatedUser = {
-      ...users[userIndex],
+    const existingExpiry = profile.expires_at ? Date.parse(profile.expires_at) : NaN;
+    const baseTime = Number.isFinite(existingExpiry) ? Math.max(existingExpiry, Date.now()) : Date.now();
+    const updatedFields = {
       plan_tier: planTier,
       subscription_tier: planTier,
       subscription_status: 'active',
-      expires_at: new Date(Date.now() + tierConfig.duration_days * 86400000).toISOString(),
+      expires_at: new Date(baseTime + tierConfig.duration_days * 86400000).toISOString(),
       ...tierConfig,
+      duration_days: tierConfig.duration_days,
       updated_at: new Date().toISOString(),
     };
-    users[userIndex] = updatedUser;
-    writeUsers(users);
+    const { data: updatedUser, error } = await supabase
+      .from('profiles')
+      .update(updatedFields)
+      .eq('id', userId)
+      .select('*')
+      .single();
+    if (error) throw error;
 
     return res.status(200).json({
       success: true,
@@ -1389,7 +1405,7 @@ app.post('/api/subscription/checkout', (req, res, next) => {
   }
 });
 
-// Every stream route requires a valid local Bearer session. x-user-id is
+// Every stream route requires a valid Supabase-backed Bearer session. x-user-id is
 // retained for legacy request compatibility but never establishes identity.
 app.use('/api/streams', requireStreamAuthentication);
 
@@ -1543,7 +1559,29 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
     const { redisClient, streamQueue } = await import('./queue.js');
     const user = req.streamUser;
     const userId = user.id;
-    const { channelLimit } = getStreamLimits(user);
+    let streamOwnerProfile = null;
+    const loadStreamOwnerProfile = async (stream) => {
+      if (streamOwnerProfile?.id === stream?.user_id) return streamOwnerProfile;
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', stream?.user_id)
+        .maybeSingle();
+      if (error) throw error;
+      streamOwnerProfile = data || null;
+      return streamOwnerProfile;
+    };
+    const effectiveOwnerTier = (profile) => {
+      const tier = normalizeSubscriptionTier(profile?.plan_tier || profile?.subscription_tier);
+      const expiresAt = profile?.expires_at ? Date.parse(profile.expires_at) : NaN;
+      return ['basic', 'pro', 'business'].includes(tier) && Number.isFinite(expiresAt) && expiresAt <= Date.now()
+        ? 'free'
+        : tier === 'starter' ? 'free' : tier;
+    };
+    const initialStream = readStreams().find((stream) => stream.id === req.params.id);
+    const ownerProfile = initialStream ? await loadStreamOwnerProfile(initialStream) : null;
+    const ownerTier = effectiveOwnerTier(ownerProfile);
+    const { channel_limit: channelLimit } = getTierConfig(ownerTier);
     const result = await enqueueStreamStart({
       redis: redisClient,
       queue: streamQueue,
@@ -1552,7 +1590,7 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
       userId,
       planMaxStreams: channelLimit,
       getStream: () => readStreams().find((stream) => stream.id === req.params.id),
-      getSubscriptionTier: (stream) => readUsers().find((user) => user.id === stream.user_id)?.subscription_tier || 'free',
+      getSubscriptionTier: async (stream) => effectiveOwnerTier(await loadStreamOwnerProfile(stream)),
       authorizeStream: (stream) => getAuthorizedStream(req.streamUser, [stream], stream.id) !== null,
       ensureStreamRecord: async (stream) => {
         if (!SUPABASE_ADMIN_CONFIGURED) {
@@ -1561,9 +1599,9 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
           throw error;
         }
         try {
-          const streamOwner = readUsers().find((user) => user.id === stream.user_id);
+          const streamOwner = await loadStreamOwnerProfile(stream);
           if (!streamOwner) {
-            const error = new Error('The local owner of this stream could not be verified.');
+            const error = new Error('The Supabase owner of this stream could not be verified.');
             error.status = 409;
             error.code = 'STREAM_OWNER_NOT_FOUND';
             throw error;

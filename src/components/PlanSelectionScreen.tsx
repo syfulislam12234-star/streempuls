@@ -1,22 +1,13 @@
 import React, { useState } from 'react';
 import {
-  ShieldAlert,
-  ShieldCheck,
   Check,
   Zap,
   Lock,
   ArrowRight,
   Radio,
-  Sparkles,
-  CreditCard,
-  Building2,
-  Tv,
-  Film,
   Clock,
   CheckCircle2,
   Loader2,
-  UserPlus,
-  RefreshCw,
   LogOut,
   MessageCircle,
   Gift,
@@ -24,7 +15,7 @@ import {
 import { apiClient, DEFAULT_PLAN_CATALOG, PlanCatalogEntry, hasActiveSubscription, UserProfile, SubscriptionTier, PaymentRequest } from '../services/apiClient';
 import { LegalTermsModal } from './LegalTermsModal';
 import { ManualPaymentModal } from './ManualPaymentModal';
-import { useRealtimeSync, useConfigInvalidation } from '../context/RealtimeSyncContext';
+import { useConfigInvalidation } from '../context/RealtimeSyncContext';
 
 interface PlanSelectionScreenProps {
   currentUser: UserProfile;
@@ -64,11 +55,9 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
   onOpenLegal,
 }) => {
   // Real-Time auto-sync & fail-safe background invalidation
-  const { siteContent, paymentSettings } = useRealtimeSync();
   useConfigInvalidation(true, 'all');
 
   const [selectedPlanForPayment, setSelectedPlanForPayment] = useState<SubscriptionTier | null>(null);
-  const [paymentMethod, setPaymentMethod] = useState<'bkash' | 'nagad' | 'rocket' | 'card'>('bkash');
   const [isProcessing, setIsProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [localShowLegal, setLocalShowLegal] = useState(false);
@@ -142,16 +131,6 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
     };
   }, [currentUser.id, currentUser.subscription_status, currentUser.subscription_tier, currentUser.expires_at, currentUser.updated_at, onPlanActivated]);
 
-  const handleOpenLegalClick = (tab?: 'terms' | 'privacy', sectionId?: string) => {
-    if (onOpenLegal) {
-      onOpenLegal(tab, sectionId);
-    } else {
-      setLocalInitialTab(tab || 'terms');
-      setLocalInitialSection(sectionId);
-      setLocalShowLegal(true);
-    }
-  };
-
   // Live countdown ticker state (1-second interval)
   const [now, setNow] = useState<number>(Date.now());
   React.useEffect(() => {
@@ -180,26 +159,6 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
   const handleOpenPaidCheckout = (tier: SubscriptionTier) => {
     setSelectedPlanForPayment(tier);
     setErrorMsg(null);
-  };
-
-  // 3. Complete Checkout & Activate Paid Plan
-  const handleCompletePayment = async () => {
-    if (!selectedPlanForPayment) return;
-    setIsProcessing(true);
-    setErrorMsg(null);
-    try {
-      const { user: updated } = await apiClient.checkoutPlan({
-        userId: currentUser.id,
-        planTier: selectedPlanForPayment,
-        paymentMethod,
-      });
-      setSelectedPlanForPayment(null);
-      onPlanActivated(updated);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Payment processing failed. Please try again.');
-    } finally {
-      setIsProcessing(false);
-    }
   };
 
   return (
@@ -421,219 +380,6 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
             </div>
           );
         })}
-        {false && (<>
-        {/* 1. FREE PLAN */}
-        <div className="relative rounded-3xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 p-6 flex flex-col justify-between transition-all duration-200 shadow-xl">
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold tracking-wider uppercase text-slate-400">
-                Free Plan
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-700">
-                3 Days Trial
-              </span>
-            </div>
-
-            <div>
-              <div className="flex items-baseline space-x-1">
-                <span className="text-3xl font-extrabold text-white">0</span>
-                <span className="text-sm font-semibold text-slate-400">BDT</span>
-              </div>
-              <p className="text-xs text-slate-400 mt-1">3 days duration &middot; 10-hour total limit</p>
-            </div>
-
-            <div className="pt-4 border-t border-slate-800 space-y-3 text-xs text-slate-300">
-              <div className="flex items-center space-x-2">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span><strong>1 Channel</strong> live broadcast</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span><strong>1 Video</strong> looped storage</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Clock className="w-4 h-4 text-amber-400 shrink-0" />
-                <span><strong>10-hour total</strong> limit (3 days)</span>
-              </div>
-              <div className="flex items-start space-x-2 text-slate-400 text-[11px] bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/80">
-                <Radio className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-                <span>Automated &ldquo;Power of StreamPulse&rdquo; watermark &amp; forced app link in description</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-6">
-            <button
-              onClick={handleSelectFreeTrial}
-              disabled={isProcessing}
-              className="w-full py-3.5 px-4 rounded-2xl bg-slate-800 hover:bg-slate-700 hover:text-white text-slate-200 text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md hover:shadow-lg hover:shadow-slate-700/30 cursor-pointer flex items-center justify-center space-x-2"
-            >
-              {isProcessing ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-              <span>Select Free Trial</span>
-            </button>
-          </div>
-        </div>
-
-        {/* 2. BASIC PLAN */}
-        <div className="relative rounded-3xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 p-6 flex flex-col justify-between transition-all duration-200 shadow-xl">
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold tracking-wider uppercase text-blue-400">
-                Basic Plan
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/10 text-blue-300 border border-blue-500/20">
-                30 Days
-              </span>
-            </div>
-
-            <div>
-              <div className="flex items-baseline space-x-1">
-                <span className="text-3xl font-extrabold text-white">1,200</span>
-                <span className="text-sm font-semibold text-slate-400">BDT</span>
-              </div>
-              <p className="text-xs text-slate-400 mt-1">Single channel continuous stream</p>
-            </div>
-
-            <div className="pt-4 border-t border-slate-800 space-y-3 text-xs text-slate-300">
-              <div className="flex items-center space-x-2">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span><strong>1 Channel</strong> live broadcast</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span><strong>1 Video</strong> looped storage</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Zap className="w-4 h-4 text-amber-400 shrink-0" />
-                <span><strong>Non-stop streaming</strong> (24/7 continuous)</span>
-              </div>
-              <div className="flex items-center space-x-2 text-emerald-400 font-medium">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>Brand-Free (No Watermark)</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-6">
-            <button
-              onClick={() => handleOpenPaidCheckout('basic')}
-              disabled={isProcessing}
-              className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md shadow-blue-950/60 hover:shadow-lg hover:shadow-blue-500/25 cursor-pointer flex items-center justify-center space-x-1.5"
-            >
-              <span>Pay 1,200 BDT</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* 3. PRO PLAN (Recommended) */}
-        <div className="relative rounded-3xl bg-slate-900 border-2 border-red-500 p-6 flex flex-col justify-between transition-all duration-200 shadow-2xl shadow-red-950/40 ring-4 ring-red-500/10">
-          <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-gradient-to-r from-red-600 to-rose-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm">
-            Most Popular
-          </div>
-
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold tracking-wider uppercase text-red-400">
-                Pro Plan
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-500/10 text-red-300 border border-red-500/20">
-                30 Days
-              </span>
-            </div>
-
-            <div>
-              <div className="flex items-baseline space-x-1">
-                <span className="text-3xl font-extrabold text-white">4,000</span>
-                <span className="text-sm font-semibold text-slate-400">BDT</span>
-              </div>
-              <p className="text-xs text-slate-400 mt-1">Multi-channel 24/7 broadcasting</p>
-            </div>
-
-            <div className="pt-4 border-t border-slate-800 space-y-3 text-xs text-slate-300">
-              <div className="flex items-center space-x-2">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span><strong>2 Channels</strong> concurrent streams</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span><strong>2 Videos</strong> stored loops</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Zap className="w-4 h-4 text-amber-400 shrink-0" />
-                <span><strong>Non-stop streaming</strong> (24/7 continuous)</span>
-              </div>
-              <div className="flex items-center space-x-2 text-emerald-400 font-medium">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>Brand-Free (No Watermark)</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-6">
-            <button
-              onClick={() => handleOpenPaidCheckout('pro')}
-              disabled={isProcessing}
-              className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-red-600 via-rose-600 to-red-600 hover:from-red-500 hover:to-rose-500 text-white text-xs font-extrabold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-red-950/80 hover:shadow-xl hover:shadow-red-500/30 cursor-pointer flex items-center justify-center space-x-1.5"
-            >
-              <span>Pay 4,000 BDT</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* 4. BUSINESS PLAN */}
-        <div className="relative rounded-3xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 p-6 flex flex-col justify-between transition-all duration-200 shadow-xl">
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold tracking-wider uppercase text-purple-400">
-                Business Plan
-              </span>
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/10 text-purple-300 border border-purple-500/20">
-                30 Days
-              </span>
-            </div>
-
-            <div>
-              <div className="flex items-baseline space-x-1">
-                <span className="text-3xl font-extrabold text-white">12,000</span>
-                <span className="text-sm font-semibold text-slate-400">BDT</span>
-              </div>
-              <p className="text-xs text-slate-400 mt-1">High-capacity continuous studio</p>
-            </div>
-
-            <div className="pt-4 border-t border-slate-800 space-y-3 text-xs text-slate-300">
-              <div className="flex items-center space-x-2">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span><strong>4 Channels</strong> concurrent live</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span><strong>4 Videos</strong> stored loops</span>
-              </div>
-              <div className="flex items-center space-x-2">
-                <Zap className="w-4 h-4 text-amber-400 shrink-0" />
-                <span><strong>Non-stop streaming</strong> (24/7 continuous)</span>
-              </div>
-              <div className="flex items-center space-x-2 text-emerald-400 font-medium">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>Brand-Free (No Watermark)</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="pt-6">
-            <button
-              onClick={() => handleOpenPaidCheckout('business')}
-              disabled={isProcessing}
-              className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-purple-600 to-violet-600 hover:from-purple-500 hover:to-violet-500 text-white text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md shadow-purple-950/60 hover:shadow-lg hover:shadow-purple-500/25 cursor-pointer flex items-center justify-center space-x-1.5"
-            >
-              <span>Pay 12,000 BDT</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-        </>)}
       </div>
 
       {/* ==================================================================== */}

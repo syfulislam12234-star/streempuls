@@ -77,8 +77,13 @@ export function hasActiveSubscription(user: Partial<UserProfile> | null | undefi
     ? user.subscription_status.trim().toLowerCase()
     : '';
   const normalizedTier = getSubscriptionTier(user);
-  return ['active', 'paid'].includes(status)
-    && PAID_SUBSCRIPTION_TIERS.includes(normalizedTier);
+  if (!['active', 'paid'].includes(status)) return false;
+  if (PAID_SUBSCRIPTION_TIERS.includes(normalizedTier)) return true;
+  if (normalizedTier === 'free' || normalizedTier === 'starter') {
+    const expiresAt = user?.expires_at ? Date.parse(user.expires_at) : NaN;
+    return Number.isFinite(expiresAt) && expiresAt > Date.now();
+  }
+  return false;
 }
 
 export interface UserProfile {
@@ -1259,19 +1264,7 @@ export const apiClient = {
     return data;
   },
 
-  // 13. Query Database Users Table (For verification of pending/unpaid status upon registration)
-  async getUsers(): Promise<UserProfile[]> {
-    try {
-      const res = await fetch('/api/users');
-      if (res.ok) {
-        const data = await res.json();
-        return data.users || [];
-      }
-    } catch (e) {}
-    return [];
-  },
-
-  // 13b. Local Storage User Session helpers
+  // 13. Local Storage User Session helpers
   getStoredUserId(): string | null {
     try {
       return localStorage.getItem('streampulse_user_id');
@@ -1345,7 +1338,7 @@ export const apiClient = {
   async selectPlan(payload: { userId: string; planTier: SubscriptionTier }): Promise<UserProfile> {
     const res = await fetch('/api/subscription/select-plan', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
     const data = await res.json();

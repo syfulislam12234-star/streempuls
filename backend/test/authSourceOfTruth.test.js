@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { createStreamAuthMiddleware } from '../streamAccess.js';
+
+const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const serverSource = fs.readFileSync(path.join(projectRoot, 'backend/server.js'), 'utf8');
+
+function tokenHash(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+test('storage and notification routes use Supabase-backed stream authentication', () => {
+  for (const route of [
+    '/api/storage/presigned-upload',
+    '/api/storage/multipart/initiate',
+    '/api/storage/multipart/presign-part',
+    '/api/storage/multipart/complete',
+    '/api/storage/multipart/abort',
+    '/api/storage/confirm-upload',
+    '/api/uploads',
+    '/api/storage/preview-url',
+    '/api/notifications',
+    '/api/notifications/:id/read',
+  ]) {
+    assert.match(serverSource, new RegExp(`app\\.(?:get|post)\\('${route.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}', requireStreamAuthentication`));
+  }
+  assert.doesNotMatch(serverSource, /function getAuthenticatedUser/);
+  assert.doesNotMatch(serverSource, /app\.get\('\/api\/users'/);
+});
+
+test('subscription mutations require authentication and do not write users.json', () => {
+  const selectPlan = serverSource.slice(serverSource.indexOf("app.post('/api/subscription/select-plan'"), serverSource.indexOf("app.post('/api/subscription/checkout'"));
+  const checkout = serverSource.slice(serverSource.indexOf("app.post('/api/subscription/checkout'"), serverSource.indexOf("// Every stream route"));
+  assert.match(selectPlan, /requireStreamAuthentication/);
+  assert.match(checkout, /requireStreamAuthentication/);
+  assert.doesNotMatch(selectPlan, /readUsers\(|writeUsers\(/);
+  assert.doesNotMatch(checkout, /readUsers\(|writeUsers\(/);
+});
+
+test('authentication rate limiting and plaintext-password removal are wired', () => {
+  assert.match(serverSource, /app\.set\('trust proxy', 1\)/);
+  assert.match(serverSource, /windowMs: 15 \* 60 \* 1000/);
+  assert.match(serverSource, /limit: 10/);
+  assert.match(serverSource, /Too many attempts\. Please try again later\./);
+  assert.match(serverSource, /app\.post\('\/api\/auth\/login', authRateLimit/);
+  assert.match(serverSource, /app\.post\('\/api\/auth\/register', authRateLimit/);
+  assert.doesNotMatch(serverSource, /typeof user\.password === 'string'/);
+});
+
+test('stream auth middleware rejects missing tokens and resolves verified profiles', async () => {
+  const token = 'auth-source-test-token';
+  const user = { id: 'profile-1', email: 'profile@example.test', auth_token_hash: tokenHash(token) };
+  const middleware = createStreamAuthMiddleware(() => [user]);
+  const missingResponse = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; } };
+  middleware({ get: () => undefined }, missingResponse, () => assert.fail('missing auth must not continue'));
+  assert.equal(missingResponse.statusCode, 401);
+
+  const request = { get: (name) => name === 'authorization' ? `Bearer ${token}` : undefined };
+  const response = { status() { return this; }, json() {} };
+  await new Promise((resolve, reject) => middleware(request, response, (error) => error ? reject(error) : resolve()));
+  assert.equal(request.streamUser, user);
+});
