@@ -38,7 +38,7 @@ import {
 import { CreateLiveStreamModal } from './CreateLiveStreamModal';
 import { VideoPreviewModal } from './VideoPreviewModal';
 import { StreamTelemetryModal } from './StreamTelemetryModal';
-import { apiClient, getSubscriptionTier, hasActiveSubscription, StreamRecord, UserProfile } from '../services/apiClient';
+import { apiClient, getSubscriptionTier, hasActiveSubscription, SUBSCRIPTION_TIER_LIMITS, StreamRecord, UserProfile } from '../services/apiClient';
 import { TIER_RESOURCE_PROFILES } from '../services/clusterManager';
 
 // Fallback curated video thumbnails for friendly preview display
@@ -122,6 +122,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   onOpenNotificationsModal,
 }) => {
   const subscriptionTier = getSubscriptionTier(currentUser);
+  const tierLimits = SUBSCRIPTION_TIER_LIMITS[subscriptionTier];
+  const tierResources = TIER_RESOURCE_PROFILES[subscriptionTier];
   const isBrandFree = Boolean(currentUser?.is_brand_free)
     || (hasActiveSubscription(currentUser) && subscriptionTier !== 'free');
   const [streams, setStreams] = useState<StreamRecord[]>([]);
@@ -283,7 +285,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
           <div className="text-lg font-bold text-white font-mono flex items-center space-x-2">
             <span>{liveStreams.length}</span>
             <span className="text-xs font-normal text-slate-500">
-              / {currentUser?.channel_limit || 2} Channels
+              / {tierLimits.channel_limit} Channels
             </span>
           </div>
           <div className="text-[11px] text-emerald-400 flex items-center space-x-1">
@@ -308,8 +310,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
             {subscriptionTier}
           </div>
           <div className="text-[11px] text-slate-400">
-            {currentUser?.hour_limit && currentUser.hour_limit > 0
-              ? `${currentUser.hour_limit} Hours Quota`
+            {tierLimits.hour_limit && tierLimits.hour_limit > 0
+              ? `${tierLimits.hour_limit} Hours Quota`
               : 'Continuous Unmetered'}
           </div>
         </div>
@@ -365,7 +367,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-extrabold text-white tracking-tight">
-                  {currentUser.subscription_tier.toUpperCase()} PLAN
+                  {subscriptionTier.toUpperCase()} PLAN
                 </span>
                 <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-800/60 font-bold">
                   Status: Active (Unlocked)
@@ -383,19 +385,19 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
                 <span className="flex items-center space-x-1">
-                  <span className="text-slate-200 font-semibold">{streams.length} / {currentUser.channel_limit}</span>
+                  <span className="text-slate-200 font-semibold">{streams.length} / {tierLimits.channel_limit}</span>
                   <span>Channels</span>
                 </span>
                 <span>&middot;</span>
                 <span className="flex items-center space-x-1">
-                  <span className="text-slate-200 font-semibold">{currentUser.video_limit}</span>
+                  <span className="text-slate-200 font-semibold">{tierLimits.video_limit}</span>
                   <span>Videos</span>
                 </span>
                 <span>&middot;</span>
                 <span className="flex items-center space-x-1.5 text-emerald-400 font-mono text-[11px] bg-emerald-950/40 px-2 py-0.5 rounded-md border border-emerald-800/40">
                   <Cpu className="w-3 h-3 text-emerald-400" />
                   <span>
-                    Cluster: {TIER_RESOURCE_PROFILES[currentUser.subscription_tier]?.cpuLimit || '1.0 vCPU'} &middot; {TIER_RESOURCE_PROFILES[currentUser.subscription_tier]?.memoryLimitDisplay || '1GB RAM'}
+                    Cluster: {tierResources.cpuLimit} &middot; {tierResources.memoryLimitDisplay}
                   </span>
                 </span>
                 <span>&middot;</span>

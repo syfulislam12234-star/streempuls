@@ -1332,6 +1332,7 @@ async function persistSubscriptionProfile(
   if (!supabase) return;
 
   const profileUpdate = {
+    plan_tier: user.subscription_tier,
     subscription_tier: user.subscription_tier,
     subscription_status: user.subscription_status,
     duration_days: user.duration_days,
@@ -4846,6 +4847,7 @@ app.post('/api/admin/users/:id/plan', requireAdmin, async (req, res) => {
     const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
     const updatedUser = await runAdminQuery(
       supabase!.from('profiles').update({
+      plan_tier: tier,
       subscription_tier: tier,
       subscription_status: 'active',
       expires_at: expiresAt,
@@ -5186,6 +5188,7 @@ app.post('/api/admin/payment-requests/:id/approve', requireAdmin, async (req, re
       : new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
     const updatedUser = await runAdminQuery(
       supabase!.from('profiles').update({
+        plan_tier: planTier,
         subscription_tier: planTier,
         subscription_status: 'active',
         expires_at: expiresAt,

@@ -7,6 +7,19 @@ export type SubscriptionTier = 'free' | 'basic' | 'pro' | 'business';
 export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'paid' | 'cancelled' | 'expired' | 'blocked';
 const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
 
+export const SUBSCRIPTION_TIER_LIMITS: Record<SubscriptionTier, {
+  channel_limit: number;
+  video_limit: number;
+  hour_limit: number | null;
+  has_watermark: boolean;
+  is_brand_free: boolean;
+}> = {
+  free: { channel_limit: 1, video_limit: 1, hour_limit: 10, has_watermark: true, is_brand_free: false },
+  basic: { channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true },
+  pro: { channel_limit: 2, video_limit: 2, hour_limit: null, has_watermark: false, is_brand_free: true },
+  business: { channel_limit: 4, video_limit: 4, hour_limit: null, has_watermark: false, is_brand_free: true },
+};
+
 export function getSubscriptionTier(user: Partial<UserProfile> | null | undefined): SubscriptionTier {
   const tier = typeof user?.subscription_tier === 'string' && user.subscription_tier.trim()
     ? user.subscription_tier

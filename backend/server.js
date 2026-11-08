@@ -239,8 +239,13 @@ function getStreamUser(userId) {
     || users[0];
 }
 
+function normalizeSubscriptionTier(tier) {
+  const normalized = typeof tier === 'string' ? tier.trim().toLowerCase() : '';
+  return ['free', 'basic', 'pro', 'business'].includes(normalized) ? normalized : 'free';
+}
+
 function getStreamLimits(user) {
-  const tier = user?.subscription_tier || 'free';
+  const tier = normalizeSubscriptionTier(user?.subscription_tier);
   return {
     channelLimit: Math.max(1, Number(user?.channel_limit) || 1),
     destinationLimit: tier === 'business' ? 4 : tier === 'pro' ? 2 : 1,
@@ -248,6 +253,7 @@ function getStreamLimits(user) {
 }
 
 function getTierConfig(tier) {
+  tier = normalizeSubscriptionTier(tier);
   const tiers = {
     free: { channel_limit: 1, video_limit: 1, duration_days: 3, hour_limit: 10, has_watermark: true, is_brand_free: false, price_bdt: 0 },
     basic: { channel_limit: 1, video_limit: 1, duration_days: 30, hour_limit: null, has_watermark: false, is_brand_free: true, price_bdt: 1200 },
@@ -1255,7 +1261,8 @@ app.post('/api/auth/login', async (req, res) => {
 
 app.post('/api/subscription/select-plan', (req, res, next) => {
   try {
-    const { userId, planTier } = req.body || {};
+    const { userId, planTier: requestedPlanTier } = req.body || {};
+    const planTier = normalizeSubscriptionTier(requestedPlanTier);
     const tierConfig = getTierConfig(planTier);
     if (!userId || !tierConfig) {
       return res.status(400).json({ success: false, error: 'A valid userId and planTier are required' });
@@ -1268,6 +1275,7 @@ app.post('/api/subscription/select-plan', (req, res, next) => {
     const durationDays = tierConfig.duration_days + (users[userIndex].trial_days_bonus || 0);
     const updatedUser = {
       ...users[userIndex],
+      plan_tier: planTier,
       subscription_tier: planTier,
       subscription_status: 'active',
       expires_at: new Date(Date.now() + durationDays * 86400000).toISOString(),
@@ -1290,7 +1298,8 @@ app.post('/api/subscription/select-plan', (req, res, next) => {
 
 app.post('/api/subscription/checkout', (req, res, next) => {
   try {
-    const { userId, planTier, paymentMethod } = req.body || {};
+    const { userId, planTier: requestedPlanTier, paymentMethod } = req.body || {};
+    const planTier = normalizeSubscriptionTier(requestedPlanTier);
     const tierConfig = getTierConfig(planTier);
     if (!userId || !tierConfig) {
       return res.status(400).json({ success: false, error: 'A valid userId and planTier are required' });
@@ -1302,6 +1311,7 @@ app.post('/api/subscription/checkout', (req, res, next) => {
 
     const updatedUser = {
       ...users[userIndex],
+      plan_tier: planTier,
       subscription_tier: planTier,
       subscription_status: 'active',
       expires_at: new Date(Date.now() + tierConfig.duration_days * 86400000).toISOString(),
