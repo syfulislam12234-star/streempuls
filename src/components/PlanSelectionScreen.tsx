@@ -21,7 +21,7 @@ import {
   MessageCircle,
   Gift,
 } from 'lucide-react';
-import { apiClient, UserProfile, SubscriptionTier, PaymentRequest } from '../services/apiClient';
+import { apiClient, hasActiveSubscription, UserProfile, SubscriptionTier, PaymentRequest } from '../services/apiClient';
 import { LegalTermsModal } from './LegalTermsModal';
 import { ManualPaymentModal } from './ManualPaymentModal';
 import { useRealtimeSync, useConfigInvalidation } from '../context/RealtimeSyncContext';
@@ -64,6 +64,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
 
   // Autonomous payment requests tracking state
   const [myPaymentRequests, setMyPaymentRequests] = useState<PaymentRequest[]>([]);
+  const isPlanActive = hasActiveSubscription(currentUser);
 
   React.useEffect(() => {
     let active = true;
@@ -87,7 +88,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
           || latestUser.subscription_tier !== currentUser.subscription_tier
           || latestUser.expires_at !== currentUser.expires_at
           || latestUser.updated_at !== currentUser.updated_at;
-        if (profileChanged && latestUser.subscription_status === 'active') {
+        if (profileChanged && hasActiveSubscription(latestUser)) {
           setMyPaymentRequests([]);
           onPlanActivated(latestUser);
         }
@@ -195,7 +196,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
       {/* Account Guard / Plan Management Banner */}
       <div
         className={`mb-8 p-4 sm:p-5 rounded-3xl border shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-          currentUser.subscription_status === 'active'
+          isPlanActive
             ? 'bg-emerald-950/30 border-emerald-800/40 text-emerald-200'
             : 'bg-amber-950/40 border-amber-600/30 text-amber-200'
         }`}
@@ -203,12 +204,12 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
         <div className="flex items-start sm:items-center space-x-3.5">
           <div
             className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 border ${
-              currentUser.subscription_status === 'active'
+              isPlanActive
                 ? 'bg-emerald-500/20 border-emerald-500/30 text-emerald-400'
                 : 'bg-amber-500/20 border-amber-500/30 text-amber-400'
             }`}
           >
-            {currentUser.subscription_status === 'active' ? (
+            {isPlanActive ? (
               <Zap className="w-5 h-5" />
             ) : (
               <Lock className="w-5 h-5" />
@@ -217,28 +218,28 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
           <div>
             <div className="flex items-center space-x-2">
               <h3 className="text-sm sm:text-base font-bold text-white tracking-tight">
-                {currentUser.subscription_status === 'active'
+                {isPlanActive
                   ? `Active Plan: ${currentUser.subscription_tier.toUpperCase()}`
                   : 'Account Guard: Subscription Required'}
               </h3>
               <span
                 className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded-full font-semibold border ${
-                  currentUser.subscription_status === 'active'
+                  isPlanActive
                     ? 'bg-emerald-950 text-emerald-400 border-emerald-800/60'
                     : 'bg-red-950 text-red-400 border-red-800/60'
                 }`}
               >
-                Status: {currentUser.subscription_status}
+                Status: {String(currentUser.subscription_status).trim().toLowerCase()}
               </span>
             </div>
             <p
               className={`text-xs mt-0.5 ${
-                currentUser.subscription_status === 'active'
+                isPlanActive
                   ? 'text-emerald-300/80'
                   : 'text-amber-300/80'
               }`}
             >
-              {currentUser.subscription_status === 'active' ? (
+              {isPlanActive ? (
                 <>
                   Logged in as <span className="font-semibold text-white">{currentUser.email}</span>. You can switch or upgrade your broadcasting limits below anytime.
                 </>
@@ -252,7 +253,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
         </div>
 
         <div className="flex items-center space-x-2 self-end sm:self-center">
-          {currentUser.subscription_status === 'active' && onClose && (
+          {isPlanActive && onClose && (
             <button
               onClick={onClose}
               className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs text-white font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-lg hover:shadow-emerald-500/20 cursor-pointer"

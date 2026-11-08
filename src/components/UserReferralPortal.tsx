@@ -32,6 +32,8 @@ import {
   UserPromoCode,
   UserReferralSummary,
   WithdrawalRequest,
+  getSubscriptionTier,
+  hasActiveSubscription,
 } from '../services/apiClient';
 import { WithdrawalModal } from './WithdrawalModal';
 import { ReferralGrowthChart } from './ReferralGrowthChart';
@@ -62,9 +64,8 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [isWithdrawalModalOpen, setIsWithdrawalModalOpen] = useState<boolean>(false);
 
-  const isStarterFree =
-    currentUser.subscription_tier === 'free' ||
-    currentUser.subscription_status !== 'active';
+  const subscriptionTier = getSubscriptionTier(currentUser);
+  const isStarterFree = subscriptionTier === 'free' || !hasActiveSubscription(currentUser);
 
   const availableBalance = currentUser.reward_credits_bdt ?? summary?.reward_credits_bdt ?? 0;
 
@@ -334,8 +335,8 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
               creator_email: currentUser.email,
               creator_name: currentUser.full_name || currentUser.email.split('@')[0],
               creator_tier: currentUser.subscription_tier,
-              discount_percent: currentUser.subscription_tier === 'business' ? 20 : 15,
-              reward_bdt_per_use: currentUser.subscription_tier === 'business' ? 600 : 300,
+              discount_percent: subscriptionTier === 'business' ? 20 : 15,
+              reward_bdt_per_use: subscriptionTier === 'business' ? 600 : 300,
               usage_count: summary?.total_referral_uses || 0,
               max_uses: 500,
               is_active: true,

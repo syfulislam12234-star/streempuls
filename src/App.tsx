@@ -14,7 +14,7 @@ import { LegalTermsModal } from './components/LegalTermsModal';
 import { TutorialsModal } from './components/TutorialsModal';
 import { GmailManagerModal } from './components/GmailManagerModal';
 import { UserReferralPortal } from './components/UserReferralPortal';
-import { apiClient, UserProfile } from './services/apiClient';
+import { apiClient, hasActiveSubscription, UserProfile } from './services/apiClient';
 import { Loader2, X, CreditCard, Volume2 } from 'lucide-react';
 import { RealtimeSyncProvider, useRealtimeSync } from './context/RealtimeSyncContext';
 
@@ -139,6 +139,21 @@ function MainApp() {
     refreshUser();
   }, [refreshUser]);
 
+  useEffect(() => {
+    const refreshLatestUser = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const latestUser = await apiClient.getCurrentUser();
+      if (latestUser) setCurrentUser(latestUser);
+    };
+
+    window.addEventListener('focus', refreshLatestUser);
+    document.addEventListener('visibilitychange', refreshLatestUser);
+    return () => {
+      window.removeEventListener('focus', refreshLatestUser);
+      document.removeEventListener('visibilitychange', refreshLatestUser);
+    };
+  }, []);
+
   // 2. Sync live streams count from real backend
   useEffect(() => {
     const fetchStreamCount = async () => {
@@ -174,7 +189,7 @@ function MainApp() {
 
   // Post-Login Plan Guard check:
   // Requires user.subscription_status === 'active' to access RTMP streaming studio
-  const isPlanActive = currentUser?.subscription_status === 'active';
+  const isPlanActive = hasActiveSubscription(currentUser);
 
   // Logout handler
   const handleLogout = () => {

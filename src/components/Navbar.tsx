@@ -13,7 +13,7 @@ import {
   CreditCard,
   Gift,
 } from 'lucide-react';
-import { UserProfile } from '../services/apiClient';
+import { hasActiveSubscription, UserProfile } from '../services/apiClient';
 import logoImg from '../assets/images/streampulse_logo_1791782499836.jpg';
 
 export interface NavbarProps {
@@ -52,7 +52,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenNotificationsModal,
   onLogout,
 }) => {
-  const isPlanActive = currentUser?.subscription_status === 'active';
+  const isPlanActive = hasActiveSubscription(currentUser);
 
   return (
     <header className="border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md sticky top-0 z-40 h-16 shrink-0 transition-all">

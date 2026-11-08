@@ -38,7 +38,7 @@ import {
 import { CreateLiveStreamModal } from './CreateLiveStreamModal';
 import { VideoPreviewModal } from './VideoPreviewModal';
 import { StreamTelemetryModal } from './StreamTelemetryModal';
-import { apiClient, StreamRecord, UserProfile } from '../services/apiClient';
+import { apiClient, getSubscriptionTier, hasActiveSubscription, StreamRecord, UserProfile } from '../services/apiClient';
 import { TIER_RESOURCE_PROFILES } from '../services/clusterManager';
 
 // Fallback curated video thumbnails for friendly preview display
@@ -121,6 +121,9 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   onOpenTutorials,
   onOpenNotificationsModal,
 }) => {
+  const subscriptionTier = getSubscriptionTier(currentUser);
+  const isBrandFree = Boolean(currentUser?.is_brand_free)
+    || (hasActiveSubscription(currentUser) && subscriptionTier !== 'free');
   const [streams, setStreams] = useState<StreamRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
@@ -302,7 +305,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
         <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
           <div className="text-[11px] font-medium text-slate-400">Subscription Tier</div>
           <div className="text-lg font-bold text-white capitalize">
-            {currentUser?.subscription_tier || 'Free'}
+            {subscriptionTier}
           </div>
           <div className="text-[11px] text-slate-400">
             {currentUser?.hour_limit && currentUser.hour_limit > 0
@@ -347,11 +350,11 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
           <div className="flex items-start sm:items-center space-x-3.5">
             <div
               className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border ${
-                currentUser.subscription_tier === 'business'
+                subscriptionTier === 'business'
                   ? 'bg-purple-500/10 border-purple-500/20 text-purple-400'
-                  : currentUser.subscription_tier === 'pro'
+                  : subscriptionTier === 'pro'
                   ? 'bg-red-500/10 border-red-500/20 text-red-400'
-                  : currentUser.subscription_tier === 'basic'
+                  : subscriptionTier === 'basic'
                   ? 'bg-blue-500/10 border-blue-500/20 text-blue-400'
                   : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
               }`}
@@ -367,7 +370,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                 <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-800/60 font-bold">
                   Status: Active (Unlocked)
                 </span>
-                {currentUser.is_brand_free ? (
+                {isBrandFree ? (
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
                     Brand-Free
                   </span>

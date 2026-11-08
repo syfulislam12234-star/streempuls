@@ -44,6 +44,8 @@ import {
   StreamAudience,
   StreamVisibility,
   StreamCategory,
+  getSubscriptionTier,
+  hasActiveSubscription,
 } from '../services/apiClient';
 
 interface CuratedVideo {
@@ -153,8 +155,11 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
 
   // Multi-Platform Multi-Casting (Restreaming) state:
   // Pro: up to 2 destinations, Business: up to 4 destinations, Free & Basic: 1 destination
-  const maxAllowedDestinations = currentUser?.subscription_tier === 'business' ? 4 :
-                                 currentUser?.subscription_tier === 'pro' ? 2 : 1;
+  const subscriptionTier = getSubscriptionTier(currentUser);
+  const hasActivePaidPlan = hasActiveSubscription(currentUser) && subscriptionTier !== 'free';
+  const maxAllowedDestinations = subscriptionTier === 'business' ? 4 :
+                                 subscriptionTier === 'pro' ? 2 : 1;
+  const hasWatermark = !hasActivePaidPlan && (subscriptionTier === 'free' || Boolean(currentUser?.has_watermark));
   const [secondaryDestinations, setSecondaryDestinations] = useState<StreamDestination[]>([]);
 
   // Step 3: Review & Options
@@ -1232,7 +1237,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                   Optional notes displayed on your broadcast card. Up to 500 characters.
                 </p>
 
-                {currentUser?.subscription_tier === 'free' || currentUser?.has_watermark ? (
+                {hasWatermark ? (
                   <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-[11px] text-slate-300 flex items-center space-x-2">
                     <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
                     <span>Free Plan: Standard stream footer will be appended. Upgrade to a paid tier for watermark-free broadcasts.</span>

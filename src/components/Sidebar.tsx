@@ -16,7 +16,7 @@ import {
   CreditCard,
   Gift,
 } from 'lucide-react';
-import { UserProfile } from '../services/apiClient';
+import { hasActiveSubscription, UserProfile } from '../services/apiClient';
 import logoImg from '../assets/images/streampulse_logo_1791782499836.jpg';
 
 export interface SidebarProps {
@@ -62,7 +62,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenLegal,
   onLogout,
 }) => {
-  const isPlanActive = currentUser?.subscription_status === 'active';
+  const isPlanActive = hasActiveSubscription(currentUser);
 
   const navItems = [
     {

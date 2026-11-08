@@ -5,6 +5,29 @@
 
 export type SubscriptionTier = 'free' | 'basic' | 'pro' | 'business';
 export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'cancelled' | 'expired' | 'blocked';
+const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
+
+export function getSubscriptionTier(user: Partial<UserProfile> | null | undefined): SubscriptionTier {
+  const tier = typeof user?.subscription_tier === 'string' && user.subscription_tier.trim()
+    ? user.subscription_tier
+    : (user as any)?.plan_tier;
+  const normalizedTier = typeof tier === 'string' ? tier.trim().toLowerCase() : '';
+  return VALID_SUBSCRIPTION_TIERS.includes(normalizedTier as SubscriptionTier)
+    ? normalizedTier as SubscriptionTier
+    : 'free';
+}
+
+export function hasActiveSubscription(user: Partial<UserProfile> | null | undefined): boolean {
+  const status = typeof user?.subscription_status === 'string'
+    ? user.subscription_status.trim().toLowerCase()
+    : '';
+  const tier = typeof user?.subscription_tier === 'string' && user.subscription_tier.trim()
+    ? user.subscription_tier
+    : (user as any)?.plan_tier;
+  const normalizedTier = typeof tier === 'string' ? tier.trim().toLowerCase() : '';
+  return status === 'active'
+    && VALID_SUBSCRIPTION_TIERS.includes(normalizedTier as SubscriptionTier);
+}
 
 export interface UserProfile {
   id: string;
@@ -348,19 +371,20 @@ function getStoredAuthToken(): string | null {
 }
 
 function normalizeUserProfile(user: any): UserProfile {
-  const tier = typeof user?.subscription_tier === 'string' && user.subscription_tier.trim()
-    ? user.subscription_tier
-    : typeof user?.plan_tier === 'string' ? user.plan_tier : 'free';
-  const normalizedTier = tier.trim().toLowerCase();
-  const allowedTiers: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
+  const normalizedTier = getSubscriptionTier(user);
+  const normalizedStatus = typeof user?.subscription_status === 'string'
+    ? user.subscription_status.trim().toLowerCase() as SubscriptionStatus
+    : 'unpaid';
+  const hasActivePaidPlan = normalizedStatus === 'active' && normalizedTier !== 'free';
   return {
     ...user,
-    subscription_tier: allowedTiers.includes(normalizedTier as SubscriptionTier)
-      ? normalizedTier as SubscriptionTier
-      : 'free',
-    subscription_status: typeof user?.subscription_status === 'string'
-      ? user.subscription_status.trim().toLowerCase() as SubscriptionStatus
-      : 'unpaid',
+    subscription_tier: normalizedTier,
+    subscription_status: normalizedStatus,
+    ...(hasActivePaidPlan ? {
+      hour_limit: null,
+      has_watermark: false,
+      is_brand_free: true,
+    } : {}),
   };
 }
 
