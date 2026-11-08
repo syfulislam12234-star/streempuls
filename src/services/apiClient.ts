@@ -351,9 +351,16 @@ function normalizeUserProfile(user: any): UserProfile {
   const tier = typeof user?.subscription_tier === 'string' && user.subscription_tier.trim()
     ? user.subscription_tier
     : typeof user?.plan_tier === 'string' ? user.plan_tier : 'free';
+  const normalizedTier = tier.trim().toLowerCase();
+  const allowedTiers: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
   return {
     ...user,
-    subscription_tier: tier.trim().toLowerCase() as SubscriptionTier,
+    subscription_tier: allowedTiers.includes(normalizedTier as SubscriptionTier)
+      ? normalizedTier as SubscriptionTier
+      : 'free',
+    subscription_status: typeof user?.subscription_status === 'string'
+      ? user.subscription_status.trim().toLowerCase() as SubscriptionStatus
+      : 'unpaid',
   };
 }
 
@@ -1221,7 +1228,7 @@ export const apiClient = {
     });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Failed to activate plan');
-    return data.user;
+    return normalizeUserProfile(data.user);
   },
 
   // 18. Complete Checkout / Activate Paid Plan with Promo Codes & Referral Credits
@@ -1247,7 +1254,7 @@ export const apiClient = {
     });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Payment processing failed');
-    return data;
+    return { ...data, user: normalizeUserProfile(data.user) };
   },
 
   // 18b. 1-Click Renewal of current plan
@@ -1263,7 +1270,7 @@ export const apiClient = {
     });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Plan renewal failed');
-    return data;
+    return { ...data, user: normalizeUserProfile(data.user) };
   },
 
   // 19. Validate Coupon Promo Code

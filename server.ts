@@ -334,8 +334,31 @@ export interface StreamTelemetryData {
   timestamp: string;
 }
 
+const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
+
+function normalizeSubscriptionTier(value: unknown): SubscriptionTier {
+  const tier = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return VALID_SUBSCRIPTION_TIERS.includes(tier as SubscriptionTier)
+    ? tier as SubscriptionTier
+    : 'free';
+}
+
+function normalizeProfileSubscription(profile: any): any {
+  if (!profile) return profile;
+  const tier = typeof profile.subscription_tier === 'string' && profile.subscription_tier.trim()
+    ? profile.subscription_tier
+    : profile.plan_tier;
+  return {
+    ...profile,
+    subscription_tier: normalizeSubscriptionTier(tier),
+    ...(typeof profile.subscription_status === 'string'
+      ? { subscription_status: profile.subscription_status.trim().toLowerCase() }
+      : {}),
+  };
+}
+
 function getTierConfig(tier: SubscriptionTier) {
-  switch (tier.trim().toLowerCase() as SubscriptionTier) {
+  switch (normalizeSubscriptionTier(tier)) {
     case 'free':
       return {
         channel_limit: 1,
@@ -386,6 +409,10 @@ function readLocalUsers(): UserProfile[] {
       if (Array.isArray(data) && data.length > 0) {
         let usersList: UserProfile[] = data.map((u) => ({
           ...u,
+          subscription_tier: normalizeSubscriptionTier(u.subscription_tier || u.plan_tier),
+          subscription_status: typeof u.subscription_status === 'string'
+            ? u.subscription_status.trim().toLowerCase() as SubscriptionStatus
+            : 'unpaid',
           referral_code: u.referral_code || `PULSE-${u.id.slice(-4).toUpperCase()}`,
           reward_credits_bdt: u.reward_credits_bdt ?? 0,
           trial_days_bonus: u.trial_days_bonus ?? 0,
@@ -1297,6 +1324,36 @@ async function upsertAuthProfile(user: Pick<UserProfile, 'id' | 'email' | 'full_
   }
 }
 
+async function persistSubscriptionProfile(
+  userId: string,
+  user: UserProfile,
+  includeRewardCredits = false,
+): Promise<void> {
+  if (!supabase) return;
+
+  const profileUpdate = {
+    subscription_tier: user.subscription_tier,
+    subscription_status: user.subscription_status,
+    duration_days: user.duration_days,
+    expires_at: user.expires_at ?? null,
+    channel_limit: user.channel_limit,
+    video_limit: user.video_limit,
+    hour_limit: user.hour_limit ?? null,
+    has_watermark: user.has_watermark,
+    is_brand_free: user.is_brand_free,
+    price_bdt: user.price_bdt,
+    updated_at: user.updated_at,
+    ...(includeRewardCredits ? { reward_credits_bdt: user.reward_credits_bdt ?? 0 } : {}),
+  };
+  const { data, error } = await supabase.from('profiles').update(profileUpdate)
+    .eq('id', userId).select('id').maybeSingle();
+
+  if (error || !data) {
+    console.error('[Subscription] Supabase profile update failed:', error || 'Profile row not found');
+    throw new Error('Unable to save the subscription plan. Please try again.');
+  }
+}
+
 // A. GET /api/users (Query database user table to confirm subscription_status defaults to unpaid/pending)
 app.get('/api/users', async (_req, res) => {
   try {
@@ -1470,14 +1527,9 @@ app.post('/api/subscription/select-plan', async (req, res) => {
       updated_at: new Date().toISOString(),
     };
 
+    await persistSubscriptionProfile(userId, updatedUser);
     users[idx] = updatedUser;
     writeLocalUsers(users);
-
-    if (supabase) {
-      try {
-        await supabase.from('profiles').update(updatedUser).eq('id', userId);
-      } catch (e) {}
-    }
 
     // In-app activation notification
     const notifications = readLocalNotifications();
@@ -1569,14 +1621,9 @@ app.post('/api/subscription/checkout', async (req, res) => {
       updated_at: new Date().toISOString(),
     };
 
+    await persistSubscriptionProfile(userId, updatedUser, Boolean(useReferralCredits));
     users[idx] = updatedUser;
     writeLocalUsers(users);
-
-    if (supabase) {
-      try {
-        await supabase.from('profiles').update(updatedUser).eq('id', userId);
-      } catch (e) {}
-    }
 
     // In-app welcome notification
     const notifications = readLocalNotifications();
@@ -1687,7 +1734,7 @@ app.post('/api/subscription/manual-payment', requireSupabaseUser, async (req, re
   try {
     const {
       userId,
-      planTier,
+      planTier: requestedPlanTier,
       amountBdt,
       paymentMethod,
       accountNumber,
@@ -1697,6 +1744,9 @@ app.post('/api/subscription/manual-payment', requireSupabaseUser, async (req, re
       couponCode,
       discountBdt,
     } = req.body;
+    const planTier = typeof requestedPlanTier === 'string'
+      ? requestedPlanTier.trim().toLowerCase() as SubscriptionTier
+      : '' as SubscriptionTier;
 
     if (!userId || !planTier) {
       return res.status(400).json({
@@ -1853,7 +1903,7 @@ async function authenticateSupabaseProfileToken(token: string): Promise<any | nu
         .eq('id', authData.user.id)
         .maybeSingle();
       if (error) throw error;
-      return profile || null;
+      return normalizeProfileSubscription(profile);
     }
   } catch (error) {
     console.warn('[Supabase Auth] Token lookup failed; checking custom Supabase sessions.', error);
@@ -1872,7 +1922,7 @@ async function authenticateSupabaseProfileToken(token: string): Promise<any | nu
     console.error('[Supabase Auth] Profile session lookup failed:', error);
     throw error;
   }
-  return profile || null;
+  return normalizeProfileSubscription(profile);
 }
 
 function requireSupabaseUser(req: express.Request, res: express.Response, next: express.NextFunction) {
@@ -2101,7 +2151,7 @@ app.post('/api/coupons/validate', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Promo code usage limit has been reached.' });
     }
 
-    const tierToEvaluate = planTier || 'pro';
+    const tierToEvaluate = normalizeSubscriptionTier(planTier || 'pro');
     if (!match.applicable_tiers.includes(tierToEvaluate)) {
       return res.status(400).json({
         success: false,
@@ -2738,8 +2788,8 @@ app.put('/api/v1/admin/users/:userId/plan', adminKeyAuthMiddleware, async (req, 
   try {
     const { userId } = req.params;
     const {
-      subscription_tier,
-      subscription_status,
+      subscription_tier: requestedSubscriptionTier,
+      subscription_status: requestedSubscriptionStatus,
       duration_days,
       expires_at,
       reward_credits_bdt,
@@ -2747,6 +2797,12 @@ app.put('/api/v1/admin/users/:userId/plan', adminKeyAuthMiddleware, async (req, 
       video_limit,
       reset_limits,
     } = req.body;
+    const subscription_tier = typeof requestedSubscriptionTier === 'string'
+      ? requestedSubscriptionTier.trim().toLowerCase() as SubscriptionTier
+      : requestedSubscriptionTier;
+    const subscription_status = typeof requestedSubscriptionStatus === 'string'
+      ? requestedSubscriptionStatus.trim().toLowerCase() as SubscriptionStatus
+      : requestedSubscriptionStatus;
 
     const user = await runAdminQuery(
       supabase!.from('profiles').select('*').eq('id', userId).maybeSingle(),
@@ -4781,7 +4837,10 @@ app.post('/api/admin/users/:id/status', requireAdmin, async (req, res) => {
 app.post('/api/admin/users/:id/plan', requireAdmin, async (req, res) => {
   try {
     const { id } = req.params;
-    const { tier } = req.body;
+    const requestedTier = req.body?.tier;
+    const tier = typeof requestedTier === 'string'
+      ? requestedTier.trim().toLowerCase() as SubscriptionTier
+      : '' as SubscriptionTier;
     const validTiers: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
     if (!validTiers.includes(tier)) {
       return res.status(400).json({ success: false, error: 'Invalid plan tier' });
@@ -4795,6 +4854,7 @@ app.post('/api/admin/users/:id/plan', requireAdmin, async (req, res) => {
       subscription_status: 'active',
       expires_at: expiresAt,
       ...tierConfig,
+      hour_limit: tierConfig.hour_limit ?? null,
       updated_at: new Date().toISOString(),
       }).eq('id', id).select('id,email,full_name,role,subscription_tier,subscription_status,channel_limit,video_limit,duration_days,hour_limit,has_watermark,is_brand_free,price_bdt,expires_at,created_at,updated_at,reward_credits_bdt,trial_days_bonus').maybeSingle(),
       'update user plan',
@@ -5115,19 +5175,26 @@ app.post('/api/admin/payment-requests/:id/approve', requireAdmin, async (req, re
     if (!targetUser) return res.status(404).json({ success: false, error: 'Payment owner profile not found' });
 
     const now = new Date().toISOString();
-    const tierConfig = getTierConfig(payReq.plan_tier as SubscriptionTier);
-    const alreadyActiveOnPaidTier = targetUser.subscription_status === 'active'
-      && targetUser.subscription_tier === payReq.plan_tier;
+    const planTier = typeof payReq.plan_tier === 'string'
+      ? payReq.plan_tier.trim().toLowerCase() as SubscriptionTier
+      : '' as SubscriptionTier;
+    const validTiers: SubscriptionTier[] = ['basic', 'pro', 'business'];
+    if (!validTiers.includes(planTier)) {
+      return res.status(400).json({ success: false, error: 'Payment request contains an invalid plan tier.' });
+    }
+    const tierConfig = getTierConfig(planTier);
+    const alreadyActiveOnPaidTier = String(targetUser.subscription_status || '').trim().toLowerCase() === 'active'
+      && String(targetUser.subscription_tier || '').trim().toLowerCase() === planTier;
     const expiresAt = alreadyActiveOnPaidTier && targetUser.expires_at
       ? targetUser.expires_at
       : new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
     const updatedUser = await runAdminQuery(
       supabase!.from('profiles').update({
-        plan_tier: payReq.plan_tier,
-        subscription_tier: payReq.plan_tier,
+        subscription_tier: planTier,
         subscription_status: 'active',
         expires_at: expiresAt,
         ...tierConfig,
+        hour_limit: tierConfig.hour_limit ?? null,
         updated_at: now,
       }).eq('id', targetUser.id).select('*').single(),
       'activate profile after payment approval',
@@ -5145,7 +5212,7 @@ app.post('/api/admin/payment-requests/:id/approve', requireAdmin, async (req, re
     // In-app celebration notification for the user
     await runAdminQuery(supabase!.from('notifications').insert({
       user_id: payReq.user_id,
-      title: `🎉 ${payReq.plan_tier.toUpperCase()} Plan Approved & Activated!`,
+      title: `🎉 ${planTier.toUpperCase()} Plan Approved & Activated!`,
       message: `Your payment of ${payReq.amount_bdt} BDT via ${payReq.payment_method.toUpperCase()} (TrxID: ${payReq.trx_id}) has been approved by admin. 24/7 continuous cloud streaming is now unlocked!`,
       type: 'system',
       is_read: false,
@@ -5156,7 +5223,7 @@ app.post('/api/admin/payment-requests/:id/approve', requireAdmin, async (req, re
       success: true,
       paymentRequest: updatedPayment,
       updatedUser: sanitizeAdminProfile(updatedUser),
-      message: `Payment approved! User ${payReq.user_email} upgraded to ${payReq.plan_tier.toUpperCase()} Plan.`,
+      message: `Payment approved! User ${payReq.user_email} upgraded to ${planTier.toUpperCase()} Plan.`,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
