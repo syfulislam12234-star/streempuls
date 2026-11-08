@@ -76,10 +76,19 @@ function sameDestination(left, right) {
     && left.is_enabled === right.is_enabled;
 }
 
-async function persistDestinations(database, destinations, streamId) {
-  if (destinations.length === 0) return;
+function destinationsMatch(rows, destinations) {
+  if (rows.length !== destinations.length) return false;
+  const unmatched = [...destinations];
+  for (const row of rows) {
+    const index = unmatched.findIndex((destination) => sameDestination(row, destination));
+    if (index < 0) return false;
+    unmatched.splice(index, 1);
+  }
+  return unmatched.length === 0;
+}
 
-  const columns = 'stream_id,platform,destination_label,rtmp_server_url,stream_key,is_enabled';
+async function persistDestinations(database, destinations, streamId) {
+  const columns = 'id,stream_id,platform,destination_label,rtmp_server_url,stream_key,is_enabled';
   const { data: existing, error: lookupError } = await database
     .from('stream_destinations').select(columns).eq('stream_id', streamId);
   if (lookupError) {
@@ -87,21 +96,79 @@ async function persistDestinations(database, destinations, streamId) {
   }
 
   const rows = Array.isArray(existing) ? existing : [];
-  if (rows.some((row) => !destinations.some((destination) => sameDestination(row, destination)))) {
-    throw new StreamPersistenceError('DESTINATION_CONFIGURATION_MISMATCH', 'Existing Supabase destinations differ; no destination rows were changed.');
-  }
-  const missing = destinations.filter((destination) => !rows.some((row) => sameDestination(row, destination)));
-  if (missing.length === 0) return;
+  const rowsMatch = destinationsMatch(rows, destinations);
+  if (!rowsMatch) {
+    const unmatched = [...destinations];
+    const stale = [];
+    for (const row of rows) {
+      const index = unmatched.findIndex((destination) => sameDestination(row, destination));
+      if (index < 0) stale.push(row);
+      else unmatched.splice(index, 1);
+    }
 
-  const { error: insertError } = await database.from('stream_destinations').insert(missing);
-  if (!insertError) return;
+    for (const row of stale) {
+      const { error: deleteError } = await database.from('stream_destinations')
+        .delete()
+        .eq('stream_id', streamId)
+        .eq('id', row.id);
+      if (deleteError) {
+        throw databaseFailure(deleteError, 'DESTINATION_PERSISTENCE_FAILED', 'Could not remove stale Supabase stream destinations.');
+      }
+    }
 
-  const { data: confirmed, error: confirmError } = await database
-    .from('stream_destinations').select(columns).eq('stream_id', streamId);
-  const confirmedRows = Array.isArray(confirmed) ? confirmed : [];
-  if (confirmError || destinations.some((destination) => !confirmedRows.some((row) => sameDestination(row, destination)))) {
-    throw databaseFailure(insertError || confirmError, 'DESTINATION_PERSISTENCE_FAILED', 'Could not persist all configured stream destinations.');
+    if (unmatched.length > 0) {
+      const { error: insertError } = await database.from('stream_destinations').insert(unmatched);
+      if (insertError) {
+        const { data: confirmed, error: confirmError } = await database
+          .from('stream_destinations').select(columns).eq('stream_id', streamId);
+        const confirmedRows = Array.isArray(confirmed) ? confirmed : [];
+        const confirmedMatch = !confirmError && destinationsMatch(confirmedRows, destinations);
+        if (!confirmedMatch) {
+          throw databaseFailure(insertError || confirmError, 'DESTINATION_PERSISTENCE_FAILED', 'Could not persist all configured stream destinations.');
+        }
+      }
+    }
+
+    const { data: confirmed, error: confirmError } = await database
+      .from('stream_destinations').select(columns).eq('stream_id', streamId);
+    const confirmedRows = Array.isArray(confirmed) ? confirmed : [];
+    const confirmedMatch = !confirmError && destinationsMatch(confirmedRows, destinations);
+    if (!confirmedMatch) {
+      throw new StreamPersistenceError('DESTINATION_PERSISTENCE_FAILED', 'Could not verify the synchronized Supabase stream destinations.');
+    }
+    return true;
   }
+  return false;
+}
+
+function isFreshlyActive(row, now = Date.now()) {
+  const status = String(row?.status || '').toLowerCase();
+  const heartbeat = typeof row?.last_heartbeat === 'string' ? Date.parse(row.last_heartbeat) : NaN;
+  return ['queued', 'starting', 'live', 'reconnecting'].includes(status)
+    && Number.isFinite(heartbeat)
+    && heartbeat >= now - 30_000;
+}
+
+async function updateExistingStream(database, existing, stream, profileId, changedFields) {
+  const updates = Object.fromEntries(changedFields.map((field) => [field, stream[field]]));
+  updates.updated_at = new Date().toISOString();
+  const { error: updateError } = await database.from('streams')
+    .update(updates)
+    .eq('id', stream.id)
+    .eq('user_id', profileId);
+  if (updateError) {
+    throw databaseFailure(updateError, 'STREAM_SYNC_FAILED', 'Could not synchronize the existing Supabase stream.');
+  }
+
+  const { data: synchronized, error: lookupError } = await database.from('streams')
+    .select('id,user_id,video_url,stream_key,rtmp_server_url,status,last_heartbeat')
+    .eq('id', stream.id)
+    .eq('user_id', profileId)
+    .maybeSingle();
+  if (lookupError || !synchronized || !sameStream(synchronized, { ...stream, user_id: profileId }, profileId)) {
+    throw databaseFailure(lookupError, 'STREAM_SYNC_FAILED', 'Could not verify the synchronized Supabase stream.');
+  }
+  return synchronized;
 }
 
 function profileDefaults(owner) {
@@ -220,17 +287,32 @@ export async function ensureStreamRecord(database, stream, owner) {
   const databaseStream = { ...stream, user_id: profileId };
   const { data: existing, error: lookupError } = await database
     .from('streams')
-    .select('id,user_id,video_url,stream_key,rtmp_server_url')
+    .select('id,user_id,video_url,stream_key,rtmp_server_url,status,last_heartbeat')
     .eq('id', stream.id)
     .maybeSingle();
   if (lookupError) {
     throw databaseFailure(lookupError, 'STREAM_LOOKUP_FAILED', 'Could not verify the stream record in Supabase.');
   }
   if (existing) {
-    if (!sameStream(existing, databaseStream, profileId)) {
+    if (existing.user_id !== profileId) {
       throw new StreamPersistenceError('STREAM_CONFIGURATION_MISMATCH', 'The existing Supabase stream differs in owner or source; no data was overwritten.');
     }
-    await persistDestinations(database, destinations, stream.id);
+    if (isFreshlyActive(existing)) {
+      throw new StreamPersistenceError('STREAM_ALREADY_ACTIVE', 'The Supabase stream is active and cannot be synchronized while it is running.');
+    }
+    const changedFields = ['video_url', 'stream_key', 'rtmp_server_url']
+      .filter((field) => existing[field] !== databaseStream[field]);
+    if (changedFields.length > 0) {
+      await updateExistingStream(database, existing, databaseStream, profileId, changedFields);
+    }
+    const destinationsChanged = await persistDestinations(database, destinations, stream.id);
+    const syncedFields = [
+      ...changedFields,
+      ...(destinationsChanged ? ['destinations'] : []),
+    ];
+    if (syncedFields.length > 0) {
+      console.info(`[Stream Persistence] Synchronized stream ${stream.id}: ${syncedFields.join(', ')}`);
+    }
     return false;
   }
 

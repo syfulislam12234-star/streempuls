@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import { enqueueStreamStart } from '../streamStart.js';
 import {
   buildStreamInsertPayload,
   ensureStreamRecord,
@@ -58,11 +59,31 @@ class FakeQuery {
   async maybeSingle() {
     const lookupError = this.db.lookupErrors?.[this.table];
     if (lookupError) return { data: null, error: lookupError };
+    if (this.action === 'update') {
+      if (this.db.streamUpdateError) return { data: null, error: this.db.streamUpdateError };
+      const row = this.db[this.table].find((item) => this.filters.every(([key, value]) => item[key] === value));
+      if (!row) return { data: null, error: null };
+      Object.assign(row, this.payload);
+      return { data: { ...row }, error: null };
+    }
     const row = this.db[this.table].find((item) => this.filters.every(([key, value]) => item[key] === value));
     return { data: row ? { ...row } : null, error: null };
   }
+  update(payload) { this.action = 'update'; this.payload = payload; return this; }
+  delete() { this.action = 'delete'; return this; }
   async then(resolve, reject) {
     try {
+      if (this.action === 'update') {
+        if (this.db.streamUpdateError) return resolve({ data: null, error: this.db.streamUpdateError });
+        const rows = this.db[this.table].filter((item) => this.filters.every(([key, value]) => item[key] === value));
+        rows.forEach((row) => Object.assign(row, this.payload));
+        return resolve({ data: null, error: null });
+      }
+      if (this.action === 'delete') {
+        if (this.db.destinationDeleteError) return resolve({ data: null, error: this.db.destinationDeleteError });
+        this.db[this.table] = this.db[this.table].filter((item) => !this.filters.every(([key, value]) => item[key] === value));
+        return resolve({ data: null, error: null });
+      }
       const rows = this.db[this.table].filter((item) => this.filters.every(([key, value]) => item[key] === value));
       resolve({ data: rows.map((row) => ({ ...row })), error: null });
     } catch (error) { reject(error); }
@@ -119,6 +140,8 @@ class FakeDatabase {
     this.profileInsertError = null;
     this.profileUnknownColumn = false;
     this.destinationInsertError = null;
+    this.destinationDeleteError = null;
+    this.streamUpdateError = null;
     this.concurrentDestinationInsert = false;
     this.authUser = null;
     this.auth = { admin: { getUserById: async (id) => ({
@@ -144,6 +167,8 @@ class FakeDatabase {
         return query;
       },
       insert: (payload) => new FakeInsert(this, table, payload),
+      update: (payload) => new FakeQuery(this, table).update(payload),
+      delete: () => new FakeQuery(this, table).delete(),
     };
   }
 }
@@ -312,28 +337,84 @@ test('preserves matching existing relational destinations without duplicate writ
   assert.equal(database.stream_destinations.length, 1);
 });
 
-test('rejects a conflicting existing destination rather than mutating it', async () => {
+test('replaces changed existing destinations for the same stream owner', async () => {
   const database = new FakeDatabase();
   const stream = sampleStream();
   database.profiles.push({ id: stream.user_id, email: 'creator@example.test' });
   database.streams.push(buildStreamInsertPayload(stream));
-  const priorDestination = {
+  database.stream_destinations.push({
     stream_id: stream.id, platform: 'custom', destination_label: 'Old Backup',
     rtmp_server_url: 'rtmps://old.example/app', stream_key: 'old-key', is_enabled: true,
-  };
-  database.stream_destinations.push(priorDestination);
+  });
 
-  await assertRejectsWithCode(ensureStreamRecord(database, stream, sampleOwner(stream)), 'DESTINATION_CONFIGURATION_MISMATCH');
-  assert.deepEqual(database.stream_destinations, [priorDestination]);
+  assert.equal(await ensureStreamRecord(database, stream, sampleOwner(stream)), false);
+  assert.deepEqual(database.stream_destinations, [{
+    stream_id: stream.id, platform: 'custom', destination_label: 'Backup',
+    rtmp_server_url: 'rtmps://backup.example/app', stream_key: 'backup-private-key', is_enabled: true,
+  }]);
 });
 
-test('rejects a conflicting existing stream rather than overwriting it', async () => {
+test('updates changed source fields for the same owner without changing stream ownership', async () => {
+  const database = new FakeDatabase();
+  const stream = sampleStream({
+    video_url: 'https://storage.example/updated-video.mp4',
+    stream_key: 'updated-private-key',
+    rtmp_server_url: 'rtmps://a.rtmp.youtube.com/live2',
+    destinations: [],
+  });
+  database.profiles.push({ id: stream.user_id, email: 'creator@example.test' });
+  const previous = buildStreamInsertPayload(sampleStream({ destinations: [] }));
+  const previousUpdatedAt = previous.updated_at;
+  database.streams.push(previous);
+
+  const queue = {
+    async getJob() { return null; },
+    async getJobs() { return []; },
+    async add(_name, _data, options) { return { id: options.jobId }; },
+  };
+  const result = await enqueueStreamStart({
+    redis: { async set() { return 'OK'; }, async eval() { return 1; } },
+    queue,
+    streamId: stream.id,
+    getStream: async () => stream,
+    getSubscriptionTier: async () => 'free',
+    markStarting: async () => {},
+    ensureStreamRecord: (current) => ensureStreamRecord(database, current, sampleOwner(current)),
+  });
+  assert.equal(result.kind, 'started');
+  assert.equal(database.streams[0].user_id, stream.user_id);
+  assert.equal(database.streams[0].video_url, stream.video_url);
+  assert.equal(database.streams[0].stream_key, stream.stream_key);
+  assert.equal(database.streams[0].rtmp_server_url, stream.rtmp_server_url);
+  assert.notEqual(database.streams[0].updated_at, previousUpdatedAt);
+});
+
+test('rejects a stream row owned by a different profile without writing', async () => {
   const database = new FakeDatabase();
   const stream = sampleStream({ destinations: [] });
   database.profiles.push({ id: stream.user_id, email: 'creator@example.test' });
-  database.streams.push({ ...buildStreamInsertPayload(stream), stream_key: 'different-key' });
+  const foreignRow = { ...buildStreamInsertPayload(stream), user_id: 'other-profile-id' };
+  database.streams.push(foreignRow);
 
   await assertRejectsWithCode(ensureStreamRecord(database, stream, sampleOwner(stream)), 'STREAM_CONFIGURATION_MISMATCH');
+  assert.deepEqual(database.streams, [foreignRow]);
+  assert.equal(database.stream_destinations.length, 0);
+});
+
+test('does not synchronize a stream with a recent active heartbeat', async () => {
+  const database = new FakeDatabase();
+  const stream = sampleStream({ video_url: 'https://storage.example/new-video.mp4', destinations: [] });
+  database.profiles.push({ id: stream.user_id, email: 'creator@example.test' });
+  const activeRow = {
+    ...buildStreamInsertPayload(sampleStream({ destinations: [] })),
+    status: 'live',
+    last_heartbeat: new Date().toISOString(),
+  };
+  database.streams.push(activeRow);
+
+  await assertRejectsWithCode(ensureStreamRecord(database, stream, sampleOwner(stream)), 'STREAM_ALREADY_ACTIVE');
+  assert.equal(database.streams[0].video_url, sampleStream().video_url);
+  assert.equal(database.streams[0].status, 'live');
 });
 
 test('confirms a concurrent parent insert and then verifies relational destinations', async () => {

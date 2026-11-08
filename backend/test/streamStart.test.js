@@ -264,6 +264,24 @@ test('skips plan limit when planMaxStreams is not provided (backward compatible)
   assert.equal(queue.addCount, 1);
 });
 
+test('does not ensure or synchronize a stream after the already-running check', async () => {
+  const redis = new FakeRedis();
+  const queue = new FakeQueue();
+  const stream = { id: 'already-live', status: 'live', video_url: '/uploads/clip.mp4', stream_key: 'key-value', user_id: 'owner' };
+  let ensureCount = 0;
+
+  const result = await enqueueStreamStart(startRequestOptions({
+    redis,
+    queue,
+    stream,
+    ensureStreamRecord: async () => { ensureCount++; },
+  }));
+
+  assert.deepEqual(result, { kind: 'already-running', status: 'live' });
+  assert.equal(ensureCount, 0);
+  assert.equal(queue.addCount, 0);
+});
+
 test('still deduplicates concurrent start requests with new options present', async () => {
   const redis = new FakeRedis();
   const queue = new FakeQueue();
