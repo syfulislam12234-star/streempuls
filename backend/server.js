@@ -1138,19 +1138,29 @@ app.post('/api/v1/promocodes/apply', async (req, res, next) => {
 });
 
 app.get('/api/auth/me', requireStreamAuthentication, (req, res) => {
-  const user = req.streamUser;
-  if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
-  return res.json({ success: true, user: safeUser(user) });
+  try {
+    const user = req.streamUser;
+    if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
+    return res.json({ success: true, user: safeUser(user) });
+  } catch (error) {
+    console.error('[Auth] Profile response failed:', error);
+    return res.status(500).json({ success: false, error: 'Unable to load the authenticated profile.' });
+  }
 });
 
 app.post('/api/upload/payment-screenshot', screenshotUpload.single('screenshot'), (req, res) => {
-  if (!req.file) return res.status(400).json({ success: false, error: 'No screenshot file provided.' });
-  return res.status(200).json({
-    success: true,
-    url: `/uploads/${req.file.filename}`,
-    filename: req.file.filename,
-    message: 'Screenshot uploaded successfully.',
-  });
+  try {
+    if (!req.file) return res.status(400).json({ success: false, error: 'No screenshot file provided.' });
+    return res.status(200).json({
+      success: true,
+      url: `/uploads/${req.file.filename}`,
+      filename: req.file.filename,
+      message: 'Screenshot uploaded successfully.',
+    });
+  } catch (error) {
+    console.error('[Upload] Payment screenshot failed:', error);
+    return res.status(500).json({ success: false, error: 'Unable to upload the payment screenshot.' });
+  }
 });
 
 app.post('/api/auth/register', async (req, res) => {

@@ -447,33 +447,36 @@ function resolveApiUrl(input: RequestInfo | URL): RequestInfo | URL {
 // Route every API fetch through the configured backend origin. Detect HTML responses
 // early so a proxy/SPA misconfiguration gives a useful error rather than JSON parse noise.
 async function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const resolvedInput = resolveApiUrl(input);
-  const isApiRequest = typeof input === 'string' && input.startsWith('/api/');
-  const isProtectedRequest = typeof input === 'string'
-    && /^\/api\/(auth\/me|streams(?:\/|$)|subscription(?:\/|$)|upload\/payment-screenshot)/.test(input);
-  const headers = new Headers(init?.headers);
-  if (isApiRequest) {
-    if (!headers.has('Accept')) headers.set('Accept', 'application/json');
-    if (!headers.has('Authorization')) {
-      const token = isProtectedRequest ? await refreshStoredAuthToken() : getStoredAuthToken();
-      if (token) headers.set('Authorization', `Bearer ${token}`);
+  try {
+    const resolvedInput = resolveApiUrl(input);
+    const isApiRequest = typeof input === 'string' && input.startsWith('/api/');
+    const isProtectedRequest = typeof input === 'string'
+      && /^\/api\/(auth\/me|streams(?:\/|$)|subscription(?:\/|$)|upload\/payment-screenshot)/.test(input);
+    const headers = new Headers(init?.headers);
+    if (isApiRequest) {
+      if (!headers.has('Accept')) headers.set('Accept', 'application/json');
+      if (!headers.has('Authorization')) {
+        const token = isProtectedRequest ? await refreshStoredAuthToken() : getStoredAuthToken();
+        if (token) headers.set('Authorization', `Bearer ${token}`);
+      }
     }
-  }
 
-  let response = await globalThis.fetch(resolvedInput, { ...init, headers });
-  if (isProtectedRequest && response.status === 401) {
-    const refreshedToken = await refreshStoredAuthToken();
-    if (refreshedToken) {
-      headers.set('Authorization', `Bearer ${refreshedToken}`);
-      response = await globalThis.fetch(resolvedInput, { ...init, headers });
+    let response = await globalThis.fetch(resolvedInput, { ...init, headers });
+    if (isProtectedRequest && response.status === 401) {
+      const refreshedToken = await refreshStoredAuthToken();
+      if (refreshedToken) {
+        headers.set('Authorization', `Bearer ${refreshedToken}`);
+        response = await globalThis.fetch(resolvedInput, { ...init, headers });
+      }
     }
+    if (isApiRequest && response.headers.get('content-type')?.includes('text/html')) {
+      throw new Error(`API request ${input} returned HTML instead of JSON.`);
+    }
+    return response;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('API request ')) throw error;
+    throw new Error(`API request failed: ${error instanceof Error ? error.message : 'Network error'}`, { cause: error });
   }
-  if (isApiRequest && response.headers.get('content-type')?.includes('text/html')) {
-    throw new Error(
-      `API request ${input} returned HTML instead of JSON. Check VITE_API_BASE_URL and the production API route.`,
-    );
-  }
-  return response;
 }
 
 /**
