@@ -255,22 +255,22 @@ function getStreamUser(userId) {
 
 function normalizeSubscriptionTier(tier) {
   const normalized = typeof tier === 'string' ? tier.trim().toLowerCase() : '';
-  return ['free', 'basic', 'pro', 'business'].includes(normalized) ? normalized : 'free';
+  return ['free', 'starter', 'basic', 'pro', 'business'].includes(normalized) ? normalized : 'free';
 }
 
 function getProfileTier(profile) {
   const currentTier = typeof profile?.subscription_tier === 'string'
     ? profile.subscription_tier.trim().toLowerCase()
     : '';
-  if (['free', 'basic', 'pro', 'business'].includes(currentTier)) return currentTier;
+  if (['free', 'starter', 'basic', 'pro', 'business'].includes(currentTier)) return currentTier;
   const legacyTier = typeof profile?.plan_tier === 'string'
     ? profile.plan_tier.trim().toLowerCase()
     : '';
-  return ['free', 'basic', 'pro', 'business'].includes(legacyTier) ? legacyTier : 'free';
+  return ['free', 'starter', 'basic', 'pro', 'business'].includes(legacyTier) ? legacyTier : 'free';
 }
 
 function getStreamLimits(user) {
-  const tier = normalizeSubscriptionTier(user?.subscription_tier);
+  const tier = normalizeSubscriptionTier(user?.plan_tier || user?.subscription_tier);
   const tierConfig = getTierConfig(tier);
   return {
     channelLimit: tierConfig.channel_limit,
@@ -282,6 +282,7 @@ function getTierConfig(tier) {
   tier = normalizeSubscriptionTier(tier);
   const tiers = {
     free: { channel_limit: 1, video_limit: 1, duration_days: 3, hour_limit: 10, has_watermark: true, is_brand_free: false, price_bdt: 0 },
+    starter: { channel_limit: 1, video_limit: 1, duration_days: 3, hour_limit: 10, has_watermark: true, is_brand_free: false, price_bdt: 0 },
     basic: { channel_limit: 1, video_limit: 1, duration_days: 30, hour_limit: null, has_watermark: false, is_brand_free: true, price_bdt: 1200 },
     pro: { channel_limit: 2, video_limit: 2, duration_days: 30, hour_limit: null, has_watermark: false, is_brand_free: true, price_bdt: 4000 },
     business: { channel_limit: 4, video_limit: 4, duration_days: 30, hour_limit: null, has_watermark: false, is_brand_free: true, price_bdt: 12000 },

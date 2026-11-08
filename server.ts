@@ -206,7 +206,7 @@ export function broadcastConfigUpdate(section: string, payload: any) {
   }
 }
 
-export type SubscriptionTier = 'free' | 'basic' | 'pro' | 'business';
+export type SubscriptionTier = 'free' | 'starter' | 'basic' | 'pro' | 'business';
 export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'paid' | 'cancelled' | 'expired' | 'blocked';
 
 export interface PaymentRequest {
@@ -334,7 +334,7 @@ export interface StreamTelemetryData {
   timestamp: string;
 }
 
-const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
+const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'starter', 'basic', 'pro', 'business'];
 
 function normalizeSubscriptionTier(value: unknown): SubscriptionTier {
   const tier = typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -351,8 +351,8 @@ function normalizeProfileSubscription(profile: any): any {
       ? normalized as SubscriptionTier
       : null;
   };
-  const tier = normalizeKnownTier(profile.subscription_tier)
-    || normalizeKnownTier(profile.plan_tier)
+  const tier = normalizeKnownTier(profile.plan_tier)
+    || normalizeKnownTier(profile.subscription_tier)
     || 'free';
   return {
     ...profile,
@@ -366,6 +366,16 @@ function normalizeProfileSubscription(profile: any): any {
 function getTierConfig(tier: SubscriptionTier) {
   switch (normalizeSubscriptionTier(tier)) {
     case 'free':
+      return {
+        channel_limit: 1,
+        video_limit: 1,
+        duration_days: 3,
+        hour_limit: 10,
+        has_watermark: true,
+        is_brand_free: false,
+        price_bdt: 0,
+      };
+    case 'starter':
       return {
         channel_limit: 1,
         video_limit: 1,
@@ -415,7 +425,7 @@ function readLocalUsers(): UserProfile[] {
       if (Array.isArray(data) && data.length > 0) {
         let usersList: UserProfile[] = data.map((u) => ({
           ...u,
-          subscription_tier: normalizeSubscriptionTier(u.subscription_tier || u.plan_tier),
+          subscription_tier: normalizeSubscriptionTier(u.plan_tier || u.subscription_tier),
           subscription_status: typeof u.subscription_status === 'string'
             ? u.subscription_status.trim().toLowerCase() as SubscriptionStatus
             : 'unpaid',
@@ -3101,7 +3111,7 @@ app.get('/api/v1/admin/stats', adminKeyAuthMiddleware, async (_req, res) => {
     const approvedPayments = payments.filter((p: any) => p.status === 'approved');
     const totalPaymentsRevenue = approvedPayments.reduce((sum, p) => sum + (p.amount_bdt || 0), 0);
 
-    const tierCounts: Record<SubscriptionTier, number> = { free: 0, basic: 0, pro: 0, business: 0 };
+    const tierCounts: Record<SubscriptionTier, number> = { free: 0, starter: 0, basic: 0, pro: 0, business: 0 };
     const statusCounts: Record<string, number> = { active: 0, pending: 0, unpaid: 0, expired: 0, cancelled: 0, blocked: 0 };
 
     users.forEach((u: any) => {
@@ -3840,7 +3850,7 @@ app.post('/api/streams/:id/start', async (req, res) => {
     // ------------------------------------------------------------------------
     // Plan-Based Dynamic Resource Allocation & Container Routing
     // ------------------------------------------------------------------------
-    const routing = clusterRegistry.routeStreamJob(userTier, id);
+    const routing = clusterRegistry.routeStreamJob(userTier === 'starter' ? 'basic' : userTier, id);
     const tierProfile = routing.profile;
     const assignedContainer = routing.container;
     const maxAllowedDestinations = tierProfile.maxDestinations;
@@ -5505,6 +5515,7 @@ function runAutonomousClusterAutoScaler() {
 
     const tierUserCounts: Record<SubscriptionTier, number> = {
       free: 0,
+      starter: 0,
       basic: 0,
       pro: 0,
       business: 0,
@@ -5512,6 +5523,7 @@ function runAutonomousClusterAutoScaler() {
 
     const tierStreamCounts: Record<SubscriptionTier, number> = {
       free: 0,
+      starter: 0,
       basic: 0,
       pro: 0,
       business: 0,
@@ -5572,6 +5584,7 @@ app.get('/api/cluster/routing-status', (_req, res) => {
 
     const tierUserCounts: Record<SubscriptionTier, number> = {
       free: 0,
+      starter: 0,
       basic: 0,
       pro: 0,
       business: 0,
@@ -5579,6 +5592,7 @@ app.get('/api/cluster/routing-status', (_req, res) => {
 
     const tierStreamCounts: Record<SubscriptionTier, number> = {
       free: 0,
+      starter: 0,
       basic: 0,
       pro: 0,
       business: 0,

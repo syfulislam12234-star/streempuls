@@ -5,9 +5,9 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
  * Connects directly to server-side Express API gateway endpoints.
  */
 
-export type SubscriptionTier = 'free' | 'basic' | 'pro' | 'business';
+export type SubscriptionTier = 'free' | 'starter' | 'basic' | 'pro' | 'business';
 export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'paid' | 'cancelled' | 'expired' | 'blocked';
-const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
+const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'starter', 'basic', 'pro', 'business'];
 const PAID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['basic', 'pro', 'business'];
 
 export const SUBSCRIPTION_TIER_LIMITS: Record<SubscriptionTier, {
@@ -21,6 +21,7 @@ export const SUBSCRIPTION_TIER_LIMITS: Record<SubscriptionTier, {
   basic: { channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true },
   pro: { channel_limit: 2, video_limit: 2, hour_limit: null, has_watermark: false, is_brand_free: true },
   business: { channel_limit: 4, video_limit: 4, hour_limit: null, has_watermark: false, is_brand_free: true },
+  starter: { channel_limit: 1, video_limit: 1, hour_limit: 10, has_watermark: true, is_brand_free: false },
 };
 
 export function getSubscriptionTier(user: Partial<UserProfile> | null | undefined): SubscriptionTier {
@@ -30,7 +31,7 @@ export function getSubscriptionTier(user: Partial<UserProfile> | null | undefine
       ? normalized as SubscriptionTier
       : null;
   };
-  return normalize(user?.subscription_tier) || normalize((user as any)?.plan_tier) || 'free';
+  return normalize((user as any)?.plan_tier) || normalize(user?.subscription_tier) || 'free';
 }
 
 export function hasActiveSubscription(user: Partial<UserProfile> | null | undefined): boolean {
@@ -47,6 +48,7 @@ export interface UserProfile {
   email: string;
   full_name: string;
   role: 'user' | 'admin';
+  plan_tier?: SubscriptionTier;
   subscription_tier: SubscriptionTier;
   subscription_status: SubscriptionStatus;
   channel_limit: number;

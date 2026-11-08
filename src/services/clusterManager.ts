@@ -7,7 +7,7 @@
  * 3. Autonomous Auto-Scaling Controller (Scales +1 container per 10 active users in tier).
  */
 
-export type SubscriptionTier = 'free' | 'basic' | 'pro' | 'business';
+export type SubscriptionTier = 'free' | 'starter' | 'basic' | 'pro' | 'business';
 
 export interface TierResourceProfile {
   tier: SubscriptionTier;
@@ -46,6 +46,24 @@ export const TIER_RESOURCE_PROFILES: Record<SubscriptionTier, TierResourceProfil
     containerNice: 10,
     ffmpegThreads: 1,
     usersPerContainerRatio: 10, // 1 container per 10 users
+  },
+  starter: {
+    tier: 'starter',
+    label: 'Starter Tier',
+    cpuLimit: '2.0 vCPU',
+    cpuCores: 2.0,
+    memoryLimitMb: 2560,
+    memoryLimitDisplay: '2560 MB (2.5 GB) RAM',
+    maxBitrateKbps: 4500,
+    maxResolution: '1080p @ 30fps',
+    maxDestinations: 1,
+    clusterId: 'cluster-tier-basic-prod',
+    clusterName: 'Standard Broadcast Cluster (EU-Central)',
+    nodePool: 'worker-pool-standard-basic',
+    priorityLevel: 2,
+    containerNice: 5,
+    ffmpegThreads: 2,
+    usersPerContainerRatio: 10,
   },
   basic: {
     tier: 'basic',
@@ -162,7 +180,7 @@ class ClusterRegistry {
   }
 
   private bootstrapBaselineContainers() {
-    const tiers: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
+    const tiers: SubscriptionTier[] = ['free', 'starter', 'basic', 'pro', 'business'];
     tiers.forEach((tier) => {
       const profile = TIER_RESOURCE_PROFILES[tier];
       const id = `${profile.clusterId}-inst-01`;
@@ -277,7 +295,7 @@ class ClusterRegistry {
     tierStreamCounts: Record<SubscriptionTier, number>
   ): AutoScaleEvent[] {
     const events: AutoScaleEvent[] = [];
-    const tiers: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
+    const tiers: SubscriptionTier[] = ['free', 'starter', 'basic', 'pro', 'business'];
 
     tiers.forEach((tier) => {
       const profile = TIER_RESOURCE_PROFILES[tier];
@@ -370,7 +388,7 @@ class ClusterRegistry {
     tierUserCounts: Record<SubscriptionTier, number>,
     tierStreamCounts: Record<SubscriptionTier, number>
   ): ClusterStatusReport {
-    const tiers: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
+    const tiers: SubscriptionTier[] = ['free', 'starter', 'basic', 'pro', 'business'];
     const clusters: any = {};
     let totalActiveContainers = 0;
     let totalUsersManaged = 0;
