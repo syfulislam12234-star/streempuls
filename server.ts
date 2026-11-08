@@ -12,7 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'node:os';
 import { spawn, ChildProcess } from 'child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer as createViteServer } from 'vite';
 import { createClient } from '@supabase/supabase-js';
 import {
@@ -1315,13 +1315,17 @@ app.get('/api/uploads', async (_req, res) => {
 // User Authentication & Subscription Tier Guard Endpoints
 // ----------------------------------------------------------------------------
 
-async function upsertAuthProfile(user: Pick<UserProfile, 'id' | 'email' | 'full_name'>): Promise<void> {
+async function upsertAuthProfile(
+  user: Pick<UserProfile, 'id' | 'email' | 'full_name'>,
+  authTokenHash?: string,
+): Promise<void> {
   if (!supabase) return;
 
   const { error } = await supabase.from('profiles').upsert({
     id: user.id,
     email: user.email.trim().toLowerCase(),
     full_name: user.full_name?.trim() || user.email.trim().split('@')[0],
+    ...(authTokenHash ? { auth_token_hash: authTokenHash } : {}),
   }, { onConflict: 'id' });
 
   if (error) {
@@ -1418,7 +1422,8 @@ app.post('/api/auth/register', async (req, res) => {
       updated_at: new Date().toISOString(),
     };
 
-    await upsertAuthProfile(newProfile);
+    const accessToken = randomBytes(32).toString('hex');
+    await upsertAuthProfile(newProfile, createHash('sha256').update(accessToken).digest('hex'));
 
     users.unshift(newProfile);
     writeLocalUsers(users);
@@ -1427,6 +1432,9 @@ app.post('/api/auth/register', async (req, res) => {
     return res.status(201).json({
       success: true,
       user: safeProfile,
+      token: accessToken,
+      accessToken,
+      tokenType: 'Bearer',
       message: 'Account registered successfully. Subscription status defaults to unpaid.',
     });
   } catch (err: any) {
@@ -1465,12 +1473,16 @@ app.post('/api/auth/login', async (req, res) => {
       writeLocalUsers(users);
     }
 
-    await upsertAuthProfile(user);
+    const accessToken = randomBytes(32).toString('hex');
+    await upsertAuthProfile(user, createHash('sha256').update(accessToken).digest('hex'));
 
     const { password: _, ...safeUser } = user;
     return res.status(200).json({
       success: true,
       user: safeUser,
+      token: accessToken,
+      accessToken,
+      tokenType: 'Bearer',
       message: `Signed in as ${user.email}. Subscription status: ${user.subscription_status}`,
     });
   } catch (err: any) {

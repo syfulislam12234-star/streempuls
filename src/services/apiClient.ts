@@ -1,3 +1,5 @@
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+
 /**
  * StreamPulse Real Backend API Client
  * Connects directly to server-side Express API gateway endpoints.
@@ -381,6 +383,26 @@ function getStoredAuthToken(): string | null {
   }
 }
 
+let supabaseSessionClient: SupabaseClient | null = null;
+
+async function refreshStoredAuthToken(): Promise<string | null> {
+  if (typeof window === 'undefined') return getStoredAuthToken();
+  const supabaseUrl = (import.meta as any).env?.VITE_SUPABASE_URL?.trim() || '';
+  const supabaseAnonKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY?.trim() || '';
+  if (!supabaseUrl || !supabaseAnonKey || /placeholder|your[_ -]/i.test(`${supabaseUrl} ${supabaseAnonKey}`)) {
+    return getStoredAuthToken();
+  }
+  try {
+    supabaseSessionClient ||= createClient(supabaseUrl, supabaseAnonKey);
+    const { data } = await supabaseSessionClient.auth.getSession();
+    const token = data.session?.access_token?.trim() || null;
+    if (token) localStorage.setItem('streempulse_auth_token', token);
+    return token || getStoredAuthToken();
+  } catch {
+    return getStoredAuthToken();
+  }
+}
+
 function normalizeUserProfile(user: any): UserProfile {
   const normalizedTier = getSubscriptionTier(user);
   const normalizedStatus = typeof user?.subscription_status === 'string'
@@ -424,26 +446,34 @@ function resolveApiUrl(input: RequestInfo | URL): RequestInfo | URL {
 
 // Route every API fetch through the configured backend origin. Detect HTML responses
 // early so a proxy/SPA misconfiguration gives a useful error rather than JSON parse noise.
-function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+async function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const resolvedInput = resolveApiUrl(input);
   const isApiRequest = typeof input === 'string' && input.startsWith('/api/');
+  const isProtectedRequest = typeof input === 'string'
+    && /^\/api\/(auth\/me|streams(?:\/|$)|subscription(?:\/|$)|upload\/payment-screenshot)/.test(input);
   const headers = new Headers(init?.headers);
   if (isApiRequest) {
     if (!headers.has('Accept')) headers.set('Accept', 'application/json');
     if (!headers.has('Authorization')) {
-      const token = getStoredAuthToken();
+      const token = isProtectedRequest ? await refreshStoredAuthToken() : getStoredAuthToken();
       if (token) headers.set('Authorization', `Bearer ${token}`);
     }
   }
 
-  return globalThis.fetch(resolvedInput, { ...init, headers }).then((response) => {
-    if (isApiRequest && response.headers.get('content-type')?.includes('text/html')) {
-      throw new Error(
-        `API request ${input} returned HTML instead of JSON. Check VITE_API_BASE_URL and the production API route.`,
-      );
+  let response = await globalThis.fetch(resolvedInput, { ...init, headers });
+  if (isProtectedRequest && response.status === 401) {
+    const refreshedToken = await refreshStoredAuthToken();
+    if (refreshedToken) {
+      headers.set('Authorization', `Bearer ${refreshedToken}`);
+      response = await globalThis.fetch(resolvedInput, { ...init, headers });
     }
-    return response;
-  });
+  }
+  if (isApiRequest && response.headers.get('content-type')?.includes('text/html')) {
+    throw new Error(
+      `API request ${input} returned HTML instead of JSON. Check VITE_API_BASE_URL and the production API route.`,
+    );
+  }
+  return response;
 }
 
 /**

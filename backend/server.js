@@ -2,6 +2,7 @@ import express from 'express';
 import { createServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import cors from 'cors';
+import multer from 'multer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +54,19 @@ app.use(cors({
   optionsSuccessStatus: 204,
 }));
 app.use(express.json());
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+app.use('/uploads', express.static(UPLOADS_DIR));
+
+const screenshotUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, callback) => callback(null, UPLOADS_DIR),
+    filename: (_req, file, callback) => {
+      const cleanName = file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
+      callback(null, `${Date.now()}-${cleanName}`);
+    },
+  }),
+  limits: { fileSize: 20 * 1024 * 1024 },
+});
 
 function readJsonFile(filePath, fallback) {
   try {
@@ -1127,6 +1141,16 @@ app.get('/api/auth/me', requireStreamAuthentication, (req, res) => {
   const user = req.streamUser;
   if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
   return res.json({ success: true, user: safeUser(user) });
+});
+
+app.post('/api/upload/payment-screenshot', screenshotUpload.single('screenshot'), (req, res) => {
+  if (!req.file) return res.status(400).json({ success: false, error: 'No screenshot file provided.' });
+  return res.status(200).json({
+    success: true,
+    url: `/uploads/${req.file.filename}`,
+    filename: req.file.filename,
+    message: 'Screenshot uploaded successfully.',
+  });
 });
 
 app.post('/api/auth/register', async (req, res) => {
