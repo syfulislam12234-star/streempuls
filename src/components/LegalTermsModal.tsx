@@ -372,7 +372,7 @@ export const LegalTermsModal: React.FC<LegalTermsModalProps> = ({
                         <td className="p-3 font-semibold text-slate-200">Free Trial (0 BDT)</td>
                         <td className="p-3">1 Channel</td>
                         <td className="p-3">1 Video (Up to 150MB)</td>
-                        <td className="p-3">3 Days (10-hour total limit)</td>
+                        <td className="p-3">3 Days (3-hour total limit)</td>
                         <td className="p-3 text-amber-400 font-medium">Brand Watermark included</td>
                       </tr>
                       <tr>
@@ -383,14 +383,14 @@ export const LegalTermsModal: React.FC<LegalTermsModalProps> = ({
                         <td className="p-3 text-emerald-400 font-medium">Brand-Free (No Watermarks)</td>
                       </tr>
                       <tr>
-                        <td className="p-3 font-semibold text-red-400">Pro Tier (4,000 BDT / ~$12)</td>
+                        <td className="p-3 font-semibold text-red-400">Pro Tier (3,500 BDT / ~$12)</td>
                         <td className="p-3">2 Channels concurrent streams</td>
                         <td className="p-3">2 Videos stored loops</td>
                         <td className="p-3">30 Days (24/7 continuous)</td>
                         <td className="p-3 text-emerald-400 font-medium">Brand-Free (No Watermarks)</td>
                       </tr>
                       <tr>
-                        <td className="p-3 font-semibold text-purple-400">Business Tier (12,000 BDT / ~$30)</td>
+                        <td className="p-3 font-semibold text-purple-400">Business Tier (8,000 BDT / ~$30)</td>
                         <td className="p-3">4 Channels concurrent live</td>
                         <td className="p-3">4 Videos stored loops</td>
                         <td className="p-3">30 Days (24/7 continuous)</td>

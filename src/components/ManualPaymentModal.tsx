@@ -21,7 +21,7 @@ import {
   Gift,
   Percent,
 } from 'lucide-react';
-import { apiClient, UserProfile, SubscriptionTier, PaymentRequest, ApplyPromoCodeResult } from '../services/apiClient';
+import { apiClient, DEFAULT_PLAN_CATALOG, UserProfile, SubscriptionTier, PaymentRequest, ApplyPromoCodeResult } from '../services/apiClient';
 import { useRealtimeSync, useConfigInvalidation } from '../context/RealtimeSyncContext';
 
 interface ManualPaymentModalProps {
@@ -29,6 +29,7 @@ interface ManualPaymentModalProps {
   onClose: () => void;
   currentUser: UserProfile;
   planTier: SubscriptionTier;
+  priceBdt: number;
   onPaymentSubmitted: (payment: PaymentRequest) => void;
   onPlanActivated?: (user: UserProfile) => void;
   onOpenLegal?: (tab: 'terms' | 'privacy', sectionId?: string) => void;
@@ -39,6 +40,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   onClose,
   currentUser,
   planTier,
+  priceBdt,
   onPaymentSubmitted,
   onPlanActivated,
   onOpenLegal,
@@ -66,7 +68,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const basePriceBdt = planTier === 'basic' ? 1200 : planTier === 'pro' ? 4000 : 12000;
+  const basePriceBdt = priceBdt ?? DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier)?.price_bdt ?? 0;
   const discountBdt = appliedPromo ? Math.min(appliedPromo.discountBdt, basePriceBdt) : 0;
   const finalAmountToPay = Math.max(0, basePriceBdt - discountBdt);
 

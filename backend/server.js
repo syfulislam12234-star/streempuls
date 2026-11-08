@@ -15,9 +15,11 @@ import { authenticateBearerToken, createStreamAuthMiddleware, getAccessibleStrea
 import { enqueueStreamStart } from './streamStart.js';
 import { redisClient, streamQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
+import { getCatalogSync, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
+startPlanCatalogRefresh();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.DATA_DIR || path.resolve(__dirname, '../data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
@@ -274,20 +276,8 @@ function getStreamLimits(user) {
   const tierConfig = getTierConfig(tier);
   return {
     channelLimit: tierConfig.channel_limit,
-    destinationLimit: tier === 'business' ? 4 : tier === 'pro' ? 2 : 1,
+    destinationLimit: tierConfig.channel_limit,
   };
-}
-
-function getTierConfig(tier) {
-  tier = normalizeSubscriptionTier(tier);
-  const tiers = {
-    free: { channel_limit: 1, video_limit: 1, duration_days: 3, hour_limit: 10, has_watermark: true, is_brand_free: false, price_bdt: 0 },
-    starter: { channel_limit: 1, video_limit: 1, duration_days: 3, hour_limit: 10, has_watermark: true, is_brand_free: false, price_bdt: 0 },
-    basic: { channel_limit: 1, video_limit: 1, duration_days: 30, hour_limit: null, has_watermark: false, is_brand_free: true, price_bdt: 1200 },
-    pro: { channel_limit: 2, video_limit: 2, duration_days: 30, hour_limit: null, has_watermark: false, is_brand_free: true, price_bdt: 4000 },
-    business: { channel_limit: 4, video_limit: 4, duration_days: 30, hour_limit: null, has_watermark: false, is_brand_free: true, price_bdt: 12000 },
-  };
-  return tiers[tier];
 }
 
 function safeUser(user) {
@@ -411,6 +401,13 @@ app.get('/api/users', (_req, res) => {
   return res.json({ success: true, users: readUsers().map(safeUser) });
 });
 
+app.get('/api/plans', (_req, res) => {
+  if (!isPlanCatalogReady()) {
+    return res.status(503).json({ success: false, error: 'Plan catalog is temporarily unavailable.' });
+  }
+  return res.json({ success: true, plans: getCatalogSync() });
+});
+
 app.get('/api/payment-settings', async (_req, res, next) => {
   try {
     const settings = await fetchPaymentGatewaySettings();
@@ -463,7 +460,7 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
       return res.status(400).json({ success: false, error: 'Provide a transaction ID, sender phone, or payment receipt.' });
     }
 
-    const tierPrices = { basic: 1200, pro: 4000, business: 12000 };
+    const tierPrices = Object.fromEntries(['basic', 'pro', 'business'].map((tier) => [tier, getTierConfig(tier).price_bdt]));
     const amount = amountBdt === undefined ? tierPrices[planTier] : Number(amountBdt);
     if (!Number.isFinite(amount) || amount < 0) {
       return res.status(400).json({ success: false, error: 'A valid payment amount is required.' });
@@ -1040,7 +1037,7 @@ app.post('/api/v1/promocodes/apply', async (req, res, next) => {
     const planTier = normalizeSubscriptionTier(req.body?.planTier || 'pro');
     const buyerUserId = typeof req.body?.buyerUserId === 'string' ? req.body.buyerUserId : null;
     const cleanCode = rawCode.toUpperCase();
-    const tierPrices = { free: 0, basic: 1200, pro: 4000, business: 12000 };
+    const tierPrices = Object.fromEntries(['free', 'basic', 'pro', 'business'].map((tier) => [tier, getTierConfig(tier).price_bdt]));
 
     if (!cleanCode) return res.status(400).json({ success: false, error: 'Promo code is required.' });
     if (!Object.hasOwn(tierPrices, planTier)) {

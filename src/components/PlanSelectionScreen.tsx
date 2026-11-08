@@ -21,7 +21,7 @@ import {
   MessageCircle,
   Gift,
 } from 'lucide-react';
-import { apiClient, hasActiveSubscription, UserProfile, SubscriptionTier, PaymentRequest } from '../services/apiClient';
+import { apiClient, DEFAULT_PLAN_CATALOG, PlanCatalogEntry, hasActiveSubscription, UserProfile, SubscriptionTier, PaymentRequest } from '../services/apiClient';
 import { LegalTermsModal } from './LegalTermsModal';
 import { ManualPaymentModal } from './ManualPaymentModal';
 import { useRealtimeSync, useConfigInvalidation } from '../context/RealtimeSyncContext';
@@ -32,6 +32,28 @@ interface PlanSelectionScreenProps {
   onLogout: () => void;
   onClose?: () => void;
   onOpenLegal?: (tab?: 'terms' | 'privacy', sectionId?: string) => void;
+}
+
+const PLAN_STYLES: Record<PlanCatalogEntry['tier'], { label: string; card: string; badge: string; button: string }> = {
+  free: { label: 'text-slate-400', card: 'bg-slate-900/80 border-slate-800 hover:border-slate-700', badge: 'bg-slate-800 text-slate-300 border-slate-700', button: 'bg-slate-800 hover:bg-slate-700 text-slate-200' },
+  basic: { label: 'text-blue-400', card: 'bg-slate-900/80 border-slate-800 hover:border-slate-700', badge: 'bg-blue-500/10 text-blue-300 border-blue-500/20', button: 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-blue-950/60' },
+  pro: { label: 'text-red-400', card: 'bg-slate-900 border-red-500 border-2 shadow-red-950/40 ring-4 ring-red-500/10', badge: 'bg-red-500/10 text-red-300 border-red-500/20', button: 'bg-gradient-to-r from-red-600 via-rose-600 to-red-600 hover:from-red-500 hover:to-rose-500 text-white shadow-red-950/80' },
+  business: { label: 'text-purple-400', card: 'bg-slate-900/80 border-slate-800 hover:border-slate-700', badge: 'bg-purple-500/10 text-purple-300 border-purple-500/20', button: 'bg-gradient-to-r from-purple-600 to-violet-600 hover:from-purple-500 hover:to-violet-500 text-white shadow-purple-950/60' },
+};
+
+function FeatureIcon({ feature }: { feature: string }) {
+  if (feature.toLowerCase().includes('watermark') && !feature.includes('Brand-Free')) return <Radio className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />;
+  if (feature.includes('Non-stop')) return <Zap className="w-4 h-4 text-amber-400 shrink-0" />;
+  if (feature.includes('Brand-Free')) return <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />;
+  if (feature.startsWith('No ')) return <span className="w-4 h-4 text-slate-500 shrink-0 text-center">✕</span>;
+  if (feature.toLowerCase().includes('free trial') || feature.toLowerCase().includes('hours total')) return <Clock className="w-4 h-4 text-amber-400 shrink-0" />;
+  return <Check className="w-4 h-4 text-emerald-400 shrink-0" />;
+}
+
+function FeatureText({ feature }: { feature: string }) {
+  const match = feature.match(/^(\d+\s+\w+)/);
+  if (!match) return <span>{feature}</span>;
+  return <span><strong>{match[1]}</strong>{feature.slice(match[1].length)}</span>;
 }
 
 export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
@@ -53,6 +75,17 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
   const [localInitialTab, setLocalInitialTab] = useState<'terms' | 'privacy'>('terms');
   const [localInitialSection, setLocalInitialSection] = useState<string | undefined>(undefined);
   const [urlReferralCode, setUrlReferralCode] = useState<string | null>(null);
+  const [plans, setPlans] = useState<PlanCatalogEntry[]>(DEFAULT_PLAN_CATALOG);
+
+  const refreshPlans = async () => {
+    setPlans(await apiClient.getPlans());
+  };
+
+  React.useEffect(() => {
+    refreshPlans();
+    const interval = setInterval(refreshPlans, 60_000);
+    return () => clearInterval(interval);
+  }, []);
 
   React.useEffect(() => {
     try {
@@ -354,6 +387,41 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
 
       {/* 4 Required Subscription Plan Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-12">
+        {plans.map((plan) => {
+          const style = PLAN_STYLES[plan.tier];
+          const isFree = plan.tier === 'free';
+          return (
+            <div key={plan.tier} className={`relative rounded-3xl border p-6 flex flex-col justify-between transition-all duration-200 shadow-xl ${style.card}`}>
+              {plan.is_popular && <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-gradient-to-r from-red-600 to-rose-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm">Most Popular</div>}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className={`text-xs font-extrabold tracking-wider uppercase ${style.label}`}>{plan.display_name}</span>
+                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${style.badge}`}>{plan.badge_text}</span>
+                </div>
+                <div>
+                  <div className="flex items-baseline space-x-1"><span className="text-3xl font-extrabold text-white">{plan.price_bdt.toLocaleString()}</span><span className="text-sm font-semibold text-slate-400">BDT</span></div>
+                  <p className="text-xs text-slate-400 mt-1">{plan.price_note}</p>
+                </div>
+                <div className="pt-4 border-t border-slate-800 space-y-3 text-xs text-slate-300">
+                  {plan.features.map((feature) => (
+                    <div key={feature} className={`flex items-start space-x-2 ${feature.toLowerCase().includes('watermark') && !feature.includes('Brand-Free') ? 'text-slate-400 text-[11px] bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/80' : ''}`}>
+                      <FeatureIcon feature={feature} />
+                      <FeatureText feature={feature} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="pt-6">
+                <button onClick={isFree ? handleSelectFreeTrial : () => handleOpenPaidCheckout(plan.tier)} disabled={isProcessing} className={`w-full py-3.5 px-4 rounded-2xl text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md cursor-pointer flex items-center justify-center space-x-2 ${style.button}`}>
+                  {isProcessing && isFree ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  <span>{isFree ? 'Select Free Trial' : `Pay ${plan.price_bdt.toLocaleString()} BDT`}</span>
+                  {!isFree && <ArrowRight className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+        {false && (<>
         {/* 1. FREE PLAN */}
         <div className="relative rounded-3xl bg-slate-900/80 border border-slate-800 hover:border-slate-700 p-6 flex flex-col justify-between transition-all duration-200 shadow-xl">
           <div className="space-y-4">
@@ -565,6 +633,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
             </button>
           </div>
         </div>
+        </>)}
       </div>
 
       {/* ==================================================================== */}
@@ -576,6 +645,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
           onClose={() => setSelectedPlanForPayment(null)}
           currentUser={currentUser}
           planTier={selectedPlanForPayment}
+          priceBdt={plans.find((plan) => plan.tier === selectedPlanForPayment)?.price_bdt ?? 0}
           onPlanActivated={onPlanActivated}
           onPaymentSubmitted={(payment) => {
             if (payment.status === 'pending') {

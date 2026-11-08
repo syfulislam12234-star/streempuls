@@ -10,6 +10,44 @@ export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'paid' | 'can
 const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'starter', 'basic', 'pro', 'business'];
 const PAID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['basic', 'pro', 'business'];
 
+export interface PlanCatalogEntry {
+  tier: Exclude<SubscriptionTier, 'starter'>;
+  display_name: string;
+  price_bdt: number;
+  duration_days: number;
+  channel_limit: number;
+  video_limit: number;
+  hour_limit: number | null;
+  has_watermark: boolean;
+  is_brand_free: boolean;
+  badge_text: string;
+  price_note: string;
+  is_popular: boolean;
+  features: string[];
+  display_order: number;
+  is_active: boolean;
+}
+
+export const DEFAULT_PLAN_CATALOG: PlanCatalogEntry[] = [
+  { tier: 'free', display_name: 'Free Plan', price_bdt: 0, duration_days: 3, channel_limit: 1, video_limit: 1, hour_limit: 3, has_watermark: true, is_brand_free: false, badge_text: '3 Days Trial', price_note: '3 days · 3-hour total limit · 720p · up to 4 Mbps', is_popular: false, features: ['1 Channel live broadcast', '1 Video live loop', '3 Days free trial · 3 hours total streaming', 'Crystal-clear 720p HD quality (up to 4 Mbps)', 'No live backup', 'Automated "Power of StreamPulse" watermark & forced app link in description'], display_order: 1, is_active: true },
+  { tier: 'basic', display_name: 'Basic Plan', price_bdt: 1200, duration_days: 30, channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'Single channel continuous stream · up to 7 Mbps', is_popular: false, features: ['1 Channel live broadcast', '1 Video live loop', 'Sharp 720p HD or 1080p Full HD quality (up to 7 Mbps)', 'Secure 5 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 2, is_active: true },
+  { tier: 'pro', display_name: 'Pro Plan', price_bdt: 3500, duration_days: 30, channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'Multi-channel 24/7 broadcasting · up to 10 Mbps', is_popular: true, features: ['3 Channels live broadcast', '3 Videos live loops', 'Smooth 720p HD or 1080p Full HD quality (up to 10 Mbps)', 'Secure 15 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 3, is_active: true },
+  { tier: 'business', display_name: 'Business Plan', price_bdt: 8000, duration_days: 30, channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'High-capacity continuous studio · up to 12 Mbps', is_popular: false, features: ['5 Channels live broadcast', '5 Videos live loops', 'Ultra-sharp 1080p Full HD or 2K QHD quality (up to 12 Mbps)', 'Secure 50 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 4, is_active: true },
+];
+
+export function applyPlanCatalog(plans: PlanCatalogEntry[]): void {
+  for (const plan of plans) {
+    SUBSCRIPTION_TIER_LIMITS[plan.tier] = {
+      channel_limit: plan.channel_limit,
+      video_limit: plan.video_limit,
+      hour_limit: plan.hour_limit,
+      has_watermark: plan.has_watermark,
+      is_brand_free: plan.is_brand_free,
+    };
+  }
+  SUBSCRIPTION_TIER_LIMITS.starter = { ...SUBSCRIPTION_TIER_LIMITS.free };
+}
+
 export const SUBSCRIPTION_TIER_LIMITS: Record<SubscriptionTier, {
   channel_limit: number;
   video_limit: number;
@@ -17,11 +55,11 @@ export const SUBSCRIPTION_TIER_LIMITS: Record<SubscriptionTier, {
   has_watermark: boolean;
   is_brand_free: boolean;
 }> = {
-  free: { channel_limit: 1, video_limit: 1, hour_limit: 10, has_watermark: true, is_brand_free: false },
+  free: { channel_limit: 1, video_limit: 1, hour_limit: 3, has_watermark: true, is_brand_free: false },
   basic: { channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true },
-  pro: { channel_limit: 2, video_limit: 2, hour_limit: null, has_watermark: false, is_brand_free: true },
-  business: { channel_limit: 4, video_limit: 4, hour_limit: null, has_watermark: false, is_brand_free: true },
-  starter: { channel_limit: 1, video_limit: 1, hour_limit: 10, has_watermark: true, is_brand_free: false },
+  pro: { channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true },
+  business: { channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true },
+  starter: { channel_limit: 1, video_limit: 1, hour_limit: 3, has_watermark: true, is_brand_free: false },
 };
 
 export function getSubscriptionTier(user: Partial<UserProfile> | null | undefined): SubscriptionTier {
@@ -600,6 +638,19 @@ function putR2Part(
 }
 
 export const apiClient = {
+  async getPlans(): Promise<PlanCatalogEntry[]> {
+    try {
+      const res = await fetch('/api/plans');
+      const data = await res.json();
+      if (!res.ok || !data.success || !Array.isArray(data.plans)) throw new Error('Failed to fetch plans');
+      applyPlanCatalog(data.plans);
+      return data.plans;
+    } catch {
+      applyPlanCatalog(DEFAULT_PLAN_CATALOG);
+      return DEFAULT_PLAN_CATALOG;
+    }
+  },
+
   // 1. Upload Video to Supabase Storage ('stream-assets') / Server Media Vault
   async uploadVideo(file: File, onProgress?: (percent: number) => void): Promise<UploadedAssetResponse> {
     const formData = new FormData();

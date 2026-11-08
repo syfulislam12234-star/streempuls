@@ -1,0 +1,89 @@
+import { supabase } from './supabase.js';
+
+const PLAN_COLUMNS = 'tier,display_name,price_bdt,duration_days,channel_limit,video_limit,hour_limit,has_watermark,is_brand_free,badge_text,price_note,is_popular,features,display_order,is_active';
+
+export const DEFAULT_PLAN_CATALOG = [
+  {
+    tier: 'free', display_name: 'Free Plan', price_bdt: 0, duration_days: 3, channel_limit: 1, video_limit: 1,
+    hour_limit: 3, has_watermark: true, is_brand_free: false, badge_text: '3 Days Trial',
+    price_note: '3 days · 3-hour total limit · 720p · up to 4 Mbps', is_popular: false,
+    features: ['1 Channel live broadcast', '1 Video live loop', '3 Days free trial · 3 hours total streaming', 'Crystal-clear 720p HD quality (up to 4 Mbps)', 'No live backup', 'Automated "Power of StreamPulse" watermark & forced app link in description'],
+    display_order: 1, is_active: true,
+  },
+  {
+    tier: 'basic', display_name: 'Basic Plan', price_bdt: 1200, duration_days: 30, channel_limit: 1, video_limit: 1,
+    hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days',
+    price_note: 'Single channel continuous stream · up to 7 Mbps', is_popular: false,
+    features: ['1 Channel live broadcast', '1 Video live loop', 'Sharp 720p HD or 1080p Full HD quality (up to 7 Mbps)', 'Secure 5 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'],
+    display_order: 2, is_active: true,
+  },
+  {
+    tier: 'pro', display_name: 'Pro Plan', price_bdt: 3500, duration_days: 30, channel_limit: 3, video_limit: 3,
+    hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days',
+    price_note: 'Multi-channel 24/7 broadcasting · up to 10 Mbps', is_popular: true,
+    features: ['3 Channels live broadcast', '3 Videos live loops', 'Smooth 720p HD or 1080p Full HD quality (up to 10 Mbps)', 'Secure 15 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'],
+    display_order: 3, is_active: true,
+  },
+  {
+    tier: 'business', display_name: 'Business Plan', price_bdt: 8000, duration_days: 30, channel_limit: 5, video_limit: 5,
+    hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days',
+    price_note: 'High-capacity continuous studio · up to 12 Mbps', is_popular: false,
+    features: ['5 Channels live broadcast', '5 Videos live loops', 'Ultra-sharp 1080p Full HD or 2K QHD quality (up to 12 Mbps)', 'Secure 50 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'],
+    display_order: 4, is_active: true,
+  },
+];
+
+const DEFAULTS_BY_TIER = Object.fromEntries(DEFAULT_PLAN_CATALOG.map((plan) => [plan.tier, plan]));
+const CONFIG_FIELDS = ['channel_limit', 'video_limit', 'duration_days', 'hour_limit', 'has_watermark', 'is_brand_free', 'price_bdt'];
+let planCatalog = DEFAULT_PLAN_CATALOG;
+let catalogReady = false;
+let refreshTimer;
+
+function normalizeCatalog(rows) {
+  return rows
+    .filter((row) => row && DEFAULTS_BY_TIER[row.tier])
+    .sort((left, right) => Number(left.display_order) - Number(right.display_order))
+    .map((row) => ({ ...DEFAULTS_BY_TIER[row.tier], ...row, features: Array.isArray(row.features) ? row.features : DEFAULTS_BY_TIER[row.tier].features }));
+}
+
+export async function loadPlanCatalog(client = supabase) {
+  try {
+    const { data, error } = await client
+      .from('app_plans')
+      .select(PLAN_COLUMNS)
+      .eq('is_active', true)
+      .order('display_order', { ascending: true });
+    if (error) throw error;
+    const loaded = normalizeCatalog(Array.isArray(data) ? data : []);
+    planCatalog = loaded.length ? loaded : DEFAULT_PLAN_CATALOG;
+    catalogReady = true;
+  } catch (error) {
+    console.error('[Plan Catalog] Failed to load active plans:', error.message || error);
+  }
+  return planCatalog;
+}
+
+export function getPlanSync(tier) {
+  const normalizedTier = tier === 'starter' ? 'free' : tier;
+  return planCatalog.find((plan) => plan.tier === normalizedTier) || DEFAULTS_BY_TIER.free;
+}
+
+export function getCatalogSync() {
+  return planCatalog;
+}
+
+export function isPlanCatalogReady() {
+  return catalogReady;
+}
+
+export function getTierConfig(tier) {
+  const plan = getPlanSync(tier);
+  return Object.fromEntries(CONFIG_FIELDS.map((field) => [field, plan[field]]));
+}
+
+export function startPlanCatalogRefresh() {
+  if (refreshTimer) return;
+  void loadPlanCatalog();
+  refreshTimer = setInterval(() => void loadPlanCatalog(), 60_000);
+  refreshTimer.unref?.();
+}
