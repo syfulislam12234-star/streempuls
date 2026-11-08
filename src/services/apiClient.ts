@@ -6,6 +6,7 @@
 export type SubscriptionTier = 'free' | 'basic' | 'pro' | 'business';
 export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'paid' | 'cancelled' | 'expired' | 'blocked';
 const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'basic', 'pro', 'business'];
+const PAID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['basic', 'pro', 'business'];
 
 export const SUBSCRIPTION_TIER_LIMITS: Record<SubscriptionTier, {
   channel_limit: number;
@@ -21,25 +22,22 @@ export const SUBSCRIPTION_TIER_LIMITS: Record<SubscriptionTier, {
 };
 
 export function getSubscriptionTier(user: Partial<UserProfile> | null | undefined): SubscriptionTier {
-  const tier = typeof user?.subscription_tier === 'string' && user.subscription_tier.trim()
-    ? user.subscription_tier
-    : (user as any)?.plan_tier;
-  const normalizedTier = typeof tier === 'string' ? tier.trim().toLowerCase() : '';
-  return VALID_SUBSCRIPTION_TIERS.includes(normalizedTier as SubscriptionTier)
-    ? normalizedTier as SubscriptionTier
-    : 'free';
+  const normalize = (value: unknown) => {
+    const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    return VALID_SUBSCRIPTION_TIERS.includes(normalized as SubscriptionTier)
+      ? normalized as SubscriptionTier
+      : null;
+  };
+  return normalize(user?.subscription_tier) || normalize((user as any)?.plan_tier) || 'free';
 }
 
 export function hasActiveSubscription(user: Partial<UserProfile> | null | undefined): boolean {
   const status = typeof user?.subscription_status === 'string'
     ? user.subscription_status.trim().toLowerCase()
     : '';
-  const tier = typeof user?.subscription_tier === 'string' && user.subscription_tier.trim()
-    ? user.subscription_tier
-    : (user as any)?.plan_tier;
-  const normalizedTier = typeof tier === 'string' ? tier.trim().toLowerCase() : '';
+  const normalizedTier = getSubscriptionTier(user);
   return ['active', 'paid'].includes(status)
-    && VALID_SUBSCRIPTION_TIERS.includes(normalizedTier as SubscriptionTier);
+    && PAID_SUBSCRIPTION_TIERS.includes(normalizedTier);
 }
 
 export interface UserProfile {

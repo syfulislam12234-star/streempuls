@@ -345,9 +345,15 @@ function normalizeSubscriptionTier(value: unknown): SubscriptionTier {
 
 function normalizeProfileSubscription(profile: any): any {
   if (!profile) return profile;
-  const tier = typeof profile.subscription_tier === 'string' && profile.subscription_tier.trim()
-    ? profile.subscription_tier
-    : profile.plan_tier;
+  const normalizeKnownTier = (value: unknown): SubscriptionTier | null => {
+    const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    return VALID_SUBSCRIPTION_TIERS.includes(normalized as SubscriptionTier)
+      ? normalized as SubscriptionTier
+      : null;
+  };
+  const tier = normalizeKnownTier(profile.subscription_tier)
+    || normalizeKnownTier(profile.plan_tier)
+    || 'free';
   return {
     ...profile,
     subscription_tier: normalizeSubscriptionTier(tier),
@@ -1332,7 +1338,6 @@ async function persistSubscriptionProfile(
   if (!supabase) return;
 
   const profileUpdate = {
-    plan_tier: user.subscription_tier,
     subscription_tier: user.subscription_tier,
     subscription_status: user.subscription_status,
     duration_days: user.duration_days,
@@ -4847,7 +4852,6 @@ app.post('/api/admin/users/:id/plan', requireAdmin, async (req, res) => {
     const expiresAt = new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
     const updatedUser = await runAdminQuery(
       supabase!.from('profiles').update({
-      plan_tier: tier,
       subscription_tier: tier,
       subscription_status: 'active',
       expires_at: expiresAt,
@@ -5188,7 +5192,6 @@ app.post('/api/admin/payment-requests/:id/approve', requireAdmin, async (req, re
       : new Date(Date.now() + 30 * 24 * 3600 * 1000).toISOString();
     const updatedUser = await runAdminQuery(
       supabase!.from('profiles').update({
-        plan_tier: planTier,
         subscription_tier: planTier,
         subscription_status: 'active',
         expires_at: expiresAt,
