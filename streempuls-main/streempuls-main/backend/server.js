@@ -127,7 +127,7 @@ function readLocalPayments() {
 }
 
 function getTierConfig(tier) {
-  switch (tier) {
+  switch (typeof tier === 'string' ? tier.trim().toLowerCase() : '') {
     case 'free':
       return { channel_limit: 1, video_limit: 1, duration_days: 3, hour_limit: 10, has_watermark: true, is_brand_free: false, price_bdt: 0 };
     case 'basic':
@@ -322,7 +322,7 @@ app.post('/api/streams/start', async (req, res) => {
       .from('profiles')
       .select('max_concurrent_streams, is_banned')
       .eq('id', stream.user_id)
-      .single();
+      .maybeSingle();
 
     if (profileError || !profile) {
       return res.status(404).json({ success: false, error: 'User profile not found' });
@@ -702,7 +702,8 @@ app.get('/api/auth/me', (req, res) => {
 // POST /api/subscription/select-plan
 app.post('/api/subscription/select-plan', async (req, res) => {
   try {
-    const { userId, planTier } = req.body;
+    const { userId, planTier: requestedPlanTier } = req.body;
+    const planTier = typeof requestedPlanTier === 'string' ? requestedPlanTier.trim().toLowerCase() : '';
     if (!userId || !planTier) {
       return res.status(400).json({ success: false, error: 'userId and planTier are required' });
     }
@@ -765,7 +766,8 @@ app.post('/api/subscription/select-plan', async (req, res) => {
 // POST /api/subscription/checkout
 app.post('/api/subscription/checkout', async (req, res) => {
   try {
-    const { userId, planTier, paymentMethod, couponCode, useReferralCredits } = req.body;
+    const { userId, planTier: requestedPlanTier, paymentMethod, couponCode, useReferralCredits } = req.body;
+    const planTier = typeof requestedPlanTier === 'string' ? requestedPlanTier.trim().toLowerCase() : '';
     if (!userId || !planTier) {
       return res.status(400).json({ success: false, error: 'userId and planTier are required' });
     }

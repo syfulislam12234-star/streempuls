@@ -335,7 +335,7 @@ export interface StreamTelemetryData {
 }
 
 function getTierConfig(tier: SubscriptionTier) {
-  switch (tier) {
+  switch (tier.trim().toLowerCase() as SubscriptionTier) {
     case 'free':
       return {
         channel_limit: 1,
@@ -1433,7 +1433,10 @@ app.get('/api/auth/me', requireSupabaseUser, (req, res) => {
 // F. POST /api/subscription/select-plan (Select Free Trial or Paid Plan)
 app.post('/api/subscription/select-plan', async (req, res) => {
   try {
-    const { userId, planTier } = req.body;
+    const { userId, planTier: requestedPlanTier } = req.body;
+    const planTier = typeof requestedPlanTier === 'string'
+      ? requestedPlanTier.trim().toLowerCase() as SubscriptionTier
+      : '' as SubscriptionTier;
     if (!userId || !planTier) {
       return res.status(400).json({ success: false, error: 'userId and planTier are required' });
     }
@@ -1499,7 +1502,10 @@ app.post('/api/subscription/select-plan', async (req, res) => {
 // G. POST /api/subscription/checkout (Complete Payment & Activate Paid Plan with Promo Codes & Referral Credits)
 app.post('/api/subscription/checkout', async (req, res) => {
   try {
-    const { userId, planTier, paymentMethod, couponCode, useReferralCredits } = req.body;
+    const { userId, planTier: requestedPlanTier, paymentMethod, couponCode, useReferralCredits } = req.body;
+    const planTier = typeof requestedPlanTier === 'string'
+      ? requestedPlanTier.trim().toLowerCase() as SubscriptionTier
+      : '' as SubscriptionTier;
     if (!userId || !planTier) {
       return res.status(400).json({ success: false, error: 'userId and planTier are required' });
     }
