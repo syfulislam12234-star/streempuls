@@ -244,6 +244,17 @@ function normalizeSubscriptionTier(tier) {
   return ['free', 'basic', 'pro', 'business'].includes(normalized) ? normalized : 'free';
 }
 
+function getProfileTier(profile) {
+  const currentTier = typeof profile?.subscription_tier === 'string'
+    ? profile.subscription_tier.trim().toLowerCase()
+    : '';
+  if (['free', 'basic', 'pro', 'business'].includes(currentTier)) return currentTier;
+  const legacyTier = typeof profile?.plan_tier === 'string'
+    ? profile.plan_tier.trim().toLowerCase()
+    : '';
+  return ['free', 'basic', 'pro', 'business'].includes(legacyTier) ? legacyTier : 'free';
+}
+
 function getStreamLimits(user) {
   const tier = normalizeSubscriptionTier(user?.subscription_tier);
   return {
@@ -265,7 +276,13 @@ function getTierConfig(tier) {
 
 function safeUser(user) {
   const { password, password_hash, password_salt, auth_token_hash, ...profile } = user;
-  return profile;
+  return {
+    ...profile,
+    subscription_tier: getProfileTier(profile),
+    ...(typeof profile.subscription_status === 'string'
+      ? { subscription_status: profile.subscription_status.trim().toLowerCase() }
+      : {}),
+  };
 }
 
 function getAuthenticatedUser(req) {

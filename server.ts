@@ -1485,12 +1485,6 @@ app.get('/api/auth/me', requireSupabaseUser, (req, res) => {
     if (!profile) return res.status(404).json({ success: false, error: 'No user session found' });
     res.setHeader('Cache-Control', 'private, no-store');
     const safeProfile = sanitizeAdminProfile(profile);
-    if (!safeProfile.subscription_tier && safeProfile.plan_tier) {
-      safeProfile.subscription_tier = safeProfile.plan_tier;
-    }
-    if (typeof safeProfile.subscription_tier === 'string') {
-      safeProfile.subscription_tier = safeProfile.subscription_tier.trim().toLowerCase();
-    }
     return res.status(200).json({ success: true, user: safeProfile });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
@@ -1987,9 +1981,10 @@ async function runAdminQuery(operation: PromiseLike<any>, description: string): 
 function sanitizeAdminProfile(profile: any): any {
   if (!profile) return profile;
   const { password, password_hash, password_salt, auth_token_hash, ...safeProfile } = profile;
+  const normalizedProfile = normalizeProfileSubscription(safeProfile);
   return {
-    ...safeProfile,
-    ...(safeProfile.is_banned ? { subscription_status: 'blocked' } : {}),
+    ...normalizedProfile,
+    ...(normalizedProfile.is_banned ? { subscription_status: 'blocked' } : {}),
   };
 }
 

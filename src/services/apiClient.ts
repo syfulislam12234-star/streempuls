@@ -391,6 +391,7 @@ function normalizeUserProfile(user: any): UserProfile {
     ...user,
     subscription_tier: normalizedTier,
     subscription_status: normalizedStatus,
+    ...SUBSCRIPTION_TIER_LIMITS[normalizedTier],
     ...(hasActivePaidPlan ? {
       hour_limit: null,
       has_watermark: false,
