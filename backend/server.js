@@ -249,7 +249,7 @@ function normalizeStreamPayload(payload = {}) {
 function getStreamUser(userId) {
   const users = readUsers();
   return users.find((user) => user.id === userId)
-    || users.find((user) => user.subscription_status === 'active')
+    || users.find((user) => ['active', 'paid'].includes(String(user.subscription_status || '').trim().toLowerCase()))
     || users[0];
 }
 
@@ -271,8 +271,9 @@ function getProfileTier(profile) {
 
 function getStreamLimits(user) {
   const tier = normalizeSubscriptionTier(user?.subscription_tier);
+  const tierConfig = getTierConfig(tier);
   return {
-    channelLimit: Math.max(1, Number(user?.channel_limit) || 1),
+    channelLimit: tierConfig.channel_limit,
     destinationLimit: tier === 'business' ? 4 : tier === 'pro' ? 2 : 1,
   };
 }
@@ -1035,7 +1036,7 @@ app.post('/api/v1/promocodes/apply', async (req, res, next) => {
     }
 
     const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
-    const planTier = req.body?.planTier || 'pro';
+    const planTier = normalizeSubscriptionTier(req.body?.planTier || 'pro');
     const buyerUserId = typeof req.body?.buyerUserId === 'string' ? req.body.buyerUserId : null;
     const cleanCode = rawCode.toUpperCase();
     const tierPrices = { free: 0, basic: 1200, pro: 4000, business: 12000 };
@@ -1072,7 +1073,9 @@ app.post('/api/v1/promocodes/apply', async (req, res, next) => {
           .eq('id', creatorPromo.creator_id)
           .maybeSingle();
         if (creatorError) throw creatorError;
-        if (creator && (creator.subscription_status !== 'active' || creator.subscription_tier === 'free')) {
+        const creatorStatus = String(creator?.subscription_status || '').trim().toLowerCase();
+        const creatorTier = normalizeSubscriptionTier(creator?.subscription_tier);
+        if (creator && (!['active', 'paid'].includes(creatorStatus) || creatorTier === 'free')) {
           return res.status(400).json({ success: false, error: 'This creator referral code is temporarily inactive because the creator does not have an active paid plan.' });
         }
       }
