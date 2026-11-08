@@ -347,6 +347,16 @@ function getStoredAuthToken(): string | null {
   }
 }
 
+function normalizeUserProfile(user: any): UserProfile {
+  const tier = typeof user?.subscription_tier === 'string' && user.subscription_tier.trim()
+    ? user.subscription_tier
+    : typeof user?.plan_tier === 'string' ? user.plan_tier : 'free';
+  return {
+    ...user,
+    subscription_tier: tier.trim().toLowerCase() as SubscriptionTier,
+  };
+}
+
 function saveAuthSession(data: any): UserProfile {
   const token = typeof data?.accessToken === 'string' ? data.accessToken.trim()
     : typeof data?.token === 'string' ? data.token.trim()
@@ -361,7 +371,7 @@ function saveAuthSession(data: any): UserProfile {
   } catch {
     throw new Error('Your browser could not save the sign-in session. Enable site storage and sign in again.');
   }
-  return data.user;
+  return normalizeUserProfile(data.user);
 }
 
 function resolveApiUrl(input: RequestInfo | URL): RequestInfo | URL {
@@ -1190,13 +1200,13 @@ export const apiClient = {
       // The server resolves identity from the verified bearer token, not a user ID.
       void userId;
       const headers = getAuthHeaders();
-      const res = await fetch('/api/auth/me', { headers });
+      const res = await fetch('/api/auth/me', { headers, cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         if (data.user?.id) {
           this.setStoredUserId(data.user.id);
+          return normalizeUserProfile(data.user);
         }
-        return data.user || null;
       }
     } catch (e) {}
     return null;

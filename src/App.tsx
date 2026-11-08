@@ -337,9 +337,11 @@ function MainApp() {
       <AuthModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
-        onAuthSuccess={(user) => {
+        onAuthSuccess={async (user) => {
           setCurrentUser(user);
           setIsPlanModalOpen(false);
+          const latestUser = await apiClient.getCurrentUser();
+          if (latestUser) setCurrentUser(latestUser);
         }}
         onOpenLegal={handleOpenLegal}
       />
