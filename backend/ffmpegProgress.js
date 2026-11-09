@@ -15,6 +15,12 @@ function parseNumber(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function parseBitrate(value) {
+  if (value === undefined || value === null || value === '' || value === 'N/A') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
 export function parseFfmpegProgressRecord(record) {
   const fields = {};
   for (const line of String(record || '').split(/\r?\n/)) {
@@ -56,7 +62,7 @@ export function probeFfmpegVideoMetadata(source, { timeoutMs = 20_000 } = {}) {
         '-v', 'error',
         '-read_intervals', '%+10',
         '-show_packets',
-        '-show_entries', 'stream=codec_type,codec_name,width,height,r_frame_rate,bit_rate,pix_fmt,sample_rate,channels:format=duration:packet=pts_time,flags',
+        '-show_entries', 'stream=codec_type,codec_name,width,height,r_frame_rate,bit_rate,pix_fmt,sample_rate,channels:format=duration,bit_rate:packet=pts_time,flags',
         '-of', 'json',
         source,
       ], { stdio: ['ignore', 'pipe', 'ignore'] });
@@ -107,7 +113,11 @@ export function probeFfmpegVideoMetadata(source, { timeoutMs = 20_000 } = {}) {
           width,
           height,
           rFrameRate: video.r_frame_rate || null,
-          bitrate: Number.isFinite(Number(video.bit_rate)) ? Number(video.bit_rate) : null,
+          bitrate: parseBitrate(video.bit_rate),
+          videoBitrate: parseBitrate(video.bit_rate),
+          audioBitrate: parseBitrate(audio?.bit_rate),
+          containerBitrate: parseBitrate(result.format?.bit_rate),
+          hasAudio: Boolean(audio),
           durationSeconds: duration,
           keyframeIntervalSeconds,
           pixFmt: video.pix_fmt || null,

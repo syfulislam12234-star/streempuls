@@ -58,6 +58,8 @@ export async function enqueueStreamStart({
   database,
   userId,
   planMaxStreams,
+  maxHeight,
+  maxBitrateKbps,
 }) {
   const lockKey = `streempulse:start-request:${streamId}`;
   const result = await withRedisLease(redis, lockKey, async () => {
@@ -170,6 +172,8 @@ if (stream && stream.status === 'starting') {
       orientation: stream.orientation,
       directCopyMode: stream.direct_copy_mode,
       isLooping: stream.is_looping,
+      maxHeight,
+      maxBitrateKbps,
     }, { jobId });
 
     await markStarting(stream);

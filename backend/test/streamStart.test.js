@@ -111,7 +111,7 @@ class FakeDatabase {
 }
 
 function startRequestOptions({
-  redis, queue, stream, database, userId, planMaxStreams,
+  redis, queue, stream, database, userId, planMaxStreams, maxHeight, maxBitrateKbps,
   markStarting = async (value) => { value.status = 'starting'; },
   ensureStreamRecord = async () => {},
 }) {
@@ -121,6 +121,8 @@ function startRequestOptions({
     database,
     userId,
     planMaxStreams,
+    maxHeight,
+    maxBitrateKbps,
     streamId: stream.id,
     getStream: async () => stream,
     getSubscriptionTier: async () => 'free',
@@ -129,6 +131,27 @@ function startRequestOptions({
     ensureStreamRecord,
   };
 }
+
+test('enqueues server-selected plan limits and ignores request-body-shaped values', async () => {
+  const redis = new FakeRedis();
+  const queue = new FakeQueue();
+  const stream = {
+    id: 'plan-limited', status: 'idle', video_url: '/uploads/clip.mp4', stream_key: 'key-value',
+    maxHeight: 9999, maxBitrateKbps: 99999,
+  };
+
+  const options = startRequestOptions({
+    redis, queue, stream, maxHeight: 720, maxBitrateKbps: 4000,
+  });
+  options.body = { maxHeight: 4320, maxBitrateKbps: 50000 };
+
+  const result = await enqueueStreamStart(options);
+
+  assert.equal(result.kind, 'started');
+  const job = queue.jobs.get(result.jobId);
+  assert.equal(job.data.maxHeight, 720);
+  assert.equal(job.data.maxBitrateKbps, 4000);
+});
 
 test('clears terminal (failed/stopped) records for the user before starting', async () => {
   const now = Date.now();

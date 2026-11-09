@@ -18,7 +18,7 @@
  *    and graceful teardown with Docker HEALTHCHECK integration.
  */
 
-import { Worker } from 'bullmq';
+import { UnrecoverableError, Worker } from 'bullmq';
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -40,6 +40,7 @@ import { terminateChildAndWait, terminateChildAndReleaseCache, scheduleRestartAf
 import { retryCachePreparation } from './cacheFallback.js';
 import { downloadVideoToLocalFile, resolveLocalUpload } from './localVideoSource.js';
 import { parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryMb, sampleProcessCpuPercent } from './ffmpegProgress.js';
+import { inspectVideoPlanLimits } from './planVideoLimits.js';
 
 dotenv.config();
 
@@ -151,7 +152,10 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
 // 2. FFmpeg Isolated Spawn Engine with Autonomous Auto-Recovery & Zero-Lag Flags
 // ----------------------------------------------------------------------------
 async function launchFfmpegStream(job, lease, abortSignal) {
-  const { streamId, videoUrl, streamKey, rtmpServerUrl, destinations, subscriptionTier, orientation } = job.data;
+  const {
+    streamId, videoUrl, streamKey, rtmpServerUrl, destinations, subscriptionTier, orientation,
+    maxHeight, maxBitrateKbps,
+  } = job.data;
 
   // Container Overload Load-Balancing & Failover (Auto-Shift):
   // When a worker container reaches 10 active streams, route new stream requests dynamically
@@ -502,7 +506,14 @@ async function launchFfmpegStream(job, lease, abortSignal) {
               maxFileBytes,
               minFreeBytes,
               signal: streamStartController.signal,
-              verify: probeFfmpegVideoMetadata,
+              verify: async (source) => {
+                try {
+                  return await probeFfmpegVideoMetadata(source);
+                } catch (error) {
+                  console.warn('[Video Cache] Metadata verification unavailable; allowing plan-limit check to fail open:', error?.message || error);
+                  return { codecName: 'unknown', width: 0, height: 0 };
+                }
+              },
               onProgress: (receivedBytes, totalBytes) => {
                 const now = Date.now();
                 if (now - lastProgressAt < 1000) return;
@@ -650,6 +661,49 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         }
       } catch {
         await handleProcessCrash(new Error('The local video cache file is missing or empty; FFmpeg was not started.'), null, null);
+        return;
+      }
+
+      const planCheck = await inspectVideoPlanLimits({
+        probe: probeFfmpegVideoMetadata,
+        source: inputSource,
+        maxHeight,
+        maxBitrateKbps,
+      });
+      if (!planCheck.allowed) {
+        isTerminated = true;
+        streamController.isIntentionalStop = true;
+        activeStreams.delete(streamId);
+        abortSignal?.removeEventListener('abort', handleAbort);
+        try {
+          const recorded = await updateOwnedStream({
+            status: 'failed',
+            ffmpeg_pid: null,
+            last_error: planCheck.error,
+            updated_at: new Date().toISOString(),
+          }, true);
+          if (!recorded) {
+            await handleLeaseLoss(new Error('Distributed stream ownership was lost while recording plan video limits.'));
+            return;
+          }
+        } catch {
+          await handleLeaseLoss(new Error('Distributed stream ownership could not be verified while recording plan video limits.'));
+          return;
+        }
+
+        const failureEvent = {
+          streamId,
+          status: 'failed',
+          health_status: 'error',
+          last_error: planCheck.error,
+          timestamp: new Date().toISOString(),
+        };
+        try {
+          await redisClient.publish(`stream:telemetry:${streamId}`, JSON.stringify(failureEvent));
+          await redisClient.publish('stream-telemetry-events', JSON.stringify(failureEvent));
+        } catch {}
+        await releaseCachedR2Source();
+        reject(new UnrecoverableError(planCheck.error));
         return;
       }
 

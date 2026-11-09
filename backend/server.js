@@ -1581,7 +1581,11 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
     const initialStream = readStreams().find((stream) => stream.id === req.params.id);
     const ownerProfile = initialStream ? await loadStreamOwnerProfile(initialStream) : null;
     const ownerTier = effectiveOwnerTier(ownerProfile);
-    const { channel_limit: channelLimit } = getTierConfig(ownerTier);
+    const {
+      channel_limit: channelLimit,
+      max_height: maxHeight,
+      max_bitrate_kbps: maxBitrateKbps,
+    } = getTierConfig(ownerTier);
     const result = await enqueueStreamStart({
       redis: redisClient,
       queue: streamQueue,
@@ -1589,6 +1593,8 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
       database: supabase,
       userId,
       planMaxStreams: channelLimit,
+      maxHeight,
+      maxBitrateKbps,
       getStream: () => readStreams().find((stream) => stream.id === req.params.id),
       getSubscriptionTier: async (stream) => effectiveOwnerTier(await loadStreamOwnerProfile(stream)),
       authorizeStream: (stream) => getAuthorizedStream(req.streamUser, [stream], stream.id) !== null,
