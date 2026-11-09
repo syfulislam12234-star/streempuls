@@ -2019,6 +2019,43 @@ try {
   console.warn('[Boot] Failed to reset stuck streams:', err?.message || err);
 }
 
+/**
+ * PUT /api/streams/youtube-token
+ * Update the YouTube access token for the user's YouTube stream
+ */
+app.put('/api/streams/youtube-token', requireStreamAuthentication, async (req, res, next) => {
+  try {
+    const userId = req.streamUser.id;
+    const { accessToken } = req.body;
+
+    if (!accessToken) {
+      return res.status(400).json({ success: false, error: 'Access token is required.' });
+    }
+
+    const streams = readStreams();
+    const userStream = streams.find(
+      (s) => s.user_id === userId && s.platform === 'youtube'
+    );
+
+    if (!userStream) {
+      return res.status(404).json({ success: false, error: 'YouTube stream not found for this user.' });
+    }
+
+    userStream.youtubeAccessToken = accessToken;
+    userStream.updated_at = new Date().toISOString();
+    writeStreams(streams);
+
+    console.log(`[YouTube] Updated YouTube access token for user ${userId}`);
+
+    return res.status(200).json({
+      success: true,
+      message: 'YouTube access token updated successfully.',
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 apiServer.listen(PORT, () => {
   console.log(`[API] Express server listening on port ${PORT}`);
   console.log(`[WebSocket] Public sync endpoint available at /ws/sync on port ${PORT}`);

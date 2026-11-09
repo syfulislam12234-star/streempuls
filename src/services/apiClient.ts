@@ -1130,6 +1130,18 @@ export const apiClient = {
     return data.stream;
   },
 
+  /** Update the YouTube access token for the user's YouTube stream */
+  async updateYouTubeToken(accessToken: string): Promise<{ success: boolean; message: string }> {
+    const res = await fetch('/api/streams/youtube-token', {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ accessToken }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.error || 'Failed to update YouTube token');
+    return data;
+  },
+
   // 4. Delete stream
   async deleteStream(id: string): Promise<void> {
     const res = await fetch(`/api/streams/${id}`, { method: 'DELETE', headers: getAuthHeaders() });

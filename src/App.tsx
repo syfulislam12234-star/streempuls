@@ -108,6 +108,7 @@ function MainApp() {
   const [isNotificationsModalOpen, setIsNotificationsModalOpen] = useState<boolean>(false);
   const [isTutorialsModalOpen, setIsTutorialsModalOpen] = useState<boolean>(false);
   const [isGmailModalOpen, setIsGmailModalOpen] = useState<boolean>(false);
+  const [isYouTubeReconnectSuccess, setYouTubeReconnectSuccess] = useState<boolean>(false);
   const [isLegalModalOpen, setIsLegalModalOpen] = useState<boolean>(false);
   const [legalInitialTab, setLegalInitialTab] = useState<'terms' | 'privacy'>('terms');
   const [legalInitialSection, setLegalInitialSection] = useState<string | undefined>(undefined);
@@ -200,6 +201,35 @@ function MainApp() {
     setIsAuthModalOpen(true);
   };
 
+  // YouTube reconnect handler
+  const handleOpenYouTubeReconnect = async () => {
+    try {
+      // Trigger Google OAuth flow with YouTube scope
+      const result = await googleYouTubeSignIn();
+      const accessToken = result.accessToken;
+
+      if (!accessToken) {
+        throw new Error('Failed to retrieve YouTube access token.');
+      }
+
+      // Update the YouTube access token in the Supabase database
+      await apiClient.updateYouTubeToken(accessToken);
+
+      // Show success message
+      setYouTubeReconnectSuccess(true);
+      
+      // Hide the success message after 5 seconds
+      const timeoutId = setTimeout(() => {
+        setYouTubeReconnectSuccess(false);
+      }, 5000);
+
+      console.log('[YouTube] Reconnected successfully with new access token');
+    } catch (error: any) {
+      console.error('[YouTube] Reconnection failed:', error.message);
+      // Handle error - could show an error message to the user
+    }
+  };
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex font-sans selection:bg-red-600 selection:text-white">
       {/* Sleek, Collapsible Modern Side Navigation Bar (Sidebar) */}
@@ -221,6 +251,7 @@ function MainApp() {
         onOpenTutorials={() => setIsTutorialsModalOpen(true)}
         onOpenNotificationsModal={() => setIsNotificationsModalOpen(true)}
         onOpenGmail={() => setIsGmailModalOpen(true)}
+        onOpenYouTubeReconnect={() => handleOpenYouTubeReconnect()}
         onOpenLegal={handleOpenLegal}
         onLogout={handleLogout}
       />
