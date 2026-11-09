@@ -43,7 +43,7 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
     'backend/cacheFallback.js',
   ]);
   assert.match(rootWorker, /COPY uploads\/sample_lofi_broadcast_1080p60\.mp4 \.\/uploads\/sample_lofi_broadcast_1080p60\.mp4/);
-  assertCopied(backendApi, ['streamDestinations.js', 'streamAccess.js', 'streamPersistence.js', 'streamStart.js', 'redisLease.js']);
+  assertCopied(backendApi, ['streamDestinations.js', 'streamAccess.js', 'streamPersistence.js', 'streamStart.js', 'redisLease.js', 'couponRoute.js']);
   assertCopied(backendWorker, [
     'r2ObjectUrl.js',
     'streamDestinations.js',

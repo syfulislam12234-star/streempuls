@@ -20,6 +20,7 @@ import { getCatalogSync, getTierConfig, isPlanCatalogReady, startPlanCatalogRefr
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
 import { resolveManualPaymentPricing } from './manualPaymentPricing.js';
+import { registerCouponValidationRoute } from './couponRoute.js';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
@@ -1015,47 +1016,51 @@ app.post('/api/notifications/:id/read', requireStreamAuthentication, (req, res, 
 // POST /api/v1/promocodes/apply
 // Express routes are registered with their full path; no separate router mount
 // is required for the /api/v1/promocodes prefix in this API gateway.
-app.post('/api/coupons/validate', optionalStreamAuthentication, couponRateLimit, async (req, res, next) => {
-  try {
-    if (!SUPABASE_ADMIN_CONFIGURED) {
-      return res.status(503).json({ success: false, error: 'Supabase promo code service is not configured.' });
+registerCouponValidationRoute(app, {
+  optionalStreamAuthentication,
+  couponRateLimit,
+  handler: async (req, res, next) => {
+    try {
+      if (!SUPABASE_ADMIN_CONFIGURED) {
+        return res.status(503).json({ success: false, error: 'Supabase promo code service is not configured.' });
+      }
+
+      const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+      const planTier = normalizeSubscriptionTier(req.body?.planTier || 'pro');
+      const tierPrices = Object.fromEntries(['free', 'basic', 'pro', 'business'].map((tier) => [tier, getTierConfig(tier).price_bdt]));
+
+      if (!Object.hasOwn(tierPrices, planTier)) {
+        return res.status(400).json({ success: false, error: 'A valid plan tier is required.' });
+      }
+
+      const basePrice = tierPrices[planTier];
+      const result = await validateCouponForPurchase({
+        code: rawCode,
+        planTier,
+        buyerUserId: req.streamUser?.id || null,
+        basePrice,
+      });
+      if (!result.ok) return res.status(result.status).json({ success: false, error: result.error });
+
+      return res.status(200).json({
+        success: true,
+        valid: true,
+        code: result.code,
+        discountType: result.discountType,
+        discountValue: result.discountValue,
+        discountPercent: result.discountPercent,
+        discountBdt: result.discountBdt,
+        originalPriceBdt: basePrice,
+        finalPriceBdt: Math.max(0, basePrice - result.discountBdt),
+        creatorId: result.creatorId,
+        creatorName: result.creatorName,
+        rewardBdt: result.rewardBdt,
+        message: `Code applied! Saved ${result.discountBdt.toLocaleString()} BDT.`,
+      });
+    } catch (error) {
+      return next(error);
     }
-
-    const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
-    const planTier = normalizeSubscriptionTier(req.body?.planTier || 'pro');
-    const tierPrices = Object.fromEntries(['free', 'basic', 'pro', 'business'].map((tier) => [tier, getTierConfig(tier).price_bdt]));
-
-    if (!Object.hasOwn(tierPrices, planTier)) {
-      return res.status(400).json({ success: false, error: 'A valid plan tier is required.' });
-    }
-
-    const basePrice = tierPrices[planTier];
-    const result = await validateCouponForPurchase({
-      code: rawCode,
-      planTier,
-      buyerUserId: req.streamUser?.id || null,
-      basePrice,
-    });
-    if (!result.ok) return res.status(result.status).json({ success: false, error: result.error });
-
-    return res.status(200).json({
-      success: true,
-      valid: true,
-      code: result.code,
-      discountType: result.discountType,
-      discountValue: result.discountValue,
-      discountPercent: result.discountPercent,
-      discountBdt: result.discountBdt,
-      originalPriceBdt: basePrice,
-      finalPriceBdt: Math.max(0, basePrice - result.discountBdt),
-      creatorId: result.creatorId,
-      creatorName: result.creatorName,
-      rewardBdt: result.rewardBdt,
-      message: `Code applied! Saved ${result.discountBdt.toLocaleString()} BDT.`,
-    });
-  } catch (error) {
-    return next(error);
-  }
+  },
 });
 
 app.get('/api/auth/me', requireStreamAuthentication, (req, res) => {
