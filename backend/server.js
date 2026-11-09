@@ -17,6 +17,9 @@ import { enqueueStreamStart } from './streamStart.js';
 import { redisClient, streamQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
+import { validateCouponForPurchase } from './couponValidation.js';
+import { createCouponRateLimiter } from './couponRateLimit.js';
+import { resolveManualPaymentPricing } from './manualPaymentPricing.js';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
@@ -287,6 +290,11 @@ function safeUser(user) {
 }
 
 const requireStreamAuthentication = createStreamAuthMiddleware();
+const optionalStreamAuthentication = (req, res, next) => {
+  if (!req.get('authorization')) return next();
+  return requireStreamAuthentication(req, res, next);
+};
+const couponRateLimit = createCouponRateLimiter();
 const authRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
@@ -413,14 +421,12 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
     const {
       userId,
       planTier,
-      amountBdt,
       paymentMethod,
       accountNumber,
       senderPhone,
       trxId,
       screenshotUrl,
       couponCode,
-      discountBdt,
     } = req.body || {};
 
     if (userId && userId !== profile.id) {
@@ -447,10 +453,13 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
       return res.status(400).json({ success: false, error: 'Provide a transaction ID, sender phone, or payment receipt.' });
     }
 
-    const tierPrices = Object.fromEntries(['basic', 'pro', 'business'].map((tier) => [tier, getTierConfig(tier).price_bdt]));
-    const amount = amountBdt === undefined ? tierPrices[planTier] : Number(amountBdt);
-    if (!Number.isFinite(amount) || amount < 0) {
-      return res.status(400).json({ success: false, error: 'A valid payment amount is required.' });
+    const pricing = await resolveManualPaymentPricing({
+      planTier,
+      couponCode,
+      buyerUserId: profile.id,
+    });
+    if (!pricing.ok) {
+      return res.status(pricing.status).json({ success: false, error: pricing.error });
     }
     const now = new Date().toISOString();
     const transactionId = typeof trxId === 'string' && trxId.trim()
@@ -474,15 +483,15 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
       user_email: profile.email,
       user_name: profile.full_name || profile.email?.split('@')[0] || null,
       plan_tier: planTier,
-      amount_bdt: amount,
+      amount_bdt: pricing.amountBdt,
       payment_method: paymentMethod,
       account_number: accountNumber.trim(),
       sender_phone: typeof senderPhone === 'string' && senderPhone.trim() ? senderPhone.trim() : null,
       trx_id: transactionId,
       screenshot_url: typeof screenshotUrl === 'string' && screenshotUrl.trim() ? screenshotUrl.trim() : null,
       status: 'pending',
-      coupon_code: typeof couponCode === 'string' && couponCode.trim() ? couponCode.trim().toUpperCase() : null,
-      discount_bdt: Number.isFinite(Number(discountBdt)) ? Number(discountBdt) : 0,
+      coupon_code: pricing.couponCode,
+      discount_bdt: pricing.discountBdt,
       created_at: now,
       updated_at: now,
     };
@@ -1006,7 +1015,7 @@ app.post('/api/notifications/:id/read', requireStreamAuthentication, (req, res, 
 // POST /api/v1/promocodes/apply
 // Express routes are registered with their full path; no separate router mount
 // is required for the /api/v1/promocodes prefix in this API gateway.
-app.post('/api/v1/promocodes/apply', async (req, res, next) => {
+app.post('/api/coupons/validate', optionalStreamAuthentication, couponRateLimit, async (req, res, next) => {
   try {
     if (!SUPABASE_ADMIN_CONFIGURED) {
       return res.status(503).json({ success: false, error: 'Supabase promo code service is not configured.' });
@@ -1014,103 +1023,35 @@ app.post('/api/v1/promocodes/apply', async (req, res, next) => {
 
     const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
     const planTier = normalizeSubscriptionTier(req.body?.planTier || 'pro');
-    const buyerUserId = typeof req.body?.buyerUserId === 'string' ? req.body.buyerUserId : null;
-    const cleanCode = rawCode.toUpperCase();
     const tierPrices = Object.fromEntries(['free', 'basic', 'pro', 'business'].map((tier) => [tier, getTierConfig(tier).price_bdt]));
 
-    if (!cleanCode) return res.status(400).json({ success: false, error: 'Promo code is required.' });
     if (!Object.hasOwn(tierPrices, planTier)) {
       return res.status(400).json({ success: false, error: 'A valid plan tier is required.' });
     }
 
-    const { data: creatorPromo, error: creatorPromoError } = await supabase
-      .from('creator_promo_codes')
-      .select('*')
-      .eq('code', cleanCode)
-      .maybeSingle();
-    if (creatorPromoError && creatorPromoError.code !== '42P01' && creatorPromoError.code !== 'PGRST205') {
-      throw creatorPromoError;
-    }
-
     const basePrice = tierPrices[planTier];
-    if (creatorPromo) {
-      if (!creatorPromo.is_active) {
-        return res.status(400).json({ success: false, error: 'This promo code is currently inactive.' });
-      }
-      if (Number(creatorPromo.usage_count || 0) >= Number(creatorPromo.max_uses || 0)) {
-        return res.status(400).json({ success: false, error: 'Promo code usage limit has been reached.' });
-      }
-      if (buyerUserId && creatorPromo.creator_id === buyerUserId) {
-        return res.status(400).json({ success: false, error: 'You cannot use your own referral promo code on your subscription.' });
-      }
-      if (creatorPromo.creator_id) {
-        const { data: creator, error: creatorError } = await supabase
-          .from('profiles')
-          .select('subscription_tier,subscription_status')
-          .eq('id', creatorPromo.creator_id)
-          .maybeSingle();
-        if (creatorError) throw creatorError;
-        const creatorStatus = String(creator?.subscription_status || '').trim().toLowerCase();
-        const creatorTier = normalizeSubscriptionTier(creator?.subscription_tier);
-        if (creator && (!['active', 'paid'].includes(creatorStatus) || creatorTier === 'free')) {
-          return res.status(400).json({ success: false, error: 'This creator referral code is temporarily inactive because the creator does not have an active paid plan.' });
-        }
-      }
-
-      const discountPercent = Number(creatorPromo.discount_percent) || 0;
-      const discountBdt = Math.min(basePrice, Math.round((basePrice * discountPercent) / 100));
-      return res.status(200).json({
-        success: true,
-        valid: true,
-        code: creatorPromo.code,
-        discountPercent,
-        discountBdt,
-        originalPriceBdt: basePrice,
-        finalPriceBdt: Math.max(0, basePrice - discountBdt),
-        creatorId: creatorPromo.creator_id,
-        creatorName: creatorPromo.creator_name,
-        rewardBdt: Number(creatorPromo.reward_bdt_per_use) || 0,
-        message: `Promo code '${creatorPromo.code}' applied! ${discountPercent}% discount saved ${discountBdt.toLocaleString()} BDT.`,
-      });
-    }
-
-    const { data: coupon, error: couponError } = await supabase
-      .from('coupons')
-      .select('*')
-      .eq('code', cleanCode)
-      .eq('is_active', true)
-      .maybeSingle();
-    if (couponError) throw couponError;
-    if (!coupon) return res.status(404).json({ success: false, error: `Promo code '${cleanCode}' is invalid or expired.` });
-    if (Number(coupon.times_used || 0) >= Number(coupon.max_uses || 0)) {
-      return res.status(400).json({ success: false, error: 'Promo code usage limit has been reached.' });
-    }
-    if (coupon.valid_until && new Date(coupon.valid_until).getTime() < Date.now()) {
-      return res.status(400).json({ success: false, error: 'This promo code has expired.' });
-    }
-    if (Array.isArray(coupon.applicable_tiers) && !coupon.applicable_tiers.includes(planTier)) {
-      return res.status(400).json({ success: false, error: `Code '${cleanCode}' is not valid for the ${planTier} tier.` });
-    }
-
-    const discountValue = Number(coupon.discount_value) || 0;
-    const discountBdt = coupon.discount_type === 'percent'
-      ? Math.min(basePrice, Math.round((basePrice * discountValue) / 100))
-      : Math.min(basePrice, discountValue);
-    const discountPercent = basePrice > 0
-      ? (coupon.discount_type === 'percent' ? discountValue : Math.round((discountBdt / basePrice) * 100))
-      : 0;
+    const result = await validateCouponForPurchase({
+      code: rawCode,
+      planTier,
+      buyerUserId: req.streamUser?.id || null,
+      basePrice,
+    });
+    if (!result.ok) return res.status(result.status).json({ success: false, error: result.error });
 
     return res.status(200).json({
       success: true,
       valid: true,
-      code: coupon.code,
-      discountPercent,
-      discountBdt,
+      code: result.code,
+      discountType: result.discountType,
+      discountValue: result.discountValue,
+      discountPercent: result.discountPercent,
+      discountBdt: result.discountBdt,
       originalPriceBdt: basePrice,
-      finalPriceBdt: Math.max(0, basePrice - discountBdt),
-      creatorId: null,
-      rewardBdt: 0,
-      message: `Coupon code '${coupon.code}' applied! Saved ${discountBdt.toLocaleString()} BDT.`,
+      finalPriceBdt: Math.max(0, basePrice - result.discountBdt),
+      creatorId: result.creatorId,
+      creatorName: result.creatorName,
+      rewardBdt: result.rewardBdt,
+      message: `Code applied! Saved ${result.discountBdt.toLocaleString()} BDT.`,
     });
   } catch (error) {
     return next(error);
