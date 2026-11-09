@@ -23,6 +23,7 @@ import { getManualPaymentPricingColumns, resolveManualPaymentPricing } from './m
 import { registerCouponValidationRoute } from './couponRoute.js';
 import { isPaymentScreenshotPublicUrl, uploadPaymentScreenshot } from './paymentScreenshotStorage.js';
 import { syncYouTubeBroadcast } from './youtubeBroadcasts.js';
+import { exchangeYouTubeAuthorizationCode, persistYouTubeOAuthTokens } from './youtubeOAuth.js';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
@@ -2019,40 +2020,33 @@ try {
   console.warn('[Boot] Failed to reset stuck streams:', err?.message || err);
 }
 
-/**
- * PUT /api/streams/youtube-token
- * Update the YouTube access token for the user's YouTube stream
- */
-app.put('/api/streams/youtube-token', requireStreamAuthentication, async (req, res, next) => {
+/** Exchange an offline Google authorization code and store credentials privately in Supabase. */
+app.post('/api/auth/youtube/connect', requireStreamAuthentication, async (req, res, next) => {
   try {
-    const userId = req.streamUser.id;
-    const { accessToken } = req.body;
-
-    if (!accessToken) {
-      return res.status(400).json({ success: false, error: 'Access token is required.' });
+    if (!SUPABASE_ADMIN_CONFIGURED) {
+      return res.status(503).json({ success: false, error: 'Supabase token storage is not configured.' });
     }
-
-    const streams = readStreams();
-    const userStream = streams.find(
-      (s) => s.user_id === userId && s.platform === 'youtube'
-    );
-
-    if (!userStream) {
-      return res.status(404).json({ success: false, error: 'YouTube stream not found for this user.' });
+    const tokenResponse = await exchangeYouTubeAuthorizationCode({
+      code: req.body?.code,
+      clientId: process.env.GOOGLE_OAUTH_CLIENT_ID,
+      clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET,
+    });
+    const grantedScopes = String(tokenResponse.scope || '').split(/\s+/).filter(Boolean);
+    if (grantedScopes.length && !grantedScopes.includes('https://www.googleapis.com/auth/youtube.force-ssl')) {
+      return res.status(403).json({ success: false, error: 'Google did not grant the required YouTube permissions.' });
     }
-
-    userStream.youtubeAccessToken = accessToken;
-    userStream.updated_at = new Date().toISOString();
-    writeStreams(streams);
-
-    console.log(`[YouTube] Updated YouTube access token for user ${userId}`);
-
+    const saved = await persistYouTubeOAuthTokens({
+      database: supabase,
+      userId: req.streamUser.id,
+      tokenResponse,
+    });
     return res.status(200).json({
       success: true,
-      message: 'YouTube access token updated successfully.',
+      message: 'YouTube account reconnected. Metadata sync is ready.',
+      accessToken: saved.accessToken,
     });
   } catch (error) {
-    next(error);
+    return next(error);
   }
 });
 

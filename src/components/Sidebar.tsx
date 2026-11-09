@@ -15,7 +15,8 @@ import {
   Mail,
   CreditCard,
   Gift,
-  YouTube,
+  Youtube,
+  Loader2,
 } from 'lucide-react';
 import { hasActiveSubscription, UserProfile } from '../services/apiClient';
 import logoImg from '../assets/images/streampulse_logo_1791782499836.jpg';
@@ -42,6 +43,7 @@ export interface SidebarProps {
   onOpenLegal?: (tab?: 'terms' | 'privacy', sectionId?: string) => void;
   onLogout: () => void;
   onOpenYouTubeReconnect: () => void;
+  isYouTubeReconnecting?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -63,6 +65,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenGmail,
   onOpenLegal,
   onOpenYouTubeReconnect,
+  isYouTubeReconnecting = false,
   onLogout,
 }) => {
   const isPlanActive = hasActiveSubscription(currentUser);
@@ -352,7 +355,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 }}
                 className="flex items-center space-x-2.5 min-w-0 cursor-pointer"
                 title="Account Settings"
-                {(!isCollapsed || isMobileOpen) && (\n                  <button\n                    onClick={() => onOpenYouTubeReconnect()}\n                    className=\"w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium cursor-pointer flex items-center space-x-2 mt-2\"\n                    title=\"Reconnect YouTube Account\"\n                  >\n                    <YouTube className=\"w-4 h-4 text-red-500\" />\n                    <span>Reconnect YouTube Account</span>\n                  </button>\n                )}
               >
                 <div className="w-7 h-7 rounded-lg bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 font-bold text-xs shrink-0">
                   {currentUser.email
@@ -395,6 +397,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <User className="w-4 h-4 text-slate-400" />
               {(!isCollapsed || isMobileOpen) && <span>Sign In</span>}
+            </button>
+          )}
+
+          {currentUser && (
+            <button
+              onClick={() => {
+                onCloseMobile();
+                onOpenYouTubeReconnect();
+              }}
+              disabled={isYouTubeReconnecting}
+              className={`w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors disabled:opacity-60 disabled:cursor-wait cursor-pointer flex items-center ${
+                isCollapsed && !isMobileOpen ? 'justify-center' : 'space-x-2'
+              }`}
+              title="Reconnect YouTube Account"
+              aria-label="Reconnect YouTube Account"
+            >
+              {isYouTubeReconnecting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Youtube className="w-4 h-4 text-red-500" />
+              )}
+              {(!isCollapsed || isMobileOpen) && (
+                <span>{isYouTubeReconnecting ? 'Reconnecting YouTube…' : 'Reconnect YouTube Account'}</span>
+              )}
             </button>
           )}
 

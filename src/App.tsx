@@ -16,6 +16,7 @@ import { GmailManagerModal } from './components/GmailManagerModal';
 import { UserReferralPortal } from './components/UserReferralPortal';
 import { apiClient, hasActiveSubscription, UserProfile } from './services/apiClient';
 import { Loader2, X, CreditCard, Volume2 } from 'lucide-react';
+import { googleYouTubeAuthorizationCode, setYouTubeAccessToken } from './services/googleAuth';
 import { RealtimeSyncProvider, useRealtimeSync } from './context/RealtimeSyncContext';
 
 /**
@@ -109,6 +110,8 @@ function MainApp() {
   const [isTutorialsModalOpen, setIsTutorialsModalOpen] = useState<boolean>(false);
   const [isGmailModalOpen, setIsGmailModalOpen] = useState<boolean>(false);
   const [isYouTubeReconnectSuccess, setYouTubeReconnectSuccess] = useState<boolean>(false);
+  const [isYouTubeReconnecting, setIsYouTubeReconnecting] = useState<boolean>(false);
+  const [youTubeReconnectError, setYouTubeReconnectError] = useState<string | null>(null);
   const [isLegalModalOpen, setIsLegalModalOpen] = useState<boolean>(false);
   const [legalInitialTab, setLegalInitialTab] = useState<'terms' | 'privacy'>('terms');
   const [legalInitialSection, setLegalInitialSection] = useState<string | undefined>(undefined);
@@ -203,35 +206,42 @@ function MainApp() {
 
   // YouTube reconnect handler
   const handleOpenYouTubeReconnect = async () => {
+    setIsYouTubeReconnecting(true);
+    setYouTubeReconnectSuccess(false);
+    setYouTubeReconnectError(null);
     try {
-      // Trigger Google OAuth flow with YouTube scope
-      const result = await googleYouTubeSignIn();
-      const accessToken = result.accessToken;
-
-      if (!accessToken) {
-        throw new Error('Failed to retrieve YouTube access token.');
-      }
-
-      // Update the YouTube access token in the Supabase database
-      await apiClient.updateYouTubeToken(accessToken);
-
-      // Show success message
+      const code = await googleYouTubeAuthorizationCode();
+      const result = await apiClient.connectYouTubeOAuth(code);
+      setYouTubeAccessToken(result.accessToken);
       setYouTubeReconnectSuccess(true);
-      
-      // Hide the success message after 5 seconds
-      const timeoutId = setTimeout(() => {
-        setYouTubeReconnectSuccess(false);
-      }, 5000);
-
-      console.log('[YouTube] Reconnected successfully with new access token');
-    } catch (error: any) {
-      console.error('[YouTube] Reconnection failed:', error.message);
-      // Handle error - could show an error message to the user
+      window.setTimeout(() => setYouTubeReconnectSuccess(false), 6000);
+    } catch (error) {
+      setYouTubeReconnectError(error instanceof Error ? error.message : 'YouTube reconnection failed. Please try again.');
+    } finally {
+      setIsYouTubeReconnecting(false);
     }
   };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex font-sans selection:bg-red-600 selection:text-white">
+      {(isYouTubeReconnectSuccess || youTubeReconnectError) && (
+        <div
+          className={`fixed top-4 left-1/2 -translate-x-1/2 z-[100] max-w-[calc(100vw-2rem)] px-5 py-3 rounded-xl shadow-xl text-center ${
+            isYouTubeReconnectSuccess
+              ? 'bg-emerald-700 text-white border border-emerald-500/50'
+              : 'bg-red-950 text-red-100 border border-red-700'
+          }`}
+          role={isYouTubeReconnectSuccess ? 'status' : 'alert'}
+          aria-live="polite"
+        >
+          {isYouTubeReconnectSuccess ? (
+            <>
+              <span className="font-semibold">YouTube account reconnected.</span>
+              <p className="mt-1 text-sm">Your YouTube metadata sync is ready.</p>
+            </>
+          ) : youTubeReconnectError}
+        </div>
+      )}
       {/* Sleek, Collapsible Modern Side Navigation Bar (Sidebar) */}
       <Sidebar
         currentUser={currentUser}
@@ -252,6 +262,7 @@ function MainApp() {
         onOpenNotificationsModal={() => setIsNotificationsModalOpen(true)}
         onOpenGmail={() => setIsGmailModalOpen(true)}
         onOpenYouTubeReconnect={() => handleOpenYouTubeReconnect()}
+        isYouTubeReconnecting={isYouTubeReconnecting}
         onOpenLegal={handleOpenLegal}
         onLogout={handleLogout}
       />

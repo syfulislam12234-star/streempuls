@@ -1130,15 +1130,17 @@ export const apiClient = {
     return data.stream;
   },
 
-  /** Update the YouTube access token for the user's YouTube stream */
-  async updateYouTubeToken(accessToken: string): Promise<{ success: boolean; message: string }> {
-    const res = await fetch('/api/streams/youtube-token', {
-      method: 'PUT',
+  /** Exchange the Google authorization code and persist YouTube tokens server-side. */
+  async connectYouTubeOAuth(code: string): Promise<{ success: boolean; message: string; accessToken: string }> {
+    const res = await fetch('/api/auth/youtube/connect', {
+      method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify({ accessToken }),
+      body: JSON.stringify({ code }),
     });
     const data = await res.json();
-    if (!res.ok || !data.success) throw new Error(data.error || 'Failed to update YouTube token');
+    if (!res.ok || !data.success || typeof data.accessToken !== 'string') {
+      throw new Error(data.error || 'Failed to reconnect YouTube.');
+    }
     return data;
   },
 

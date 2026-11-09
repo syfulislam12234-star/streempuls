@@ -72,6 +72,21 @@ CREATE INDEX IF NOT EXISTS idx_profiles_ref_code ON public.profiles(referral_cod
 CREATE INDEX IF NOT EXISTS idx_profiles_sub_status ON public.profiles(subscription_status);
 CREATE INDEX IF NOT EXISTS idx_profiles_expires_at ON public.profiles(expires_at);
 
+-- YouTube OAuth credentials are only accessed by the trusted backend service.
+-- Never expose refresh tokens to browser roles or include them in profile APIs.
+CREATE TABLE IF NOT EXISTS public.youtube_oauth_tokens (
+  user_id TEXT PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
+  access_token TEXT NOT NULL,
+  refresh_token TEXT NOT NULL,
+  token_type TEXT NOT NULL DEFAULT 'Bearer',
+  scope TEXT NOT NULL,
+  expires_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE public.youtube_oauth_tokens ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.youtube_oauth_tokens FROM PUBLIC, anon, authenticated;
+GRANT ALL ON public.youtube_oauth_tokens TO service_role;
+
 -- ----------------------------------------------------------------------------
 -- 1b. LEGACY USERS TABLE
 -- Retained for compatibility with existing installs; auth now reads/writes
