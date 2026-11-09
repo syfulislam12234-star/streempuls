@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Mail,
   X,
@@ -27,7 +28,7 @@ interface GmailManagerModalProps {
 }
 
 export const GmailManagerModal: React.FC<GmailManagerModalProps> = ({ isOpen, onClose }) => {
-  const [currentUser, setCurrentUser] = useState<unknown | null>(null);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [needsAuth, setNeedsAuth] = useState<boolean>(true);
   const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);

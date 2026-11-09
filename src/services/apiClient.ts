@@ -440,7 +440,9 @@ let supabaseSessionClient: SupabaseClient | null = null;
 async function refreshStoredAuthToken(): Promise<string | null> {
   if (typeof window === 'undefined') return getStoredAuthToken();
   const supabaseUrl = (import.meta as any).env?.VITE_SUPABASE_URL?.trim() || '';
-  const supabaseAnonKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY?.trim() || '';
+  const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
+    || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()
+    || '';
   if (!supabaseUrl || !supabaseAnonKey || /placeholder|your[_ -]/i.test(`${supabaseUrl} ${supabaseAnonKey}`)) {
     return getStoredAuthToken();
   }

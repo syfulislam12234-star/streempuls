@@ -21,8 +21,8 @@ export const SUPABASE_STORAGE_BUCKET = process.env.SUPABASE_STORAGE_BUCKET || 's
 export const CLOUDFLARE_R2_BUCKET = process.env.CLOUDFLARE_R2_BUCKET_NAME || process.env.CLOUDFLARE_R2_BUCKET || 'stream-assets';
 
 // Shared Supabase Admin Client
-const supabaseUrl = process.env.SUPABASE_URL || 'https://wkchgdchgeormxvvlude.supabase.co';
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || 'placeholder_key';
+const supabaseUrl = process.env.SUPABASE_URL || 'https://placeholder.supabase.co';
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || 'placeholder_key';
 
 export const supabase = createClient(supabaseUrl, supabaseServiceKey, {
   auth: {

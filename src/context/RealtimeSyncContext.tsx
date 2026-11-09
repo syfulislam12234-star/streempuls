@@ -83,8 +83,10 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
     refreshAllConfigs();
 
     // Supabase browser settings are injected at frontend build time.
-    const supabaseUrl = (import.meta as any).env?.VITE_SUPABASE_URL?.trim() || '';
-    const supabaseAnonKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY?.trim() || '';
+    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim() || '';
+    const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
+      || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()
+      || '';
     const hasPlaceholderConfig = /placeholder|your[_ -]/i.test(`${supabaseUrl} ${supabaseAnonKey}`);
 
     if (supabaseUrl && supabaseAnonKey && !hasPlaceholderConfig) {

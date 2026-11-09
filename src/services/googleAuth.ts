@@ -1,17 +1,12 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
-  getAuth,
   signInWithPopup,
   GoogleAuthProvider,
   onAuthStateChanged,
-  User,
   signOut,
+  type User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
-
-// Ensure Firebase app instance is created only once
-const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApp();
-export const auth = getAuth(app);
+import { auth } from './firebaseApp';
+import { firebaseOAuthClientId } from './firebaseConfig';
 
 export const GMAIL_SCOPES = [
   'https://mail.google.com/',
@@ -157,8 +152,7 @@ export const setYouTubeAccessToken = (accessToken: string): void => {
 
 /** Request an offline YouTube authorization code for secure server-side token exchange. */
 export const googleYouTubeAuthorizationCode = async (): Promise<string> => {
-  const clientId = import.meta.env?.VITE_GOOGLE_OAUTH_CLIENT_ID
-    || (firebaseConfig as { oAuthClientId?: string }).oAuthClientId;
+  const clientId = firebaseOAuthClientId;
   if (!clientId) throw new Error('Google OAuth is not configured for YouTube reconnection.');
 
   await loadGoogleIdentityServices();
