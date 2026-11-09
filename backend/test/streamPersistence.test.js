@@ -251,6 +251,37 @@ test('backend stream queries only select columns declared by the current schema'
   }
 });
 
+test('missing stream column errors report the exact column and redacted attempted query', async () => {
+  const database = new FakeDatabase();
+  database.insertError = {
+    code: 'PGRST204',
+    message: "Could not find the 'normalized_object_key' column of 'streams' in the schema cache",
+  };
+  const errors = [];
+  const originalConsoleError = console.error;
+  console.error = (...args) => errors.push(args);
+
+  try {
+    const error = await assertRejectsWithCode(
+      ensureStreamRecord(database, sampleStream(), sampleOwner()),
+      'STREAM_INSERT_FAILED',
+    );
+
+    assert.equal(error.missingColumn, 'normalized_object_key');
+    assert.ok(error.checkedColumns.includes('normalized_object_key'));
+    assert.match(error.attemptedQuery, /^INSERT INTO public\.streams \(/);
+    assert.match(error.attemptedQuery, /normalized_object_key/);
+    assert.match(error.message, /Missing column: normalized_object_key/);
+    assert.match(error.message, /Attempted query: INSERT INTO public\.streams/);
+    assert.doesNotMatch(error.attemptedQuery, /private-test-key|creator@example/);
+    assert.equal(errors[0][0], '[Supabase Schema Error]');
+    assert.equal(errors[0][1].missingColumn, 'normalized_object_key');
+    assert.equal(errors[0][1].attemptedQuery, error.attemptedQuery);
+  } finally {
+    console.error = originalConsoleError;
+  }
+});
+
 test('automatically provisions a conservative default profile for a verified local user', async () => {
   const database = new FakeDatabase();
   const stream = sampleStream();

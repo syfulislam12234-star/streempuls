@@ -9,25 +9,81 @@ const STREAM_COLUMNS = [
 const DESTINATION_PLATFORMS = new Set(['youtube', 'twitch', 'kick', 'custom']);
 
 export class StreamPersistenceError extends Error {
-  constructor(code, message, databaseCode = null) {
+  constructor(code, message, databaseCode = null, diagnostics = null) {
     super(message);
     this.name = 'StreamPersistenceError';
     this.code = code;
     this.databaseCode = databaseCode;
+    this.missingColumn = diagnostics?.missingColumn || null;
+    this.attemptedQuery = diagnostics?.attemptedQuery || null;
+    this.checkedColumns = diagnostics?.checkedColumns || [];
   }
 }
 
-function databaseFailure(error, code, fallbackMessage) {
+function extractMissingColumn(error) {
+  const text = [error?.message, error?.details, error?.hint].filter(Boolean).join(' ');
+  const patterns = [
+    { regex: /Could not find the ['"]([^'"]+)['"] column of ['"]([^'"]+)['"] in the schema cache/i, columnIndex: 1 },
+    { regex: /column\s+["']?([a-z_][\w$]*)["']?\s+of relation\s+["']?([a-z_][\w$]*)["']?\s+does not exist/i, columnIndex: 1 },
+    { regex: /column\s+["']?([a-z_][\w$]*)\.([a-z_][\w$]*)["']?\s+does not exist/i, columnIndex: 2 },
+    { regex: /column\s+["']([a-z_][\w$]*)["']\s+does not exist/i, columnIndex: 1 },
+  ];
+  for (const { regex, columnIndex } of patterns) {
+    const match = text.match(regex);
+    if (match) return match[columnIndex];
+  }
+  return null;
+}
+
+function describePostgrestQuery({ table, operation, columns = [], filters = [] }) {
+  const checkedColumns = [...new Set(columns)];
+  const where = filters.length > 0
+    ? ` WHERE ${filters.map(([column]) => `${column} = <redacted>`).join(' AND ')}`
+    : '';
+  if (operation === 'select') {
+    return {
+      checkedColumns,
+      attemptedQuery: `SELECT ${checkedColumns.join(', ')} FROM public.${table}${where};`,
+    };
+  }
+  if (operation === 'insert') {
+    return {
+      checkedColumns,
+      attemptedQuery: `INSERT INTO public.${table} (${checkedColumns.join(', ')}) VALUES (<redacted>);`,
+    };
+  }
+  if (operation === 'update') {
+    return {
+      checkedColumns,
+      attemptedQuery: `UPDATE public.${table} SET ${checkedColumns.map((column) => `${column} = <redacted>`).join(', ')}${where};`,
+    };
+  }
+  return { checkedColumns, attemptedQuery: `${operation.toUpperCase()} public.${table}${where};` };
+}
+
+function databaseFailure(error, code, fallbackMessage, queryContext = null) {
   const databaseCode = typeof error?.code === 'string' ? error.code : null;
   let message = fallbackMessage;
+  let diagnostics = null;
   if (databaseCode === '42P01' || databaseCode === 'PGRST205') {
     message = 'The Supabase stream schema is missing a required table. Apply supabase_enterprise_schema.sql.';
   } else if (databaseCode === '42703' || databaseCode === 'PGRST204') {
     message = 'The Supabase stream schema is missing a required column. Apply the latest schema migration.';
+    const query = queryContext ? describePostgrestQuery(queryContext) : null;
+    const missingColumn = extractMissingColumn(error);
+    diagnostics = query ? { ...query, missingColumn } : { missingColumn };
+    if (missingColumn) message += ` Missing column: ${missingColumn}.`;
+    if (query?.attemptedQuery) message += ` Attempted query: ${query.attemptedQuery}`;
+    console.error('[Supabase Schema Error]', {
+      code: databaseCode,
+      missingColumn,
+      checkedColumns: query?.checkedColumns || [],
+      attemptedQuery: query?.attemptedQuery || 'Query context unavailable.',
+    });
   } else if (databaseCode === '42501') {
     message = 'Supabase denied stream persistence. Configure the backend with the service-role key and do not FORCE RLS on worker tables.';
   }
-  return new StreamPersistenceError(code, message, databaseCode);
+  return new StreamPersistenceError(code, message, databaseCode, diagnostics);
 }
 
 /** Project only base streams-table columns; destinations use stream_destinations. */
@@ -93,7 +149,10 @@ async function persistDestinations(database, destinations, streamId) {
   const { data: existing, error: lookupError } = await database
     .from('stream_destinations').select(columns).eq('stream_id', streamId);
   if (lookupError) {
-    throw databaseFailure(lookupError, 'DESTINATION_STORAGE_UNAVAILABLE', 'Could not verify Supabase stream destinations or permissions.');
+    throw databaseFailure(lookupError, 'DESTINATION_STORAGE_UNAVAILABLE', 'Could not verify Supabase stream destinations or permissions.', {
+      table: 'stream_destinations', operation: 'select',
+      columns: columns.split(','), filters: [['stream_id', streamId]],
+    });
   }
 
   const rows = Array.isArray(existing) ? existing : [];
@@ -113,7 +172,10 @@ async function persistDestinations(database, destinations, streamId) {
         .eq('stream_id', streamId)
         .eq('id', row.id);
       if (deleteError) {
-        throw databaseFailure(deleteError, 'DESTINATION_PERSISTENCE_FAILED', 'Could not remove stale Supabase stream destinations.');
+        throw databaseFailure(deleteError, 'DESTINATION_PERSISTENCE_FAILED', 'Could not remove stale Supabase stream destinations.', {
+          table: 'stream_destinations', operation: 'delete',
+          filters: [['stream_id', streamId], ['id', row.id]],
+        });
       }
     }
 
@@ -125,7 +187,10 @@ async function persistDestinations(database, destinations, streamId) {
         const confirmedRows = Array.isArray(confirmed) ? confirmed : [];
         const confirmedMatch = !confirmError && destinationsMatch(confirmedRows, destinations);
         if (!confirmedMatch) {
-          throw databaseFailure(insertError || confirmError, 'DESTINATION_PERSISTENCE_FAILED', 'Could not persist all configured stream destinations.');
+          throw databaseFailure(insertError || confirmError, 'DESTINATION_PERSISTENCE_FAILED', 'Could not persist all configured stream destinations.', {
+            table: 'stream_destinations', operation: 'insert',
+            columns: [...new Set(unmatched.flatMap((row) => Object.keys(row)))],
+          });
         }
       }
     }
@@ -158,7 +223,11 @@ async function updateExistingStream(database, existing, stream, profileId, chang
     .eq('id', stream.id)
     .eq('user_id', profileId);
   if (updateError) {
-    throw databaseFailure(updateError, 'STREAM_SYNC_FAILED', 'Could not synchronize the existing Supabase stream.');
+    throw databaseFailure(updateError, 'STREAM_SYNC_FAILED', 'Could not synchronize the existing Supabase stream.', {
+      table: 'streams', operation: 'update',
+      columns: [...Object.keys(updates)],
+      filters: [['id', stream.id], ['user_id', profileId]],
+    });
   }
 
   const { data: synchronized, error: lookupError } = await database.from('streams')
@@ -169,7 +238,11 @@ async function updateExistingStream(database, existing, stream, profileId, chang
   if (lookupError || !synchronized
     || !sameStream(synchronized, { ...stream, user_id: profileId }, profileId)
     || changedFields.some((field) => synchronized[field] !== stream[field])) {
-    throw databaseFailure(lookupError, 'STREAM_SYNC_FAILED', 'Could not verify the synchronized Supabase stream.');
+    throw databaseFailure(lookupError, 'STREAM_SYNC_FAILED', 'Could not verify the synchronized Supabase stream.', {
+      table: 'streams', operation: 'select',
+      columns: ['id', 'user_id', 'video_url', 'stream_key', 'rtmp_server_url', 'title', 'description', 'category', 'visibility', 'scheduled_for', 'status', 'last_heartbeat'],
+      filters: [['id', stream.id], ['user_id', profileId]],
+    });
   }
   return synchronized;
 }
@@ -294,7 +367,11 @@ export async function ensureStreamRecord(database, stream, owner) {
     .eq('id', stream.id)
     .maybeSingle();
   if (lookupError) {
-    throw databaseFailure(lookupError, 'STREAM_LOOKUP_FAILED', 'Could not verify the stream record in Supabase.');
+    throw databaseFailure(lookupError, 'STREAM_LOOKUP_FAILED', 'Could not verify the stream record in Supabase.', {
+      table: 'streams', operation: 'select',
+      columns: ['id', 'user_id', 'video_url', 'stream_key', 'rtmp_server_url', 'title', 'description', 'category', 'visibility', 'scheduled_for', 'status', 'last_heartbeat'],
+      filters: [['id', stream.id]],
+    });
   }
   if (existing) {
     if (existing.user_id !== profileId) {
@@ -322,7 +399,8 @@ export async function ensureStreamRecord(database, stream, owner) {
     return false;
   }
 
-  const { error: insertError } = await database.from('streams').insert(buildStreamInsertPayload(databaseStream));
+  const insertPayload = buildStreamInsertPayload(databaseStream);
+  const { error: insertError } = await database.from('streams').insert(insertPayload);
   let inserted = !insertError;
   if (insertError) {
     const { data: concurrent, error: confirmError } = await database
@@ -333,7 +411,10 @@ export async function ensureStreamRecord(database, stream, owner) {
       if (insertError.code === '23503') {
         throw databaseFailure(insertError, 'PROFILE_NOT_FOUND', 'The stream owner profile is missing from Supabase; the stream was not queued.');
       }
-      throw databaseFailure(insertError || confirmError, 'STREAM_INSERT_FAILED', 'Could not persist the stream record in Supabase.');
+      throw databaseFailure(insertError || confirmError, 'STREAM_INSERT_FAILED', 'Could not persist the stream record in Supabase.', {
+        table: 'streams', operation: 'insert',
+        columns: Object.keys(insertPayload),
+      });
     }
     inserted = false;
   }

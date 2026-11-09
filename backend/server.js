@@ -1578,6 +1578,9 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
               streamId: stream.id,
               code,
               databaseCode: cause.databaseCode || undefined,
+              missingColumn: cause.missingColumn || undefined,
+              checkedColumns: cause.checkedColumns?.length ? cause.checkedColumns : undefined,
+              attemptedQuery: cause.attemptedQuery || undefined,
             });
           }
           const error = new Error(cause instanceof StreamPersistenceError
@@ -1588,6 +1591,11 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
             ? 409
             : 503;
           error.code = code;
+          if (cause instanceof StreamPersistenceError) {
+            error.missingColumn = cause.missingColumn;
+            error.checkedColumns = cause.checkedColumns;
+            error.attemptedQuery = cause.attemptedQuery;
+          }
           throw error;
         }
       },
@@ -1779,6 +1787,9 @@ app.use((error, req, res, next) => {
       success: false,
       error: error.message || 'Internal API error',
       ...(typeof error.code === 'string' ? { code: error.code } : {}),
+      ...(typeof error.missingColumn === 'string' ? { missingColumn: error.missingColumn } : {}),
+      ...(Array.isArray(error.checkedColumns) ? { checkedColumns: error.checkedColumns } : {}),
+      ...(typeof error.attemptedQuery === 'string' ? { attemptedQuery: error.attemptedQuery } : {}),
     });
   }
   return next(error);
