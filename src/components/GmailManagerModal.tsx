@@ -18,7 +18,6 @@ import {
   FileText,
   AlertTriangle,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
 import { initAuth, googleSignIn, googleLogout, getAccessToken } from '../services/googleAuth';
 import { gmailClient, GmailMessageSummary, GmailUserProfile } from '../services/gmailClient';
 
@@ -28,7 +27,7 @@ interface GmailManagerModalProps {
 }
 
 export const GmailManagerModal: React.FC<GmailManagerModalProps> = ({ isOpen, onClose }) => {
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [currentUser, setCurrentUser] = useState<unknown | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [needsAuth, setNeedsAuth] = useState<boolean>(true);
   const [isLoggingIn, setIsLoggingIn] = useState<boolean>(false);
