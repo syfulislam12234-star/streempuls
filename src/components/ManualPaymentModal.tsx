@@ -226,19 +226,11 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
 
     setIsSubmitting(true);
     try {
-      let uploadedScreenshotUrl = screenshotPreview || undefined;
-
-      // If we have a file, upload to server storage endpoint
+      let uploadedScreenshotUrl: string | undefined;
       if (screenshotFile) {
-        try {
-          const remoteUrl = await apiClient.uploadPaymentScreenshot(screenshotFile);
-          if (remoteUrl) {
-            uploadedScreenshotUrl = remoteUrl;
-          }
-        } catch (uploadErr) {
-          // If remote upload endpoint fails, fallback to the base64 preview already captured
-          console.warn('Screenshot remote upload fallback to base64 preview', uploadErr);
-        }
+        uploadedScreenshotUrl = await apiClient.uploadPaymentScreenshot(screenshotFile);
+      } else if (screenshotPreview) {
+        throw new Error('Please re-select and upload your payment screenshot before submitting.');
       }
 
       const res: any = await apiClient.submitManualPayment({

@@ -1568,8 +1568,11 @@ export const apiClient = {
   async uploadPaymentScreenshot(file: File): Promise<string> {
     const formData = new FormData();
     formData.append('screenshot', file);
+    const headers = getAuthHeaders();
+    delete headers['Content-Type'];
     const res = await fetch('/api/upload/payment-screenshot', {
       method: 'POST',
+      headers,
       body: formData,
     });
     const data = await res.json();

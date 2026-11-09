@@ -21,6 +21,7 @@ import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
 import { getManualPaymentPricingColumns, resolveManualPaymentPricing } from './manualPaymentPricing.js';
 import { registerCouponValidationRoute } from './couponRoute.js';
+import { isPaymentScreenshotPublicUrl, uploadPaymentScreenshot } from './paymentScreenshotStorage.js';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
@@ -66,13 +67,7 @@ fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 app.use('/uploads', express.static(UPLOADS_DIR));
 
 const screenshotUpload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, callback) => callback(null, UPLOADS_DIR),
-    filename: (_req, file, callback) => {
-      const cleanName = file.originalname.replace(/[^a-zA-Z0-9.-]/g, '_');
-      callback(null, `${Date.now()}-${cleanName}`);
-    },
-  }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: 20 * 1024 * 1024 },
 });
 
@@ -452,6 +447,9 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
     }
     if (!senderPhone && !trxId && !screenshotUrl) {
       return res.status(400).json({ success: false, error: 'Provide a transaction ID, sender phone, or payment receipt.' });
+    }
+    if (screenshotUrl && !isPaymentScreenshotPublicUrl(screenshotUrl)) {
+      return res.status(400).json({ success: false, error: 'The payment screenshot must be uploaded to the configured public payment storage.' });
     }
 
     const pricing = await resolveManualPaymentPricing({
@@ -1071,19 +1069,33 @@ app.get('/api/auth/me', requireStreamAuthentication, (req, res) => {
   }
 });
 
-app.post('/api/upload/payment-screenshot', screenshotUpload.single('screenshot'), (req, res) => {
-  try {
+app.post('/api/upload/payment-screenshot', requireStreamAuthentication, (req, res) => {
+  screenshotUpload.single('screenshot')(req, res, async (uploadError) => {
+    if (uploadError) {
+      const tooLarge = uploadError.code === 'LIMIT_FILE_SIZE';
+      return res.status(tooLarge ? 413 : 400).json({
+        success: false,
+        error: tooLarge ? 'Payment screenshot exceeds the 20 MB limit.' : 'Unable to process the payment screenshot.',
+      });
+    }
     if (!req.file) return res.status(400).json({ success: false, error: 'No screenshot file provided.' });
-    return res.status(200).json({
-      success: true,
-      url: `/uploads/${req.file.filename}`,
-      filename: req.file.filename,
-      message: 'Screenshot uploaded successfully.',
-    });
-  } catch (error) {
-    console.error('[Upload] Payment screenshot failed:', error);
-    return res.status(500).json({ success: false, error: 'Unable to upload the payment screenshot.' });
-  }
+    try {
+      const uploaded = await uploadPaymentScreenshot(req.file);
+      return res.status(200).json({
+        success: true,
+        url: uploaded.publicUrl,
+        key: uploaded.objectKey,
+        filename: path.posix.basename(uploaded.objectKey),
+        message: 'Screenshot uploaded successfully.',
+      });
+    } catch (error) {
+      if (/must be a JPEG|exceeds the 20 MB|empty or unavailable/.test(error.message || '')) {
+        return res.status(400).json({ success: false, error: error.message });
+      }
+      console.error('[Upload] Payment screenshot failed:', error);
+      return res.status(503).json({ success: false, error: error.message || 'Unable to upload the payment screenshot.' });
+    }
+  });
 });
 
 app.post('/api/auth/register', authRateLimit, async (req, res) => {
