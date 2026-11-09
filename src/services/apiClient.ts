@@ -338,6 +338,7 @@ export type StreamCategory =
   | 'Autos & Vehicles';
 
 export interface StreamRecord {
+  /** Local/API stream model; display metadata is not stored in public.streams. */
   id: string;
   title: string;
   description?: string;
@@ -373,6 +374,36 @@ export interface StreamRecord {
   cpu_usage_pct: number;
   mem_usage_mb: number;
   ffmpeg_pid: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Operational columns persisted in Supabase public.streams. */
+export interface PersistedStreamRow {
+  id: string;
+  user_id: string;
+  video_url: string;
+  stream_key: string;
+  rtmp_server_url: string;
+  is_looping: boolean;
+  direct_copy_mode: boolean;
+  status: StreamRecord['status'];
+  ffmpeg_pid: number | null;
+  worker_node_id: string | null;
+  last_heartbeat: string | null;
+  uptime_seconds: number;
+  current_bitrate_kbps: number;
+  fps: number;
+  cpu_usage_pct: number;
+  mem_usage_mb: number;
+  last_error: string | null;
+  logs: unknown[];
+  last_started_at: string | null;
+  last_stopped_at: string | null;
+  normalized: boolean;
+  normalization_status: string;
+  normalized_object_key: string | null;
+  normalization_error: string | null;
   created_at: string;
   updated_at: string;
 }

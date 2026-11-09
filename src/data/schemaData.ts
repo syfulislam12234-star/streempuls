@@ -55,17 +55,10 @@ export const TABLES_DATA: TableDefinition[] = [
     columns: [
       { name: 'id', type: 'UUID', nullable: false, isPrimaryKey: true, defaultValue: 'gen_random_uuid()', description: 'Unique stream UUID' },
       { name: 'user_id', type: 'UUID', nullable: false, foreignKey: 'profiles(id) ON DELETE CASCADE', description: 'Stream owner reference' },
-      { name: 'title', type: 'VARCHAR(255)', nullable: false, description: 'Title of the 24/7 live broadcast stream' },
-      { name: 'description', type: 'TEXT', nullable: true, description: 'Stream metadata and notes' },
       { name: 'video_url', type: 'TEXT', nullable: false, description: 'Supabase Storage signed / public MP4 looping media URL' },
-      { name: 'thumbnail_url', type: 'TEXT', nullable: true, description: 'Custom thumbnail cover image URL for the live stream' },
       { name: 'stream_key', type: 'TEXT', nullable: false, description: 'YouTube RTMP broadcast key (masked in UI for security)' },
       { name: 'rtmp_server_url', type: 'TEXT', nullable: false, defaultValue: "'rtmp://a.rtmp.youtube.com/live2'", description: 'YouTube primary RTMP ingestion gateway' },
-      { name: 'orientation', type: 'VARCHAR(20)', nullable: false, defaultValue: "'horizontal'", description: "Stream aspect ratio: 'horizontal' (16:9 Standard) or 'vertical' (9:16 Shorts/Reels)" },
-      { name: 'category', type: 'VARCHAR(50)', nullable: false, defaultValue: "'Entertainment'", description: "Standard YouTube stream category: Entertainment, Gaming, Music, Education, etc." },
-      { name: 'audience', type: 'VARCHAR(30)', nullable: false, defaultValue: "'not_for_kids'", description: "Audience targeting: 'not_for_kids' or 'made_for_kids'" },
-      { name: 'visibility', type: 'VARCHAR(20)', nullable: false, defaultValue: "'public'", description: "Visibility state: 'public', 'unlisted', 'private', or 'scheduled'" },
-      { name: 'scheduled_for', type: 'TIMESTAMPTZ', nullable: true, description: 'Scheduled start date and time for scheduled live broadcasts' },
+      // Supabase persists transport/worker state only; broadcast presentation fields remain local to the app.
       { name: 'status', type: 'stream_status_enum', nullable: false, defaultValue: "'idle'", description: 'idle, queued, starting, live, reconnecting, stopping, failed' },
       { name: 'is_looping', type: 'BOOLEAN', nullable: false, defaultValue: 'TRUE', description: 'Seamless 24/7 loop flag (-stream_loop -1 in FFmpeg)' },
       { name: 'direct_copy_mode', type: 'BOOLEAN', nullable: false, defaultValue: 'TRUE', description: 'FFmpeg -c copy (zero CPU re-encoding lag & high VPS density)' },

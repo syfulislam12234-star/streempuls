@@ -109,22 +109,12 @@ CREATE TABLE IF NOT EXISTS public.streams (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
     
-    -- Stream Identity & Metadata
-    title VARCHAR(255) NOT NULL,
-    description TEXT,
-    
-    -- Video Source & YouTube Ingestion Target
+    -- Media source and RTMP destination
     video_url TEXT NOT NULL, -- Direct MP4 / Cloudflare R2 presigned / S3 URL
-    thumbnail_url TEXT, -- Custom broadcast preview cover image URL or uploaded asset
     stream_key TEXT NOT NULL, -- YouTube RTMP Live Stream Key (masked in UI)
     rtmp_server_url TEXT DEFAULT 'rtmp://a.rtmp.youtube.com/live2' NOT NULL,
     
     -- 24/7 Engine Configuration & Orientation Layout
-    orientation VARCHAR(20) DEFAULT 'horizontal' NOT NULL CHECK (orientation IN ('horizontal', 'vertical')), -- 'horizontal' (16:9 Standard) or 'vertical' (9:16 Shorts/Reels)
-    category VARCHAR(50) DEFAULT 'Entertainment' NOT NULL, -- Standard YouTube category (Gaming, Music, Education, etc.)
-    audience VARCHAR(30) DEFAULT 'not_for_kids' NOT NULL CHECK (audience IN ('not_for_kids', 'made_for_kids')), -- YouTube COPPA compliance targeting
-    visibility VARCHAR(20) DEFAULT 'public' NOT NULL CHECK (visibility IN ('public', 'unlisted', 'private', 'scheduled')), -- Broadcast discovery state
-    scheduled_for TIMESTAMPTZ, -- Optional scheduled live broadcast start time
     is_looping BOOLEAN DEFAULT TRUE NOT NULL, -- Continuous seamless 24/7 loop
     restart_on_failure BOOLEAN DEFAULT TRUE NOT NULL,
     max_auto_restarts INTEGER DEFAULT 15 NOT NULL,

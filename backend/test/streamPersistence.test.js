@@ -183,7 +183,9 @@ test('parent insert contains only base streams columns and persists destinations
   const payload = buildStreamInsertPayload(stream);
   assert.equal(Object.hasOwn(payload, 'destinations'), false);
   assert.equal(Object.hasOwn(payload, 'orientation'), false);
-  assert.equal(payload.scheduled_for, stream.scheduled_for);
+  for (const column of ['title', 'description', 'category', 'visibility', 'scheduled_for', 'orientation', 'audience', 'thumbnail_url']) {
+    assert.equal(Object.hasOwn(payload, column), false, `${column} is local presentation metadata, not a persisted streams column`);
+  }
   assert.equal(Object.hasOwn(payload, 'youtube_broadcast_id'), false);
   assert.equal(Object.hasOwn(payload, 'youtube_live_stream_id'), false);
   assert.equal(Object.hasOwn(payload, 'id'), true);
@@ -215,11 +217,30 @@ test('enterprise schema declares every worker stream column and service-role acc
   for (const column of ['normalized', 'normalization_status', 'normalized_object_key', 'normalization_error']) {
     assert.match(alterStreams, new RegExp(`ADD COLUMN IF NOT EXISTS ${column}\\b`, 'i'), `existing streams tables must upgrade ${column}`);
   }
+  for (const column of ['title', 'description', 'category', 'visibility', 'scheduled_for', 'orientation', 'audience', 'thumbnail_url']) {
+    assert.doesNotMatch(createStreams, new RegExp(`^\\s*${column}\\s`, 'im'), `new streams tables must omit ${column}`);
+    assert.match(alterStreams, new RegExp(`DROP COLUMN IF EXISTS ${column}\\b`, 'i'), `existing streams tables must drop ${column}`);
+  }
   assert.doesNotMatch(createStreams, /youtube_(?:broadcast_id|live_stream_id)/i, 'new schemas do not store YouTube Data API IDs');
   assert.doesNotMatch(alterStreams, /youtube_(?:broadcast_id|live_stream_id)/i, 'upgrade queries do not expect YouTube Data API IDs');
   assert.match(schema, /ALTER TABLE public\.streams\s+[\s\S]*ADD COLUMN IF NOT EXISTS ffmpeg_pid/i);
   assert.match(schema, /ALTER TABLE public\.streams ENABLE ROW LEVEL SECURITY/i);
   assert.match(schema, /GRANT ALL ON TABLE public\.streams, public\.stream_destinations TO service_role/i);
+
+  const legacySchemas = [
+    fs.readFileSync(new URL('../../src/data/supabase_schema.sql', import.meta.url), 'utf8'),
+    fs.readFileSync(new URL('../../src/data/rawSql.ts', import.meta.url), 'utf8'),
+  ];
+  for (const legacySchema of legacySchemas) {
+    const streamTable = legacySchema.match(/CREATE TABLE IF NOT EXISTS public\.streams\s*\(([\s\S]*?)\n\s*\);/i)?.[1];
+    assert.ok(streamTable, 'every checked-in schema template must define public.streams');
+    assert.doesNotMatch(streamTable, /^\s*(?:title|description|category|visibility|scheduled_for|orientation|audience|thumbnail_url)\s/im);
+  }
+
+  const schemaModel = fs.readFileSync(new URL('../../src/data/schemaData.ts', import.meta.url), 'utf8');
+  const streamsModel = schemaModel.match(/name: 'streams',[\s\S]*?columns: \[([\s\S]*?)\n    \]/)?.[1];
+  assert.ok(streamsModel, 'schema browser must define a streams model');
+  assert.doesNotMatch(streamsModel, /name: '(?:title|description|category|visibility|scheduled_for|orientation|audience|thumbnail_url)'/);
 });
 
 test('backend stream queries only select columns declared by the current schema', () => {
@@ -249,6 +270,12 @@ test('backend stream queries only select columns declared by the current schema'
       }
     }
   }
+  assert.doesNotMatch(runtimeSources[1], /(?:title|description|category|visibility|scheduled_for|orientation|audience|thumbnail_url)/i);
+
+  const frontendTypes = fs.readFileSync(new URL('../../src/services/apiClient.ts', import.meta.url), 'utf8');
+  const persistedType = frontendTypes.match(/export interface PersistedStreamRow\s*\{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(persistedType, 'frontend types must declare the Supabase persisted stream row');
+  assert.doesNotMatch(persistedType, /\b(?:title|description|category|visibility|scheduled_for|orientation|audience|thumbnail_url)\b/);
 });
 
 test('missing stream column errors report the exact column and redacted attempted query', async () => {

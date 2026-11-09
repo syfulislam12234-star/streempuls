@@ -80,11 +80,7 @@ CREATE TABLE IF NOT EXISTS public.streams (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
     
-    -- Stream Identity & Metadata
-    title VARCHAR(255) NOT NULL,
-    description TEXT,
-    
-    -- Video Source & YouTube Ingestion Target
+    -- Media source and RTMP destination
     video_url TEXT NOT NULL, -- Direct MP4 / Supabase Storage signed or public URL
     stream_key TEXT NOT NULL, -- YouTube RTMP Live Stream Key (masked in UI)
     rtmp_server_url TEXT DEFAULT 'rtmp://a.rtmp.youtube.com/live2' NOT NULL,

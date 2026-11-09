@@ -188,8 +188,6 @@ GRANT ALL ON TABLE public.users TO service_role;
 CREATE TABLE IF NOT EXISTS public.streams (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-  title TEXT NOT NULL,
-  description TEXT,
   video_url TEXT NOT NULL,
   stream_key TEXT NOT NULL,
   rtmp_server_url TEXT NOT NULL DEFAULT 'rtmp://a.rtmp.youtube.com/live2',
@@ -208,12 +206,6 @@ CREATE TABLE IF NOT EXISTS public.streams (
   logs JSONB NOT NULL DEFAULT '[]'::jsonb,
   last_started_at TIMESTAMPTZ,
   last_stopped_at TIMESTAMPTZ,
-  orientation VARCHAR(20) NOT NULL DEFAULT 'horizontal',
-  category VARCHAR(50) NOT NULL DEFAULT 'Entertainment',
-  audience VARCHAR(30) NOT NULL DEFAULT 'not_for_kids',
-  thumbnail_url TEXT,
-  visibility VARCHAR(20) NOT NULL DEFAULT 'public',
-  scheduled_for TIMESTAMPTZ,
   normalized BOOLEAN NOT NULL DEFAULT FALSE,
   normalization_status VARCHAR(20) NOT NULL DEFAULT 'pending',
   normalized_object_key TEXT,
@@ -224,7 +216,8 @@ CREATE TABLE IF NOT EXISTS public.streams (
 
 -- Bring an existing streams table up to the worker persistence contract too.
 ALTER TABLE public.streams
-  ADD COLUMN IF NOT EXISTS description TEXT,
+  ADD COLUMN IF NOT EXISTS video_url TEXT,
+  ADD COLUMN IF NOT EXISTS stream_key TEXT,
   ADD COLUMN IF NOT EXISTS rtmp_server_url TEXT NOT NULL DEFAULT 'rtmp://a.rtmp.youtube.com/live2',
   ADD COLUMN IF NOT EXISTS is_looping BOOLEAN NOT NULL DEFAULT TRUE,
   ADD COLUMN IF NOT EXISTS direct_copy_mode BOOLEAN NOT NULL DEFAULT TRUE,
@@ -246,7 +239,15 @@ ALTER TABLE public.streams
   ADD COLUMN IF NOT EXISTS normalized_object_key TEXT,
   ADD COLUMN IF NOT EXISTS normalization_error TEXT,
   ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+  ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  DROP COLUMN IF EXISTS title,
+  DROP COLUMN IF EXISTS description,
+  DROP COLUMN IF EXISTS category,
+  DROP COLUMN IF EXISTS visibility,
+  DROP COLUMN IF EXISTS scheduled_for,
+  DROP COLUMN IF EXISTS orientation,
+  DROP COLUMN IF EXISTS audience,
+  DROP COLUMN IF EXISTS thumbnail_url;
 
 CREATE INDEX IF NOT EXISTS idx_streams_user_id ON public.streams(user_id);
 CREATE INDEX IF NOT EXISTS idx_streams_status ON public.streams(status);
@@ -313,16 +314,9 @@ CREATE TABLE IF NOT EXISTS public.notifications (
 CREATE INDEX IF NOT EXISTS idx_notifications_user_read ON public.notifications(user_id, is_read);
 
 -- ----------------------------------------------------------------------------
--- 4b. STREAMS TABLE ORIENTATION, CATEGORY, AUDIENCE, THUMBNAIL & VISIBILITY MIGRATION
+-- 4b. Legacy stream metadata was dropped from public.streams; those values are
+-- retained only in the local app catalog and are not needed for RTMP delivery.
 -- ----------------------------------------------------------------------------
-ALTER TABLE IF EXISTS public.streams 
-  ADD COLUMN IF NOT EXISTS orientation VARCHAR(20) DEFAULT 'horizontal' CHECK (orientation IN ('horizontal', 'vertical')),
-  ADD COLUMN IF NOT EXISTS category VARCHAR(50) DEFAULT 'Entertainment',
-  ADD COLUMN IF NOT EXISTS audience VARCHAR(30) DEFAULT 'not_for_kids' CHECK (audience IN ('not_for_kids', 'made_for_kids')),
-  ADD COLUMN IF NOT EXISTS thumbnail_url TEXT,
-  ADD COLUMN IF NOT EXISTS visibility VARCHAR(20) DEFAULT 'public' CHECK (visibility IN ('public', 'unlisted', 'private', 'scheduled')),
-  ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ;
-
 -- ----------------------------------------------------------------------------
 -- 5. MULTI-PLATFORM MULTI-CAST DESTINATIONS TABLE
 -- ----------------------------------------------------------------------------
