@@ -47,6 +47,7 @@ import {
   getSubscriptionTier,
   hasActiveSubscription,
 } from '../services/apiClient';
+import { getYouTubeAccessToken, googleYouTubeSignIn } from '../services/googleAuth';
 
 interface CuratedVideo {
   title: string;
@@ -425,6 +426,10 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
     try {
       let resultStream: StreamRecord;
       const scheduledIso = scheduledFor ? new Date(scheduledFor).toISOString() : undefined;
+      let youtubeAccessToken: string | undefined;
+      if (platform === 'youtube') {
+        youtubeAccessToken = await getYouTubeAccessToken() || (await googleYouTubeSignIn()).accessToken;
+      }
 
       if (editingStream) {
         resultStream = await apiClient.updateStream(editingStream.id, {
@@ -441,6 +446,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
           visibility,
           scheduledFor: visibility === 'scheduled' ? scheduledIso : undefined,
           destinations: validDestinations,
+          youtubeAccessToken,
         });
       } else {
         resultStream = await apiClient.createStream({
@@ -458,6 +464,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
           scheduledFor: visibility === 'scheduled' ? scheduledIso : undefined,
           directCopyMode: true,
           destinations: validDestinations,
+          youtubeAccessToken,
         });
       }
 
@@ -879,8 +886,9 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                   type="text"
                   value={streamUrl}
                   onChange={(e) => setStreamUrl(e.target.value)}
+                  readOnly={platform === 'youtube'}
                   placeholder="rtmp://..."
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs font-mono focus:border-red-500 focus:outline-none transition-colors"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs font-mono focus:border-red-500 focus:outline-none transition-colors read-only:text-slate-400"
                 />
               </div>
 
@@ -888,16 +896,19 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-300 flex items-center space-x-1.5">
-                    <span>Secret Stream Key</span>
-                    <span className="text-red-400">*</span>
+                    <span>{platform === 'youtube' ? 'YouTube Ingest Stream Key' : 'Secret Stream Key'}</span>
+                    {platform === 'custom' && <span className="text-red-400">*</span>}
                   </label>
-                  <span className="text-[11px] text-slate-400">Keep this private</span>
+                  <span className="text-[11px] text-slate-400">
+                    {platform === 'youtube' ? 'Generated securely on save' : 'Keep this private'}
+                  </span>
                 </div>
 
                 <div className="relative">
                   <input
                     type={isKeyVisible ? 'text' : 'password'}
-                    value={streamKey}
+                    value={platform === 'youtube' ? '' : streamKey}
+                    disabled={platform === 'youtube'}
                     onChange={(e) => {
                       const keyValue = e.target.value;
                       setStreamKey(keyValue);
@@ -909,32 +920,33 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                         console.log('Stream key input: length = ' + keyValue.length + ', trimmedLength = ' + keyValue.trim().length);
                       }
                     }}
-                    placeholder="Paste your stream key here"
-                    className="w-full pl-4 pr-11 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs font-mono focus:border-red-500 focus:outline-none transition-colors"
+                    placeholder={platform === 'youtube' ? 'Created by YouTube when you save this broadcast' : 'Paste your stream key here'}
+                    className="w-full pl-4 pr-11 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs font-mono focus:border-red-500 focus:outline-none transition-colors disabled:text-slate-500 disabled:cursor-not-allowed"
                   />
-                  <button
-                    type="button"
-                    onClick={() => setIsKeyVisible(!isKeyVisible)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer transition-colors"
-                    title={isKeyVisible ? 'Hide Stream Key' : 'Show Stream Key'}
-                  >
-                    {isKeyVisible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
+                  {platform === 'custom' && (
+                    <button
+                      type="button"
+                      onClick={() => setIsKeyVisible(!isKeyVisible)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer transition-colors"
+                      title={isKeyVisible ? 'Hide Stream Key' : 'Show Stream Key'}
+                    >
+                      {isKeyVisible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  )}
                 </div>
 
                 <p className="text-[11px] text-slate-400 flex items-center space-x-1 pt-1">
                   <HelpCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   <span>
-                    Get your key from{' '}
-                    <strong className="text-slate-300">
-                      {platform === 'youtube' ? 'YouTube Studio (Live Stream tab)' : 'your streaming provider'}
-                    </strong>.
+                    {platform === 'youtube'
+                      ? 'Google will ask you to authorize YouTube Live access when you save. The broadcast and ingest key are created and bound automatically.'
+                      : <>Get your key from <strong className="text-slate-300">your streaming provider</strong>.</>}
                   </span>
                 </p>
               </div>
 
               {/* Test Connection Button & Status */}
-              <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2">
+              {platform === 'custom' && <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2">
                 <div className="flex items-center justify-between">
                   <div>
                     <h5 className="text-xs font-bold text-white">Test Connection (Optional)</h5>
@@ -976,7 +988,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                     <span>{connectionTestStatus.message}</span>
                   </div>
                 )}
-              </div>
+              </div>}
 
               {/* ================================================================ */}
               {/* Multi-Platform Multi-Casting (Restreaming Engine)               */}

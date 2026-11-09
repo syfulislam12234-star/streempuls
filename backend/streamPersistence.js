@@ -1,9 +1,11 @@
 const STREAM_COLUMNS = [
   'id', 'user_id', 'title', 'description', 'video_url', 'stream_key', 'rtmp_server_url',
+  'category', 'visibility', 'scheduled_for', 'youtube_broadcast_id', 'youtube_live_stream_id',
   'is_looping', 'direct_copy_mode', 'status', 'ffmpeg_pid', 'worker_node_id', 'last_heartbeat',
   'uptime_seconds', 'current_bitrate_kbps', 'fps', 'cpu_usage_pct', 'mem_usage_mb', 'last_error',
   'logs', 'last_started_at', 'last_stopped_at', 'created_at', 'updated_at',
   'normalized', 'normalization_status', 'normalized_object_key', 'normalization_error',
+  'youtube_broadcast_id', 'youtube_live_stream_id',
 ];
 const DESTINATION_PLATFORMS = new Set(['youtube', 'twitch', 'kick', 'custom']);
 
@@ -161,11 +163,13 @@ async function updateExistingStream(database, existing, stream, profileId, chang
   }
 
   const { data: synchronized, error: lookupError } = await database.from('streams')
-    .select('id,user_id,video_url,stream_key,rtmp_server_url,status,last_heartbeat')
+    .select('id,user_id,video_url,stream_key,rtmp_server_url,title,description,category,visibility,scheduled_for,youtube_broadcast_id,youtube_live_stream_id,status,last_heartbeat')
     .eq('id', stream.id)
     .eq('user_id', profileId)
     .maybeSingle();
-  if (lookupError || !synchronized || !sameStream(synchronized, { ...stream, user_id: profileId }, profileId)) {
+  if (lookupError || !synchronized
+    || !sameStream(synchronized, { ...stream, user_id: profileId }, profileId)
+    || changedFields.some((field) => synchronized[field] !== stream[field])) {
     throw databaseFailure(lookupError, 'STREAM_SYNC_FAILED', 'Could not verify the synchronized Supabase stream.');
   }
   return synchronized;
@@ -287,7 +291,7 @@ export async function ensureStreamRecord(database, stream, owner) {
   const databaseStream = { ...stream, user_id: profileId };
   const { data: existing, error: lookupError } = await database
     .from('streams')
-    .select('id,user_id,video_url,stream_key,rtmp_server_url,status,last_heartbeat')
+    .select('id,user_id,video_url,stream_key,rtmp_server_url,title,description,category,visibility,scheduled_for,youtube_broadcast_id,youtube_live_stream_id,status,last_heartbeat')
     .eq('id', stream.id)
     .maybeSingle();
   if (lookupError) {
@@ -300,7 +304,11 @@ export async function ensureStreamRecord(database, stream, owner) {
     if (isFreshlyActive(existing)) {
       throw new StreamPersistenceError('STREAM_ALREADY_ACTIVE', 'The Supabase stream is active and cannot be synchronized while it is running.');
     }
-    const changedFields = ['video_url', 'stream_key', 'rtmp_server_url']
+    const changedFields = [
+      'title', 'description', 'category', 'visibility', 'scheduled_for',
+      'youtube_broadcast_id', 'youtube_live_stream_id',
+      'video_url', 'stream_key', 'rtmp_server_url',
+    ]
       .filter((field) => existing[field] !== databaseStream[field]);
     if (changedFields.length > 0) {
       await updateExistingStream(database, existing, databaseStream, profileId, changedFields);
@@ -320,8 +328,10 @@ export async function ensureStreamRecord(database, stream, owner) {
   let inserted = !insertError;
   if (insertError) {
     const { data: concurrent, error: confirmError } = await database
-      .from('streams').select('id,user_id,video_url,stream_key,rtmp_server_url').eq('id', stream.id).maybeSingle();
-    if (confirmError || !concurrent || !sameStream(concurrent, databaseStream, profileId)) {
+      .from('streams').select('id,user_id,video_url,stream_key,rtmp_server_url,title,description,category,visibility,scheduled_for,youtube_broadcast_id,youtube_live_stream_id').eq('id', stream.id).maybeSingle();
+    const metadataFields = ['title', 'description', 'category', 'visibility', 'scheduled_for', 'youtube_broadcast_id', 'youtube_live_stream_id'];
+    if (confirmError || !concurrent || !sameStream(concurrent, databaseStream, profileId)
+      || metadataFields.some((field) => concurrent[field] !== databaseStream[field])) {
       if (insertError.code === '23503') {
         throw databaseFailure(insertError, 'PROFILE_NOT_FOUND', 'The stream owner profile is missing from Supabase; the stream was not queued.');
       }

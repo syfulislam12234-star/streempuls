@@ -22,6 +22,7 @@ import { createCouponRateLimiter } from './couponRateLimit.js';
 import { getManualPaymentPricingColumns, resolveManualPaymentPricing } from './manualPaymentPricing.js';
 import { registerCouponValidationRoute } from './couponRoute.js';
 import { isPaymentScreenshotPublicUrl, uploadPaymentScreenshot } from './paymentScreenshotStorage.js';
+import { syncYouTubeBroadcast } from './youtubeBroadcasts.js';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
@@ -247,6 +248,15 @@ function normalizeStreamPayload(payload = {}) {
     direct_copy_mode: payload.directCopyMode ?? payload.direct_copy_mode ?? true,
     is_looping: payload.isLooping ?? payload.is_looping ?? true,
   };
+}
+
+function isYouTubeRtmpServerUrl(value) {
+  try {
+    const hostname = new URL(value).hostname.toLowerCase();
+    return hostname === 'youtube.com' || hostname.endsWith('.youtube.com');
+  } catch {
+    return false;
+  }
 }
 
 function normalizeSubscriptionTier(tier) {
@@ -1374,26 +1384,15 @@ app.get('/api/streams', (req, res, next) => {
   }
 });
 
-app.post('/api/streams', (req, res, next) => {
+app.post('/api/streams', async (req, res, next) => {
   try {
-    const payload = normalizeStreamPayload(req.body);
+    let payload = normalizeStreamPayload(req.body);
     if (typeof payload.title !== 'string' || !payload.title.trim()
-      || typeof payload.video_url !== 'string' || !payload.video_url.trim()
-      || typeof payload.stream_key !== 'string' || !payload.stream_key.trim()) {
+      || typeof payload.video_url !== 'string' || !payload.video_url.trim()) {
       return res.status(400).json({
         success: false,
-        error: 'Title, videoUrl, and streamKey are required',
+        error: 'Title and videoUrl are required',
       });
-    }
-
-    try {
-      validateStreamConfiguration({
-        rtmpServerUrl: payload.rtmp_server_url,
-        streamKey: payload.stream_key,
-        destinations: payload.destinations,
-      });
-    } catch (error) {
-      return res.status(400).json({ success: false, error: error.message });
     }
 
     const user = req.streamUser;
@@ -1412,6 +1411,31 @@ app.post('/api/streams', (req, res, next) => {
         success: false,
         error: `Your plan allows up to ${destinationLimit} streaming destination(s).`,
       });
+    }
+
+    if (isYouTubeRtmpServerUrl(payload.rtmp_server_url)) {
+      const youtubeResources = await syncYouTubeBroadcast({
+        accessToken: req.body?.youtubeAccessToken,
+        title: payload.title,
+        description: payload.description,
+        category: payload.category,
+        visibility: payload.visibility,
+        audience: payload.audience,
+        scheduledFor: payload.visibility === 'scheduled' ? payload.scheduled_for : undefined,
+      });
+      payload = { ...payload, ...youtubeResources };
+    }
+    if (typeof payload.stream_key !== 'string' || !payload.stream_key.trim()) {
+      return res.status(400).json({ success: false, error: 'A stream key is required for this destination.' });
+    }
+    try {
+      validateStreamConfiguration({
+        rtmpServerUrl: payload.rtmp_server_url,
+        streamKey: payload.stream_key,
+        destinations: payload.destinations,
+      });
+    } catch (error) {
+      return res.status(400).json({ success: false, error: error.message });
     }
 
     const now = new Date().toISOString();
@@ -1447,14 +1471,28 @@ app.post('/api/streams', (req, res, next) => {
   }
 });
 
-app.put('/api/streams/:id', (req, res, next) => {
+app.put('/api/streams/:id', async (req, res, next) => {
   try {
     const streams = readStreams();
     const authorized = getAuthorizedStream(req.streamUser, streams, req.params.id);
     const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
 
-    const patch = normalizeStreamPayload({ ...streams[index], ...req.body });
+    let patch = normalizeStreamPayload({ ...streams[index], ...req.body });
+    if (isYouTubeRtmpServerUrl(patch.rtmp_server_url)) {
+      const youtubeResources = await syncYouTubeBroadcast({
+        accessToken: req.body?.youtubeAccessToken,
+        title: patch.title,
+        description: patch.description,
+        category: patch.category,
+        visibility: patch.visibility,
+        audience: patch.audience,
+        scheduledFor: patch.visibility === 'scheduled' ? patch.scheduled_for : undefined,
+        broadcastId: streams[index].youtube_broadcast_id,
+        liveStreamId: streams[index].youtube_live_stream_id,
+      });
+      patch = { ...patch, ...youtubeResources };
+    }
     if (req.body?.streamKey !== undefined || req.body?.stream_key !== undefined
       || req.body?.rtmpServerUrl !== undefined || req.body?.rtmp_server_url !== undefined
       || req.body?.destinations !== undefined) {

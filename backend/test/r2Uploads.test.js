@@ -439,7 +439,7 @@ test('direct R2 upload, confirmation, private preview, and per-user asset isolat
     title: 'Immediate upload readiness test',
     videoUrl: multipartConfirmation.asset.url,
     streamKey: 'normalization-test-key',
-    rtmpServerUrl: 'rtmp://a.rtmp.youtube.com/live2',
+    rtmpServerUrl: 'rtmps://ingest.example.test/live',
   }, ownerToken);
   assert.equal(readyStreamResponse.status, 201);
   const readyStream = (await readyStreamResponse.json()).stream;

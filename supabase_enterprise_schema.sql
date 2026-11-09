@@ -214,6 +214,8 @@ CREATE TABLE IF NOT EXISTS public.streams (
   thumbnail_url TEXT,
   visibility VARCHAR(20) NOT NULL DEFAULT 'public',
   scheduled_for TIMESTAMPTZ,
+  youtube_broadcast_id TEXT,
+  youtube_live_stream_id TEXT,
   normalized BOOLEAN NOT NULL DEFAULT FALSE,
   normalization_status VARCHAR(20) NOT NULL DEFAULT 'pending',
   normalized_object_key TEXT,
@@ -317,7 +319,9 @@ ALTER TABLE IF EXISTS public.streams
   ADD COLUMN IF NOT EXISTS audience VARCHAR(30) DEFAULT 'not_for_kids' CHECK (audience IN ('not_for_kids', 'made_for_kids')),
   ADD COLUMN IF NOT EXISTS thumbnail_url TEXT,
   ADD COLUMN IF NOT EXISTS visibility VARCHAR(20) DEFAULT 'public' CHECK (visibility IN ('public', 'unlisted', 'private', 'scheduled')),
-  ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ;
+  ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS youtube_broadcast_id TEXT,
+  ADD COLUMN IF NOT EXISTS youtube_live_stream_id TEXT;
 
 -- ----------------------------------------------------------------------------
 -- 5. MULTI-PLATFORM MULTI-CAST DESTINATIONS TABLE

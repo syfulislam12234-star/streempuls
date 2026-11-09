@@ -351,6 +351,8 @@ export interface StreamRecord {
   audience?: StreamAudience;
   visibility?: StreamVisibility;
   scheduled_for?: string;
+  youtube_broadcast_id?: string;
+  youtube_live_stream_id?: string;
   status: 'idle' | 'starting' | 'live' | 'reconnecting' | 'failed' | 'stopping';
   direct_copy_mode: boolean;
   video_mode?: 'copy' | 'transcode';
@@ -1088,6 +1090,7 @@ export const apiClient = {
     scheduledFor?: string;
     directCopyMode?: boolean;
     isLooping?: boolean;
+    youtubeAccessToken?: string;
   }): Promise<StreamRecord> {
     const res = await fetch('/api/streams', {
       method: 'POST',
@@ -1115,6 +1118,7 @@ export const apiClient = {
     scheduledFor?: string;
     directCopyMode?: boolean;
     isLooping?: boolean;
+    youtubeAccessToken?: string;
   }): Promise<StreamRecord> {
     const res = await fetch(`/api/streams/${id}`, {
       method: 'PUT',

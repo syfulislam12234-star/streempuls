@@ -54,6 +54,7 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
     'couponRateLimit.js',
     'manualPaymentPricing.js',
     'paymentScreenshotStorage.js',
+    'youtubeBroadcasts.js',
   ]);
   assertCopied(backendWorker, [
     'r2ObjectUrl.js',

@@ -29,13 +29,18 @@ export const GMAIL_SCOPES = [
   'https://www.googleapis.com/auth/gmail.settings.basic',
   'https://www.googleapis.com/auth/gmail.settings.sharing',
 ];
+export const YOUTUBE_LIVE_SCOPE = 'https://www.googleapis.com/auth/youtube.force-ssl';
 
 const provider = new GoogleAuthProvider();
 // Request all Workspace Gmail scopes configured for the project
 GMAIL_SCOPES.forEach((scope) => provider.addScope(scope));
+const youtubeProvider = new GoogleAuthProvider();
+youtubeProvider.addScope(YOUTUBE_LIVE_SCOPE);
+youtubeProvider.setCustomParameters({ prompt: 'consent', include_granted_scopes: 'true' });
 
 // In-Memory Token Caching (Never persisted to localStorage/sessionStorage for security)
 let cachedAccessToken: string | null = null;
+let cachedYouTubeAccessToken: string | null = null;
 let isSigningIn = false;
 
 // Initialize auth state listener
@@ -82,7 +87,21 @@ export const getAccessToken = async (): Promise<string | null> => {
   return cachedAccessToken;
 };
 
+/** Request a Google OAuth access token with YouTube Data API write scope. */
+export const googleYouTubeSignIn = async (): Promise<{ user: User; accessToken: string }> => {
+  const result = await signInWithPopup(auth, youtubeProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (!credential?.accessToken) {
+    throw new Error('YouTube authorization did not return an access token.');
+  }
+  cachedYouTubeAccessToken = credential.accessToken;
+  return { user: result.user, accessToken: cachedYouTubeAccessToken };
+};
+
+export const getYouTubeAccessToken = async (): Promise<string | null> => cachedYouTubeAccessToken;
+
 export const googleLogout = async () => {
   await signOut(auth);
   cachedAccessToken = null;
+  cachedYouTubeAccessToken = null;
 };

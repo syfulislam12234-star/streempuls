@@ -23,6 +23,8 @@ const sampleStream = (overrides = {}) => ({
   category: 'Music',
   visibility: 'scheduled',
   scheduled_for: '2030-01-01T00:00:00.000Z',
+  youtube_broadcast_id: 'youtube-broadcast-1',
+  youtube_live_stream_id: 'youtube-live-stream-1',
   destinations: [{
     id: 'client-id-is-not-a-db-column',
     platform: 'custom',
@@ -179,7 +181,9 @@ test('parent insert contains only base streams columns and persists destinations
   const payload = buildStreamInsertPayload(stream);
   assert.equal(Object.hasOwn(payload, 'destinations'), false);
   assert.equal(Object.hasOwn(payload, 'orientation'), false);
-  assert.equal(Object.hasOwn(payload, 'scheduled_for'), false);
+  assert.equal(payload.scheduled_for, stream.scheduled_for);
+  assert.equal(payload.youtube_broadcast_id, 'youtube-broadcast-1');
+  assert.equal(payload.youtube_live_stream_id, 'youtube-live-stream-1');
   assert.equal(Object.hasOwn(payload, 'id'), true);
 
   assert.equal(await ensureStreamRecord(database, stream, sampleOwner(stream)), true);
