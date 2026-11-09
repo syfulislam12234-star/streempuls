@@ -23,6 +23,10 @@ const sampleStream = (overrides = {}) => ({
   category: 'Music',
   visibility: 'scheduled',
   scheduled_for: '2030-01-01T00:00:00.000Z',
+  normalized: true,
+  normalization_status: 'ready',
+  normalized_object_key: 'normalized/user/video.mp4',
+  normalization_error: null,
   destinations: [{
     id: 'client-id-is-not-a-db-column',
     platform: 'custom',
@@ -202,13 +206,49 @@ test('enterprise schema declares every worker stream column and service-role acc
   const schema = fs.readFileSync(new URL('../../supabase_enterprise_schema.sql', import.meta.url), 'utf8');
   const createStreams = schema.match(/CREATE TABLE IF NOT EXISTS public\.streams\s*\(([\s\S]*?)\n\);/i)?.[1];
   assert.ok(createStreams, 'the migration must create public.streams before dependent tables');
+  const alterStreams = schema.match(/ALTER TABLE public\.streams\s+([\s\S]*?);/i)?.[1];
+  assert.ok(alterStreams, 'existing streams tables must have a compatibility migration');
 
   for (const column of Object.keys(buildStreamInsertPayload(sampleStream()))) {
     assert.match(createStreams, new RegExp(`^\\s*${column}\\s`, 'im'), `streams schema must define ${column}`);
   }
+  for (const column of ['normalized', 'normalization_status', 'normalized_object_key', 'normalization_error']) {
+    assert.match(alterStreams, new RegExp(`ADD COLUMN IF NOT EXISTS ${column}\\b`, 'i'), `existing streams tables must upgrade ${column}`);
+  }
+  assert.doesNotMatch(createStreams, /youtube_(?:broadcast_id|live_stream_id)/i, 'new schemas do not store YouTube Data API IDs');
+  assert.doesNotMatch(alterStreams, /youtube_(?:broadcast_id|live_stream_id)/i, 'upgrade queries do not expect YouTube Data API IDs');
   assert.match(schema, /ALTER TABLE public\.streams\s+[\s\S]*ADD COLUMN IF NOT EXISTS ffmpeg_pid/i);
   assert.match(schema, /ALTER TABLE public\.streams ENABLE ROW LEVEL SECURITY/i);
   assert.match(schema, /GRANT ALL ON TABLE public\.streams, public\.stream_destinations TO service_role/i);
+});
+
+test('backend stream queries only select columns declared by the current schema', () => {
+  const schema = fs.readFileSync(new URL('../../supabase_enterprise_schema.sql', import.meta.url), 'utf8');
+  const createStreams = schema.match(/CREATE TABLE IF NOT EXISTS public\.streams\s*\(([\s\S]*?)\n\);/i)?.[1] || '';
+  const schemaColumns = new Set([
+    ...[...createStreams.matchAll(/^\s*([a-z_][a-z\d_]*)\s+/gim)].map((match) => match[1]),
+    ...[...schema.matchAll(/ADD COLUMN IF NOT EXISTS\s+([a-z_][a-z\d_]*)/gim)].map((match) => match[1]),
+  ]);
+  const queryFiles = [
+    '../server.js',
+    '../streamPersistence.js',
+    '../streamStart.js',
+    '../streamOwnership.js',
+    '../worker.js',
+  ];
+  const runtimeSources = queryFiles.map((file) => fs.readFileSync(new URL(file, import.meta.url), 'utf8'));
+
+  assert.doesNotMatch(runtimeSources.join('\n'), /youtube_(?:broadcast_id|live_stream_id)|youtubeAccessToken|youtube_oauth_tokens/i);
+
+  for (const [fileIndex, source] of runtimeSources.entries()) {
+    const streamQueries = source.matchAll(/\.from\(['"]streams['"]\)(?:(?!\.from\(['"])[\s\S]){0,500}?\.select\(['"]([^'"]+)['"]/g);
+    for (const query of streamQueries) {
+      if (query[1] === '*') continue;
+      for (const column of query[1].split(',').map((field) => field.trim())) {
+        assert.ok(schemaColumns.has(column), `${queryFiles[fileIndex]} selects undeclared streams column ${column}`);
+      }
+    }
+  }
 });
 
 test('automatically provisions a conservative default profile for a verified local user', async () => {
