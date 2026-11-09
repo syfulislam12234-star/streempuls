@@ -1,8 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Activity,
-  Cpu,
-  HardDrive,
   Radio,
   Wifi,
   AlertTriangle,
@@ -10,8 +8,8 @@ import {
   X,
   Clock,
   Layers,
-  Sparkles,
-  RefreshCw,
+  ArrowUpRight,
+  Gauge,
 } from 'lucide-react';
 import { apiClient, StreamRecord, StreamTelemetryData } from '../services/apiClient';
 
@@ -33,33 +31,55 @@ export const StreamTelemetryModal: React.FC<StreamTelemetryModalProps> = ({ stre
     destinations_count: (stream.destinations?.length || 0) + 1,
     timestamp: new Date().toISOString(),
   });
-  const [telemetryHistory, setTelemetryHistory] = useState<number[]>([]);
-  const [isLiveConnected, setIsLiveConnected] = useState<boolean>(stream.status === 'live');
+  const [uptimeSeconds, setUptimeSeconds] = useState(stream.uptime_seconds || 0);
+  const [estimatedBytesTransferred, setEstimatedBytesTransferred] = useState(0);
+  const [apiPingMs, setApiPingMs] = useState<number | null>(null);
+  const isTransmittingRef = useRef(stream.status === 'live' || stream.status === 'starting');
+  const transferSampleRef = useRef<{ sampledAt: number | null; bitrateKbps: number; bytes: number }>({
+    sampledAt: null,
+    bitrateKbps: 0,
+    bytes: 0,
+  });
+
+  const applyTelemetry = useCallback((data: StreamTelemetryData) => {
+    const now = performance.now();
+    const sample = transferSampleRef.current;
+    const active = data.health_status !== 'unknown'
+      && (stream.status === 'live' || stream.status === 'starting' || data.bitrate_kbps > 0);
+    if (sample.sampledAt !== null && active) {
+      const elapsedSeconds = Math.max(0, (now - sample.sampledAt) / 1000);
+      const averageKbps = Math.max(0, (sample.bitrateKbps + data.bitrate_kbps) / 2);
+      // FFmpeg reports decimal kbps; multiply across enabled output destinations.
+      sample.bytes += (averageKbps * 1000 / 8) * elapsedSeconds * Math.max(1, data.destinations_count || 1);
+      setEstimatedBytesTransferred(sample.bytes);
+    }
+    sample.sampledAt = now;
+    sample.bitrateKbps = Math.max(0, data.bitrate_kbps || 0);
+    isTransmittingRef.current = data.bitrate_kbps > 0;
+    setUptimeSeconds(data.uptime_seconds);
+    setTelemetry(data);
+  }, [stream.status]);
+
+  const fetchTelemetrySnapshot = useCallback(async () => {
+    const startedAt = performance.now();
+    const data = await apiClient.getStreamTelemetry(stream.id);
+    setApiPingMs(Math.max(0, Math.round(performance.now() - startedAt)));
+    applyTelemetry(data);
+  }, [applyTelemetry, stream.id]);
 
   useEffect(() => {
     // 1. Initial snapshot fetch
-    apiClient.getStreamTelemetry(stream.id).then((data) => {
-      if (data) {
-        setTelemetry(data);
-        setTelemetryHistory((prev) => [...prev.slice(-15), data.bitrate_kbps]);
-      }
-    }).catch(() => {});
+    fetchTelemetrySnapshot().catch(() => {});
 
     // 2. Real-time telemetry feed via SSE / Redis PubSub stream
     const unsubscribe = apiClient.listenToStreamTelemetry(stream.id, (data) => {
-      setTelemetry(data);
-      setIsLiveConnected(true);
-      setTelemetryHistory((prev) => [...prev.slice(-15), data.bitrate_kbps]);
+      applyTelemetry(data);
     });
 
     // 3. Fallback poll every 2.5s
     const pollId = setInterval(async () => {
       try {
-        const snap = await apiClient.getStreamTelemetry(stream.id);
-        if (snap) {
-          setTelemetry(snap);
-          setTelemetryHistory((prev) => [...prev.slice(-15), snap.bitrate_kbps]);
-        }
+        await fetchTelemetrySnapshot();
       } catch (e) {}
     }, 2500);
 
@@ -67,7 +87,14 @@ export const StreamTelemetryModal: React.FC<StreamTelemetryModalProps> = ({ stre
       unsubscribe();
       clearInterval(pollId);
     };
-  }, [stream.id]);
+  }, [applyTelemetry, fetchTelemetrySnapshot, stream.id]);
+
+  useEffect(() => {
+    const timerId = window.setInterval(() => {
+      if (isTransmittingRef.current) setUptimeSeconds((seconds) => seconds + 1);
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, []);
 
   const formatUptime = (seconds: number) => {
     const h = Math.floor(seconds / 3600);
@@ -75,6 +102,16 @@ export const StreamTelemetryModal: React.FC<StreamTelemetryModalProps> = ({ stre
     const s = Math.floor(seconds % 60);
     return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
+
+  const formatTransferred = (bytes: number) => {
+    if (bytes >= 1024 ** 3) return `${(bytes / (1024 ** 3)).toFixed(2)} GB`;
+    if (bytes >= 1024 ** 2) return `${(bytes / (1024 ** 2)).toFixed(1)} MB`;
+    return `${(bytes / 1024).toFixed(0)} KB`;
+  };
+
+  const pingColor = apiPingMs === null
+    ? 'text-slate-400'
+    : apiPingMs < 100 ? 'text-emerald-400' : apiPingMs < 250 ? 'text-amber-400' : 'text-red-400';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4 animate-in fade-in duration-200">
@@ -158,90 +195,37 @@ export const StreamTelemetryModal: React.FC<StreamTelemetryModalProps> = ({ stre
             <div className={`text-lg font-extrabold capitalize ${telemetry.health_status === 'good' || telemetry.health_status === 'excellent' ? 'text-emerald-400' : 'text-amber-400'}`}>
               {telemetry.health_status}
             </div>
-            <div className="text-[10px] text-slate-400">Uptime: {formatUptime(telemetry.uptime_seconds)}</div>
+            <div className="text-[10px] text-slate-400">Worker-reported active time</div>
           </div>
         </div>
 
-        {/* Worker Node Telemetry & Direct Copy CPU/RAM Watchdog */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {/* API-free operational metrics: client-side uptime, estimated egress, and app API ping. */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-2">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
-              <span className="flex items-center space-x-1.5">
-                <Cpu className="w-4 h-4 text-purple-400" />
-                <span>FFmpeg Process CPU</span>
-              </span>
-              <span className="text-purple-400 font-mono font-bold">
-                {telemetry.cpu_usage_pct === null ? 'N/A' : `${telemetry.cpu_usage_pct.toFixed(2)}%`}
-              </span>
+              <span className="flex items-center space-x-1.5"><Clock className="w-4 h-4 text-emerald-400" /><span>Live Uptime</span></span>
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             </div>
-            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-              <div
-                className="bg-purple-500 h-full rounded-full transition-all duration-500"
-                style={{ width: `${Math.min(100, (telemetry.cpu_usage_pct || 0) * 15)}%` }}
-              />
-            </div>
-            <p className="text-[11px] text-slate-400">
-              Mode: {telemetry.video_mode || 'not reported'}{telemetry.transcode_reason ? ` (${telemetry.transcode_reason})` : ''}. CPU is sampled from the FFmpeg process when available.
-            </p>
+            <div className="text-2xl font-extrabold font-mono text-white">{formatUptime(uptimeSeconds)}</div>
+            <p className="text-[11px] text-slate-400">Elapsed time reported by the streaming worker.</p>
           </div>
 
           <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-2">
             <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
-              <span className="flex items-center space-x-1.5">
-                <HardDrive className="w-4 h-4 text-cyan-400" />
-                <span>FFmpeg Process RAM</span>
-              </span>
-              <span className="text-cyan-400 font-mono font-bold">
-                {telemetry.mem_usage_mb === null ? 'N/A' : `${telemetry.mem_usage_mb.toFixed(1)} MB`}
-              </span>
+              <span className="flex items-center space-x-1.5"><ArrowUpRight className="w-4 h-4 text-blue-400" /><span>Data Transferred</span></span>
+              <span className="text-[10px] text-slate-500">EST.</span>
             </div>
-            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-              <div
-                className="bg-cyan-500 h-full rounded-full transition-all duration-500"
-                style={{ width: `${Math.min(100, ((telemetry.mem_usage_mb || 0) / 500) * 100)}%` }}
-              />
-            </div>
-            <p className="text-[11px] text-slate-400">
-              Bounded isolated process footprint inside Docker worker container.
-            </p>
+            <div className="text-2xl font-extrabold font-mono text-white">{formatTransferred(estimatedBytesTransferred)}</div>
+            <p className="text-[11px] text-slate-400">Estimated outbound traffic from bitrate × active destinations while this panel is open.</p>
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-3">
-            <span className="block text-slate-400">FFmpeg speed</span>
-            <span className="font-mono font-bold text-white">{telemetry.speed || 'Waiting for progress'}</span>
-          </div>
-          <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-3">
-            <span className="block text-slate-400">Output delay vs wall clock</span>
-            <span className="font-mono font-bold text-white">
-              {telemetry.playback_delay_seconds == null ? 'N/A' : `${telemetry.playback_delay_seconds.toFixed(2)} s`}
-            </span>
-          </div>
-          <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-3">
-            <span className="block text-slate-400">Local video cache</span>
-            <span className="font-mono font-bold text-white capitalize">
-              {telemetry.cache_status || 'not applicable'}
-              {telemetry.cache_status === 'downloading' && telemetry.cache_progress_pct != null
-                ? ` · ${telemetry.cache_progress_pct.toFixed(0)}%`
-                : ''}
-            </span>
-            {telemetry.cache_fallback_reason ? (
-              <span className="block text-slate-400">Fallback: {telemetry.cache_fallback_reason}</span>
-            ) : null}
-            {telemetry.input_download_mbps != null && telemetry.cache_status === 'downloading' ? (
-              <span className="block text-slate-400">{telemetry.input_download_mbps.toFixed(2)} Mbps</span>
-            ) : null}
-            {telemetry.cached_video_codec ? (
-              <span className="block text-slate-400">
-                {telemetry.cached_video_codec} · {telemetry.cached_video_width}×{telemetry.cached_video_height}
-              </span>
-            ) : null}
-            {telemetry.cache_disk_available_bytes != null ? (
-              <span className="block text-slate-400">
-                Disk free: {(telemetry.cache_disk_available_bytes / (1024 ** 3)).toFixed(1)} GiB
-              </span>
-            ) : null}
+          <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-2">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
+              <span className="flex items-center space-x-1.5"><Gauge className={`w-4 h-4 ${pingColor}`} /><span>API Ping</span></span>
+              <span className={`text-[10px] font-bold ${pingColor}`}>{apiPingMs === null ? 'CHECKING' : apiPingMs < 100 ? 'FAST' : apiPingMs < 250 ? 'OK' : 'SLOW'}</span>
+            </div>
+            <div className={`text-2xl font-extrabold font-mono ${pingColor}`}>{apiPingMs === null ? '—' : `${apiPingMs} ms`}</div>
+            <p className="text-[11px] text-slate-400">Round-trip time to StreamPulse telemetry API; not a YouTube measurement.</p>
           </div>
         </div>
 
