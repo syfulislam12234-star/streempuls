@@ -72,21 +72,6 @@ CREATE INDEX IF NOT EXISTS idx_profiles_ref_code ON public.profiles(referral_cod
 CREATE INDEX IF NOT EXISTS idx_profiles_sub_status ON public.profiles(subscription_status);
 CREATE INDEX IF NOT EXISTS idx_profiles_expires_at ON public.profiles(expires_at);
 
--- YouTube OAuth credentials are only accessed by the trusted backend service.
--- Never expose refresh tokens to browser roles or include them in profile APIs.
-CREATE TABLE IF NOT EXISTS public.youtube_oauth_tokens (
-  user_id TEXT PRIMARY KEY REFERENCES public.profiles(id) ON DELETE CASCADE,
-  access_token TEXT NOT NULL,
-  refresh_token TEXT NOT NULL,
-  token_type TEXT NOT NULL DEFAULT 'Bearer',
-  scope TEXT NOT NULL,
-  expires_at TIMESTAMPTZ,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-ALTER TABLE public.youtube_oauth_tokens ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.youtube_oauth_tokens FROM PUBLIC, anon, authenticated;
-GRANT ALL ON public.youtube_oauth_tokens TO service_role;
-
 -- ----------------------------------------------------------------------------
 -- 1b. LEGACY USERS TABLE
 -- Retained for compatibility with existing installs; auth now reads/writes
@@ -229,8 +214,6 @@ CREATE TABLE IF NOT EXISTS public.streams (
   thumbnail_url TEXT,
   visibility VARCHAR(20) NOT NULL DEFAULT 'public',
   scheduled_for TIMESTAMPTZ,
-  youtube_broadcast_id TEXT,
-  youtube_live_stream_id TEXT,
   normalized BOOLEAN NOT NULL DEFAULT FALSE,
   normalization_status VARCHAR(20) NOT NULL DEFAULT 'pending',
   normalized_object_key TEXT,
@@ -334,9 +317,7 @@ ALTER TABLE IF EXISTS public.streams
   ADD COLUMN IF NOT EXISTS audience VARCHAR(30) DEFAULT 'not_for_kids' CHECK (audience IN ('not_for_kids', 'made_for_kids')),
   ADD COLUMN IF NOT EXISTS thumbnail_url TEXT,
   ADD COLUMN IF NOT EXISTS visibility VARCHAR(20) DEFAULT 'public' CHECK (visibility IN ('public', 'unlisted', 'private', 'scheduled')),
-  ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ,
-  ADD COLUMN IF NOT EXISTS youtube_broadcast_id TEXT,
-  ADD COLUMN IF NOT EXISTS youtube_live_stream_id TEXT;
+  ADD COLUMN IF NOT EXISTS scheduled_for TIMESTAMPTZ;
 
 -- ----------------------------------------------------------------------------
 -- 5. MULTI-PLATFORM MULTI-CAST DESTINATIONS TABLE

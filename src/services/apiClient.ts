@@ -351,8 +351,6 @@ export interface StreamRecord {
   audience?: StreamAudience;
   visibility?: StreamVisibility;
   scheduled_for?: string;
-  youtube_broadcast_id?: string;
-  youtube_live_stream_id?: string;
   status: 'idle' | 'starting' | 'live' | 'reconnecting' | 'failed' | 'stopping';
   direct_copy_mode: boolean;
   video_mode?: 'copy' | 'transcode';
@@ -1092,7 +1090,6 @@ export const apiClient = {
     scheduledFor?: string;
     directCopyMode?: boolean;
     isLooping?: boolean;
-    youtubeAccessToken?: string;
   }): Promise<StreamRecord> {
     const res = await fetch('/api/streams', {
       method: 'POST',
@@ -1120,7 +1117,6 @@ export const apiClient = {
     scheduledFor?: string;
     directCopyMode?: boolean;
     isLooping?: boolean;
-    youtubeAccessToken?: string;
   }): Promise<StreamRecord> {
     const res = await fetch(`/api/streams/${id}`, {
       method: 'PUT',
@@ -1130,20 +1126,6 @@ export const apiClient = {
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Failed to update stream');
     return data.stream;
-  },
-
-  /** Exchange the Google authorization code and persist YouTube tokens server-side. */
-  async connectYouTubeOAuth(code: string): Promise<{ success: boolean; message: string; accessToken: string }> {
-    const res = await fetch('/api/auth/youtube/connect', {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ code }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success || typeof data.accessToken !== 'string') {
-      throw new Error(data.error || 'Failed to reconnect YouTube.');
-    }
-    return data;
   },
 
   // 4. Delete stream

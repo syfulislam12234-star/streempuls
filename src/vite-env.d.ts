@@ -10,10 +10,7 @@ interface ImportMetaEnv {
   readonly VITE_FIREBASE_APP_ID?: string;
   readonly VITE_FIREBASE_MEASUREMENT_ID?: string;
   readonly VITE_FIREBASE_FIRESTORE_DATABASE_ID?: string;
-  readonly VITE_FIREBASE_OAUTH_CLIENT_ID?: string;
   readonly VITE_FIREBASE_RECAPTCHA_SITE_KEY?: string;
-  /** Backward-compatible alias used by older deployments. */
-  readonly VITE_GOOGLE_OAUTH_CLIENT_ID?: string;
   readonly VITE_SUPABASE_URL?: string;
   readonly VITE_SUPABASE_ANON_KEY?: string;
   readonly VITE_SUPABASE_PUBLISHABLE_KEY?: string;

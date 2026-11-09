@@ -22,8 +22,6 @@ import { createCouponRateLimiter } from './couponRateLimit.js';
 import { getManualPaymentPricingColumns, resolveManualPaymentPricing } from './manualPaymentPricing.js';
 import { registerCouponValidationRoute } from './couponRoute.js';
 import { isPaymentScreenshotPublicUrl, uploadPaymentScreenshot } from './paymentScreenshotStorage.js';
-import { syncYouTubeBroadcast } from './youtubeBroadcasts.js';
-import { exchangeYouTubeAuthorizationCode, persistYouTubeOAuthTokens } from './youtubeOAuth.js';
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
@@ -249,15 +247,6 @@ function normalizeStreamPayload(payload = {}) {
     direct_copy_mode: payload.directCopyMode ?? payload.direct_copy_mode ?? true,
     is_looping: payload.isLooping ?? payload.is_looping ?? true,
   };
-}
-
-function isYouTubeRtmpServerUrl(value) {
-  try {
-    const hostname = new URL(value).hostname.toLowerCase();
-    return hostname === 'youtube.com' || hostname.endsWith('.youtube.com');
-  } catch {
-    return false;
-  }
 }
 
 function normalizeSubscriptionTier(tier) {
@@ -1414,18 +1403,6 @@ app.post('/api/streams', async (req, res, next) => {
       });
     }
 
-    if (isYouTubeRtmpServerUrl(payload.rtmp_server_url)) {
-      const youtubeResources = await syncYouTubeBroadcast({
-        accessToken: req.body?.youtubeAccessToken,
-        title: payload.title,
-        description: payload.description,
-        category: payload.category,
-        visibility: payload.visibility,
-        audience: payload.audience,
-        scheduledFor: payload.visibility === 'scheduled' ? payload.scheduled_for : undefined,
-      });
-      payload = { ...payload, ...youtubeResources };
-    }
     if (typeof payload.stream_key !== 'string' || !payload.stream_key.trim()) {
       return res.status(400).json({ success: false, error: 'A stream key is required for this destination.' });
     }
@@ -1479,21 +1456,7 @@ app.put('/api/streams/:id', async (req, res, next) => {
     const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
 
-    let patch = normalizeStreamPayload({ ...streams[index], ...req.body });
-    if (isYouTubeRtmpServerUrl(patch.rtmp_server_url)) {
-      const youtubeResources = await syncYouTubeBroadcast({
-        accessToken: req.body?.youtubeAccessToken,
-        title: patch.title,
-        description: patch.description,
-        category: patch.category,
-        visibility: patch.visibility,
-        audience: patch.audience,
-        scheduledFor: patch.visibility === 'scheduled' ? patch.scheduled_for : undefined,
-        broadcastId: streams[index].youtube_broadcast_id,
-        liveStreamId: streams[index].youtube_live_stream_id,
-      });
-      patch = { ...patch, ...youtubeResources };
-    }
+    const patch = normalizeStreamPayload({ ...streams[index], ...req.body });
     if (req.body?.streamKey !== undefined || req.body?.stream_key !== undefined
       || req.body?.rtmpServerUrl !== undefined || req.body?.rtmp_server_url !== undefined
       || req.body?.destinations !== undefined) {
@@ -2019,36 +1982,6 @@ try {
 } catch (err) {
   console.warn('[Boot] Failed to reset stuck streams:', err?.message || err);
 }
-
-/** Exchange an offline Google authorization code and store credentials privately in Supabase. */
-app.post('/api/auth/youtube/connect', requireStreamAuthentication, async (req, res, next) => {
-  try {
-    if (!SUPABASE_ADMIN_CONFIGURED) {
-      return res.status(503).json({ success: false, error: 'Supabase token storage is not configured.' });
-    }
-    const tokenResponse = await exchangeYouTubeAuthorizationCode({
-      code: req.body?.code,
-      clientId: process.env.GOOGLE_OAUTH_CLIENT_ID,
-      clientSecret: process.env.GOOGLE_OAUTH_CLIENT_SECRET,
-    });
-    const grantedScopes = String(tokenResponse.scope || '').split(/\s+/).filter(Boolean);
-    if (grantedScopes.length && !grantedScopes.includes('https://www.googleapis.com/auth/youtube.force-ssl')) {
-      return res.status(403).json({ success: false, error: 'Google did not grant the required YouTube permissions.' });
-    }
-    const saved = await persistYouTubeOAuthTokens({
-      database: supabase,
-      userId: req.streamUser.id,
-      tokenResponse,
-    });
-    return res.status(200).json({
-      success: true,
-      message: 'YouTube account reconnected. Metadata sync is ready.',
-      accessToken: saved.accessToken,
-    });
-  } catch (error) {
-    return next(error);
-  }
-});
 
 apiServer.listen(PORT, () => {
   console.log(`[API] Express server listening on port ${PORT}`);

@@ -23,7 +23,7 @@ RUN npm ci --omit=dev --no-audit --no-fund
 # --------------------------------------------------------------------------
 # Application layer — backend source files only (no frontend/src, no dist)
 # --------------------------------------------------------------------------
-COPY server.js planCatalog.js r2Config.js queue.js supabase.js storage.js streamDestinations.js streamAccess.js streamPersistence.js streamStart.js redisLease.js couponRoute.js couponValidation.js couponRateLimit.js manualPaymentPricing.js paymentScreenshotStorage.js youtubeBroadcasts.js youtubeOAuth.js ./
+COPY server.js planCatalog.js r2Config.js queue.js supabase.js storage.js streamDestinations.js streamAccess.js streamPersistence.js streamStart.js redisLease.js couponRoute.js couponValidation.js couponRateLimit.js manualPaymentPricing.js paymentScreenshotStorage.js ./
 
 ENV UPLOADS_DIR=/app/uploads
 

@@ -10,7 +10,6 @@ interface LegacyFirebaseConfig {
   appId?: string;
   measurementId?: string;
   firestoreDatabaseId?: string;
-  oAuthClientId?: string;
   recaptchaSiteKey?: string;
 }
 
@@ -36,11 +35,6 @@ export const firebaseConfig: FirebaseOptions = {
 export const firebaseFirestoreDatabaseId = configuredValue(
   env.VITE_FIREBASE_FIRESTORE_DATABASE_ID,
   legacy.firestoreDatabaseId,
-);
-
-export const firebaseOAuthClientId = configuredValue(
-  env.VITE_FIREBASE_OAUTH_CLIENT_ID || env.VITE_GOOGLE_OAUTH_CLIENT_ID,
-  legacy.oAuthClientId,
 );
 
 export const firebaseRecaptchaSiteKey = configuredValue(
