@@ -506,14 +506,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
               maxFileBytes,
               minFreeBytes,
               signal: streamStartController.signal,
-              verify: async (source) => {
-                try {
-                  return await probeFfmpegVideoMetadata(source);
-                } catch (error) {
-                  console.warn('[Video Cache] Metadata verification unavailable; allowing plan-limit check to fail open:', error?.message || error);
-                  return { codecName: 'unknown', width: 0, height: 0 };
-                }
-              },
+              verify: probeFfmpegVideoMetadata,
               onProgress: (receivedBytes, totalBytes) => {
                 const now = Date.now();
                 if (now - lastProgressAt < 1000) return;
