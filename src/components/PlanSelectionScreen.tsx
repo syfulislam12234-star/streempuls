@@ -175,7 +175,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
                 Partner Referral Discount Activated: <span className="font-mono text-amber-400 bg-amber-950/80 px-2 py-0.5 rounded-lg border border-amber-500/30">{urlReferralCode}</span>
               </p>
               <p className="text-slate-300 text-[11px] mt-0.5">
-                Up to 15% discount will be applied automatically to your Creator Pro or Ultra plan at checkout.
+                Fixed 100 BDT off Basic or 150 BDT off Pro at checkout. Business is not eligible for coupon discounts.
               </p>
             </div>
           </div>

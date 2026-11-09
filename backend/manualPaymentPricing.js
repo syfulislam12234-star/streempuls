@@ -1,6 +1,8 @@
 import { getTierConfig } from './planCatalog.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 
+const FIXED_COUPON_DISCOUNTS = Object.freeze({ basic: 100, pro: 150 });
+
 /** Resolve all manual-payment amounts from server-owned plan and coupon data. */
 export async function resolveManualPaymentPricing({ planTier, couponCode, buyerUserId }, {
   getTierConfigForPurchase = getTierConfig,
@@ -13,7 +15,7 @@ export async function resolveManualPaymentPricing({ planTier, couponCode, buyerU
 
   let discountBdt = 0;
   let normalizedCode = null;
-  if (couponCode !== undefined) {
+  if (planTier !== 'business' && couponCode !== undefined) {
     const coupon = await validateCoupon({
       code: couponCode,
       planTier,
@@ -21,15 +23,29 @@ export async function resolveManualPaymentPricing({ planTier, couponCode, buyerU
       basePrice,
     });
     if (!coupon.ok) return coupon;
-    discountBdt = Math.min(basePrice, coupon.discountBdt);
-    normalizedCode = coupon.code;
+    discountBdt = Math.min(basePrice, FIXED_COUPON_DISCOUNTS[planTier]);
+    normalizedCode = String(coupon.code).trim().toUpperCase();
   }
 
   return {
     ok: true,
     basePrice,
+    originalPrice: basePrice,
     discountBdt,
+    discountAmount: discountBdt,
     amountBdt: Math.max(0, basePrice - discountBdt),
+    paidAmount: Math.max(0, basePrice - discountBdt),
     couponCode: normalizedCode,
+  };
+}
+
+export function getManualPaymentPricingColumns(pricing) {
+  return {
+    amount_bdt: pricing.amountBdt,
+    paid_amount: pricing.paidAmount,
+    original_price: pricing.originalPrice,
+    discount_bdt: pricing.discountBdt,
+    discount_amount: pricing.discountAmount,
+    coupon_code: pricing.couponCode,
   };
 }

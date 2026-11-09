@@ -520,6 +520,9 @@ CREATE TABLE IF NOT EXISTS public.payments (
   status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
   rejection_reason TEXT,
   coupon_code VARCHAR(50),
+  original_price INTEGER,
+  discount_amount INTEGER NOT NULL DEFAULT 0,
+  paid_amount INTEGER,
   discount_bdt INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -532,6 +535,10 @@ CREATE INDEX IF NOT EXISTS idx_payments_status_created ON public.payments(status
 CREATE INDEX IF NOT EXISTS idx_payments_trx_id ON public.payments(trx_id);
 
 ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.payments
+  ADD COLUMN IF NOT EXISTS original_price INTEGER,
+  ADD COLUMN IF NOT EXISTS discount_amount INTEGER NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS paid_amount INTEGER;
 REVOKE ALL ON TABLE public.payments FROM anon, authenticated;
 GRANT ALL ON TABLE public.payments TO service_role;
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { validateCouponForPurchase } from '../couponValidation.js';
-import { resolveManualPaymentPricing } from '../manualPaymentPricing.js';
+import { getManualPaymentPricingColumns, resolveManualPaymentPricing } from '../manualPaymentPricing.js';
 
 class FakeQuery {
   constructor(database, table) {
@@ -41,7 +41,7 @@ function couponDatabase(overrides = {}) {
   }, { creator_promo_codes: missingCreatorTable });
 }
 
-test('manual payment pricing ignores client amounts and computes coupon discount from server plan price', async () => {
+test('manual payment pricing ignores client amounts and applies the fixed Basic coupon discount', async () => {
   let validationArgs;
   const pricing = await resolveManualPaymentPricing({
     planTier: 'basic',
@@ -66,10 +66,79 @@ test('manual payment pricing ignores client amounts and computes coupon discount
   assert.deepEqual(pricing, {
     ok: true,
     basePrice: 1200,
-    discountBdt: 240,
-    amountBdt: 960,
+    originalPrice: 1200,
+    discountBdt: 100,
+    discountAmount: 100,
+    amountBdt: 1100,
+    paidAmount: 1100,
     couponCode: 'SAVE20',
   });
+  assert.deepEqual(getManualPaymentPricingColumns(pricing), {
+    amount_bdt: 1100,
+    paid_amount: 1100,
+    original_price: 1200,
+    discount_bdt: 100,
+    discount_amount: 100,
+    coupon_code: 'SAVE20',
+  });
+});
+
+test('Pro coupons always discount a fixed 150 BDT regardless of coupon percentage', async () => {
+  const pricing = await resolveManualPaymentPricing({
+    planTier: 'pro',
+    couponCode: 'SAVE20',
+    buyerUserId: 'buyer-1',
+  }, {
+    getTierConfigForPurchase: () => ({ price_bdt: 4000 }),
+    validateCoupon: (args) => validateCouponForPurchase(args, { database: couponDatabase() }),
+  });
+
+  assert.deepEqual(pricing, {
+    ok: true,
+    basePrice: 4000,
+    originalPrice: 4000,
+    discountBdt: 150,
+    discountAmount: 150,
+    amountBdt: 3850,
+    paidAmount: 3850,
+    couponCode: 'SAVE20',
+  });
+});
+
+test('Business ignores supplied coupons and cannot receive any discount', async () => {
+  let validationCalls = 0;
+  const pricing = await resolveManualPaymentPricing({
+    planTier: 'business',
+    couponCode: 'SAVE20',
+    amountBdt: 1,
+    discountBdt: 7999,
+  }, {
+    getTierConfigForPurchase: () => ({ price_bdt: 8000 }),
+    validateCoupon: async () => { validationCalls++; throw new Error('Business coupons must not be validated.'); },
+  });
+
+  assert.equal(validationCalls, 0);
+  assert.deepEqual(pricing, {
+    ok: true,
+    basePrice: 8000,
+    originalPrice: 8000,
+    discountBdt: 0,
+    discountAmount: 0,
+    amountBdt: 8000,
+    paidAmount: 8000,
+    couponCode: null,
+  });
+});
+
+test('coupon validation yields the same flat discount for Basic and Pro', async () => {
+  const basic = await validateCouponForPurchase({ code: 'SAVE20', planTier: 'basic', basePrice: 1200 }, { database: couponDatabase() });
+  const pro = await validateCouponForPurchase({ code: 'SAVE20', planTier: 'pro', basePrice: 4000 }, { database: couponDatabase() });
+  const business = await validateCouponForPurchase({ code: 'SAVE20', planTier: 'business', basePrice: 8000 }, { database: couponDatabase() });
+
+  assert.equal(basic.discountBdt, 100);
+  assert.equal(pro.discountBdt, 150);
+  assert.equal(Object.hasOwn(basic, 'discountPercent'), false);
+  assert.equal(business.ok, false);
 });
 
 test('manual payment pricing rejects invalid coupons without accepting client amounts', async () => {

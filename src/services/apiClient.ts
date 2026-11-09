@@ -223,7 +223,6 @@ export interface ApplyPromoCodeResult {
   success: boolean;
   valid: boolean;
   code: string;
-  discountPercent: number;
   discountBdt: number;
   originalPriceBdt: number;
   finalPriceBdt: number;
@@ -284,6 +283,9 @@ export interface ManualPaymentSubmission {
   userId: string;
   planTier: 'basic' | 'pro' | 'business';
   amountBdt: number;
+  originalPriceBdt?: number;
+  discountAmountBdt?: number;
+  paidAmountBdt?: number;
   paymentMethod: 'bkash' | 'nagad' | 'rocket';
   accountNumber?: string;
   senderPhone?: string;
@@ -300,6 +302,9 @@ export interface PaymentRequest {
   user_name?: string;
   plan_tier: SubscriptionTier;
   amount_bdt: number;
+  original_price?: number;
+  discount_amount?: number;
+  paid_amount?: number;
   payment_method: 'bkash' | 'nagad' | 'rocket';
   account_number: string;
   sender_phone?: string;

@@ -19,7 +19,6 @@ import {
   ArrowRight,
   Tag,
   Gift,
-  Percent,
 } from 'lucide-react';
 import { apiClient, DEFAULT_PLAN_CATALOG, UserProfile, SubscriptionTier, PaymentRequest, ApplyPromoCodeResult } from '../services/apiClient';
 import { useRealtimeSync, useConfigInvalidation } from '../context/RealtimeSyncContext';
@@ -69,10 +68,18 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const basePriceBdt = priceBdt ?? DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier)?.price_bdt ?? 0;
-  const discountBdt = appliedPromo ? Math.min(appliedPromo.discountBdt, basePriceBdt) : 0;
+  const fixedCouponDiscountBdt = planTier === 'basic' ? 100 : planTier === 'pro' ? 150 : 0;
+  const discountBdt = appliedPromo && planTier !== 'business' ? Math.min(fixedCouponDiscountBdt, basePriceBdt) : 0;
   const finalAmountToPay = Math.max(0, basePriceBdt - discountBdt);
 
   const handleApplyPromo = async (codeOverride?: string) => {
+    if (planTier === 'business') {
+      setAppliedPromo(null);
+      setPromoCodeInput('');
+      setPromoError(null);
+      setPromoSuccessMsg(null);
+      return;
+    }
     const rawCode = codeOverride !== undefined ? codeOverride : promoCodeInput;
     const code = rawCode.trim().toUpperCase();
     if (!code) {
@@ -90,12 +97,9 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
       });
       if (result.valid) {
         setAppliedPromo(result);
-        setPromoCodeInput(result.code);
-        setPromoSuccessMsg(
-          result.creatorName
-            ? `Code applied! Saved ${result.discountBdt} BDT (${result.discountPercent}% off from creator ${result.creatorName})`
-            : `Code applied! Saved ${result.discountBdt} BDT (${result.discountPercent}% off)`
-        );
+        const canonicalCode = result.code.trim().toUpperCase();
+        setPromoCodeInput(canonicalCode);
+        setPromoSuccessMsg(`Code applied! Saved ${Math.min(fixedCouponDiscountBdt, basePriceBdt)} BDT`);
       } else {
         setAppliedPromo(null);
         setPromoError(result.message || 'Promo code is invalid or expired.');
@@ -121,6 +125,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
       const urlParams = new URLSearchParams(window.location.search);
       const refCode = urlParams.get('ref') || urlParams.get('promo') || urlParams.get('coupon');
       if (refCode && !appliedPromo) {
+        if (planTier === 'business') return;
         setPromoCodeInput(refCode.toUpperCase());
         handleApplyPromo(refCode.toUpperCase());
       }
@@ -240,12 +245,15 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
         userId: currentUser.id,
         planTier: planTier as any,
         amountBdt: finalAmountToPay,
+        originalPriceBdt: basePriceBdt,
+        discountAmountBdt: discountBdt,
+        paidAmountBdt: finalAmountToPay,
         paymentMethod,
         accountNumber: currentAccountNumber,
         senderPhone: senderPhone.trim() || undefined,
         screenshotUrl: uploadedScreenshotUrl,
-        couponCode: appliedPromo?.code,
-        discountBdt: discountBdt > 0 ? discountBdt : undefined,
+        couponCode: planTier === 'business' ? undefined : appliedPromo?.code.trim().toUpperCase(),
+        discountBdt,
       });
 
       setSubmittedPayment(res.paymentRequest);
@@ -433,12 +441,12 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                 <span className="font-mono">{basePriceBdt.toLocaleString()} BDT</span>
               </div>
 
-              {appliedPromo && (
+              {appliedPromo && planTier !== 'business' && (
                 <div className="flex justify-between items-center text-emerald-400 bg-emerald-950/40 border border-emerald-500/30 px-3 py-2 rounded-xl text-xs">
                   <div className="flex items-center space-x-1.5 min-w-0">
                     <Tag className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
                     <span className="font-mono font-bold">{appliedPromo.code}</span>
-                    <span className="text-emerald-300/80">({appliedPromo.discountPercent}% OFF)</span>
+                    <span className="text-emerald-300/80">(Saved {discountBdt} BDT)</span>
                   </div>
                   <div className="flex items-center space-x-2 shrink-0">
                     <span className="font-mono font-bold">-{discountBdt.toLocaleString()} BDT</span>
@@ -455,7 +463,11 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
               )}
 
               {/* Promo Code Input Block */}
-              {!appliedPromo ? (
+              {planTier === 'business' ? (
+                <p className="pt-2 border-t border-slate-800/80 text-[11px] text-slate-400">
+                  Coupons and discounts are not available for the Business plan.
+                </p>
+              ) : !appliedPromo ? (
                 <div className="pt-2 border-t border-slate-800/80 space-y-2">
                   <div className="flex items-center justify-between">
                     <label className="text-[11px] font-semibold text-slate-300 flex items-center space-x-1.5">
@@ -468,6 +480,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                       <input
                         type="text"
                         value={promoCodeInput}
+                        disabled={isApplyingPromo}
                         onChange={(e) => {
                           setPromoCodeInput(e.target.value.toUpperCase());
                           if (promoError) setPromoError(null);

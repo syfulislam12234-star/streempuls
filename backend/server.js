@@ -19,7 +19,7 @@ import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
-import { resolveManualPaymentPricing } from './manualPaymentPricing.js';
+import { getManualPaymentPricingColumns, resolveManualPaymentPricing } from './manualPaymentPricing.js';
 import { registerCouponValidationRoute } from './couponRoute.js';
 
 const app = express();
@@ -484,15 +484,13 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
       user_email: profile.email,
       user_name: profile.full_name || profile.email?.split('@')[0] || null,
       plan_tier: planTier,
-      amount_bdt: pricing.amountBdt,
+      ...getManualPaymentPricingColumns(pricing),
       payment_method: paymentMethod,
       account_number: accountNumber.trim(),
       sender_phone: typeof senderPhone === 'string' && senderPhone.trim() ? senderPhone.trim() : null,
       trx_id: transactionId,
       screenshot_url: typeof screenshotUrl === 'string' && screenshotUrl.trim() ? screenshotUrl.trim() : null,
       status: 'pending',
-      coupon_code: pricing.couponCode,
-      discount_bdt: pricing.discountBdt,
       created_at: now,
       updated_at: now,
     };
@@ -1046,16 +1044,15 @@ registerCouponValidationRoute(app, {
         success: true,
         valid: true,
         code: result.code,
-        discountType: result.discountType,
-        discountValue: result.discountValue,
-        discountPercent: result.discountPercent,
+        discountType: 'fixed_bdt',
+        discountValue: result.discountBdt,
         discountBdt: result.discountBdt,
         originalPriceBdt: basePrice,
         finalPriceBdt: Math.max(0, basePrice - result.discountBdt),
         creatorId: result.creatorId,
         creatorName: result.creatorName,
         rewardBdt: result.rewardBdt,
-        message: `Code applied! Saved ${result.discountBdt.toLocaleString()} BDT.`,
+        message: `Code applied! Saved ${result.discountBdt.toLocaleString()} BDT`,
       });
     } catch (error) {
       return next(error);
