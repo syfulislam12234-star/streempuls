@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   CreditCard,
   X,
@@ -20,7 +20,7 @@ import {
   Tag,
   Gift,
 } from 'lucide-react';
-import { apiClient, DEFAULT_PLAN_CATALOG, UserProfile, SubscriptionTier, PaymentRequest, ApplyPromoCodeResult } from '../services/apiClient';
+import { apiClient, DEFAULT_PLAN_CATALOG, UserProfile, SubscriptionTier, PaymentRequest, PaymentGatewayConfig, ApplyPromoCodeResult } from '../services/apiClient';
 import { useRealtimeSync, useConfigInvalidation } from '../context/RealtimeSyncContext';
 
 interface ManualPaymentModalProps {
@@ -149,30 +149,55 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   useConfigInvalidation(isOpen, 'payment');
   const paymentSettings = realtimePaymentSettings;
 
+  // Database-driven payment gateway configs (bKash / Nagad / Rocket phone numbers)
+  const [gatewayConfigs, setGatewayConfigs] = useState<PaymentGatewayConfig[]>([]);
+  const [configsLoading, setConfigsLoading] = useState(false);
+
+  // Fetch live phone numbers from the `payment_gateway_configs` Supabase table
+  // whenever the modal is opened, so admin SQL changes take effect instantly.
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    const loadGatewayConfigs = async () => {
+      setConfigsLoading(true);
+      try {
+        const configs = await apiClient.getGatewayConfigs();
+        if (!cancelled) setGatewayConfigs(configs);
+      } catch (err) {
+        console.warn('[ManualPaymentModal] Failed to load gateway configs:', err);
+        if (!cancelled) setGatewayConfigs([]);
+      } finally {
+        if (!cancelled) setConfigsLoading(false);
+      }
+    };
+    loadGatewayConfigs();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  // Lookup keyed by "provider_account_type", e.g. "bkash_personal".
+  const configMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const config of gatewayConfigs) {
+      map[`${config.provider}_${config.account_type}`] = config.phone_number;
+    }
+    return map;
+  }, [gatewayConfigs]);
+
   if (!isOpen) return null;
 
-  // Account details (dynamic from backend settings)
-  const BKASH_PERSONAL = paymentSettings.bkash_personal;
-  const BKASH_MERCHANT = paymentSettings.bkash_merchant;
-  const NAGAD_PERSONAL = paymentSettings.nagad_personal;
-  const NAGAD_MERCHANT = paymentSettings.nagad_merchant;
-  const ROCKET_PERSONAL = paymentSettings.rocket_personal;
-  const ROCKET_MERCHANT = paymentSettings.rocket_merchant;
+  // WhatsApp support number (from backend settings, with fallback)
   const WHATSAPP_NUMBER = paymentSettings.whatsapp_number;
   const WHATSAPP_DISPLAY = WHATSAPP_NUMBER;
 
-  const currentAccountNumber =
-    paymentMethod === 'bkash'
-      ? accountType === 'personal'
-        ? BKASH_PERSONAL
-        : BKASH_MERCHANT
-      : paymentMethod === 'nagad'
-      ? accountType === 'personal'
-        ? NAGAD_PERSONAL
-        : NAGAD_MERCHANT
-      : accountType === 'personal'
-      ? ROCKET_PERSONAL
-      : ROCKET_MERCHANT;
+  // Live phone number for the selected method + account type:
+  // 1. Supabase payment_gateway_configs table (authoritative, SQL-managed)
+  // 2. Legacy payment_settings fallback
+  // 3. Empty string
+  const dbNumber = configMap[`${paymentMethod}_${accountType}`];
+  const settingsNumber = (paymentSettings as unknown as Record<string, string>)[`${paymentMethod}_${accountType}`];
+  const currentAccountNumber = dbNumber ?? settingsNumber ?? '';
 
   const rawCopyNumber = currentAccountNumber.replace(/[^0-9]/g, '');
 

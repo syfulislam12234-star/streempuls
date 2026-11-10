@@ -828,6 +828,63 @@ BEGIN
   END IF;
 END $$;
 
+-- ============================================================================
+-- 7. PAYMENT GATEWAY CONFIGS (bKash / Nagad / Rocket manual payment numbers)
+-- Fully database-driven via SQL. Admins can insert/update/delete rows directly
+-- in the Supabase Table Editor or via raw SQL; no code or redeploy required.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.payment_gateway_configs (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  provider TEXT NOT NULL CHECK (provider IN ('bkash', 'nagad', 'rocket')),
+  account_type TEXT NOT NULL CHECK (account_type IN ('personal', 'merchant')),
+  phone_number TEXT NOT NULL,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_by TEXT REFERENCES public.profiles(id) ON DELETE SET NULL,
+  UNIQUE (provider, account_type)
+);
+
+-- Default rows for bKash, Nagad, and Rocket (Personal & Merchant accounts)
+INSERT INTO public.payment_gateway_configs (provider, account_type, phone_number, is_active)
+VALUES
+  ('bkash',  'personal', '01712-345678', TRUE),
+  ('bkash',  'merchant', '01987-654321', TRUE),
+  ('nagad',  'personal', '01812-345678', TRUE),
+  ('nagad',  'merchant', '01612-345678', TRUE),
+  ('rocket', 'personal', '01712-345678', TRUE),
+  ('rocket', 'merchant', '01987-654321', TRUE)
+ON CONFLICT (provider, account_type) DO NOTHING;
+
+-- Index for fast active-config lookups used by /api/payments/gateway-configs
+CREATE INDEX IF NOT EXISTS idx_payment_gateway_configs_active
+  ON public.payment_gateway_configs(is_active, provider, account_type);
+
+-- RLS: anyone may read active configs; only service_role (server/admin SQL) may manage
+ALTER TABLE public.payment_gateway_configs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.payment_gateway_configs FROM anon, authenticated;
+GRANT SELECT ON TABLE public.payment_gateway_configs TO anon, authenticated;
+GRANT ALL ON TABLE public.payment_gateway_configs TO service_role;
+
+DROP POLICY IF EXISTS "Public read active payment gateway configs" ON public.payment_gateway_configs;
+CREATE POLICY "Public read active payment gateway configs"
+  ON public.payment_gateway_configs
+  FOR SELECT
+  USING (is_active = TRUE);
+
+-- Publish table changes over Supabase Realtime so connected frontends stay in sync
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_publication_tables
+       WHERE pubname = 'supabase_realtime'
+         AND schemaname = 'public'
+         AND tablename = 'payment_gateway_configs'
+     ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.payment_gateway_configs;
+  END IF;
+END $$;
+
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS is_banned BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ,

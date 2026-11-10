@@ -4815,6 +4815,38 @@ app.get('/api/payment-settings', async (_req, res) => {
 });
 
 // ----------------------------------------------------------------------------
+// Public GET /api/payments/gateway-configs (Active bKash / Nagad / Rocket destinations)
+// Fully database-driven via the `payment_gateway_configs` Supabase table.
+// Returns rows that can be consumed directly by the manual payment checkout UI.
+// ----------------------------------------------------------------------------
+app.get('/api/payments/gateway-configs', async (_req, res) => {
+  try {
+    const configs = await runAdminQuery(
+      supabase!.from('payment_gateway_configs')
+        .select('id, provider, account_type, phone_number, is_active, updated_at')
+        .eq('is_active', true)
+        .order('provider', { ascending: true })
+        .order('account_type', { ascending: true }),
+      'read active payment gateway configs',
+    );
+    return res.status(200).json({ success: true, configs });
+  } catch (err: any) {
+    // Graceful fallback when Supabase is not configured or the migration has not
+    // been applied yet. Keeps the checkout UI functional in every environment.
+    const fallback = readPaymentSettings();
+    const configs = [
+      { provider: 'bkash', account_type: 'personal', phone_number: fallback.bkash_personal, is_active: true },
+      { provider: 'bkash', account_type: 'merchant', phone_number: fallback.bkash_merchant, is_active: true },
+      { provider: 'nagad', account_type: 'personal', phone_number: fallback.nagad_personal, is_active: true },
+      { provider: 'nagad', account_type: 'merchant', phone_number: fallback.nagad_merchant, is_active: true },
+      { provider: 'rocket', account_type: 'personal', phone_number: fallback.rocket_personal, is_active: true },
+      { provider: 'rocket', account_type: 'merchant', phone_number: fallback.rocket_merchant, is_active: true },
+    ];
+    return res.status(200).json({ success: true, configs, fallback: true });
+  }
+});
+
+// ----------------------------------------------------------------------------
 // Dynamic Legal & Site Content APIs (TOS, Privacy Policy, AUP, Tier Limits)
 // ----------------------------------------------------------------------------
 // Public GET /api/site-content (Consumed by user-facing pages and LegalTermsModal)

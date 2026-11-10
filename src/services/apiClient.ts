@@ -307,6 +307,15 @@ export interface ManualPaymentSubmission {
   discountBdt?: number;
 }
 
+export interface PaymentGatewayConfig {
+  id: string;
+  provider: 'bkash' | 'nagad' | 'rocket';
+  account_type: 'personal' | 'merchant';
+  phone_number: string;
+  is_active: boolean;
+  updated_at: string;
+}
+
 export interface PaymentRequest {
   id: string;
   user_id: string;
@@ -1791,6 +1800,23 @@ export const apiClient = {
       rocket_merchant: '01987-654321',
       whatsapp_number: '+8801712345678',
     };
+  },
+
+  // --------------------------------------------------------------------------
+  // Payment Gateway Configs (bKash / Nagad / Rocket phone numbers)
+  // Fetched from the database-driven `payment_gateway_configs` Supabase table.
+  // --------------------------------------------------------------------------
+  async getGatewayConfigs(): Promise<PaymentGatewayConfig[]> {
+    try {
+      const res = await fetch('/api/payments/gateway-configs');
+      if (res.ok) {
+        const data = await res.json();
+        if (data.success && Array.isArray(data.configs)) return data.configs;
+      }
+    } catch (e) {
+      // Silent fallback; the consuming component falls back to payment settings.
+    }
+    return [];
   },
 
   // --------------------------------------------------------------------------
