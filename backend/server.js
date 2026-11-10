@@ -1009,6 +1009,166 @@ app.post('/api/notifications/:id/read', requireStreamAuthentication, (req, res, 
   }
 });
 
+// GET /api/v1/promocodes/user/:userId
+// This is the API process used by the production Docker image; keep this route
+// in sync with the frontend's apiClient.getUserPromoCodes() URL.
+app.get('/api/v1/promocodes/user/:userId', requireStreamAuthentication, async (req, res, next) => {
+  try {
+    if (!SUPABASE_ADMIN_CONFIGURED) {
+      return res.status(503).json({ success: false, error: 'Supabase promo code service is not configured.' });
+    }
+    const user = req.streamUser;
+    const { userId } = req.params;
+    if (!user || user.id !== userId) {
+      return res.status(403).json({ success: false, error: 'You can only view your own referral data.' });
+    }
+
+    const [promoResult, systemSettingsResult, adminSettingsResult] = await Promise.all([
+      supabase.from('creator_promo_codes').select('*').eq('creator_id', userId).order('created_at', { ascending: false }),
+      supabase.from('system_settings').select('*').eq('id', 'primary_cluster').maybeSingle(),
+      supabase.from('admin_settings').select('id,value'),
+    ]);
+    if (promoResult.error) throw promoResult.error;
+
+    const settingSources = [
+      ...(adminSettingsResult.error ? [] : (adminSettingsResult.data || [])
+        .filter((row) => /affiliate|referral/i.test(String(row.id || '')))
+        .map((row) => row.value)),
+      systemSettingsResult.error ? null : systemSettingsResult.data,
+    ].filter(Boolean);
+    const readSettingNumber = (keys) => {
+      for (const source of settingSources) {
+        const values = [source, source?.affiliate, source?.affiliate_settings, source?.referral, source?.referral_settings]
+          .filter((value) => value && typeof value === 'object');
+        for (const value of values) {
+          for (const key of keys) {
+            const raw = value[key];
+            const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
+            if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+          }
+        }
+      }
+      return undefined;
+    };
+
+    const tier = String(user.subscription_tier || user.plan_tier || 'free').toLowerCase();
+    const storedCodes = promoResult.data || [];
+    const referralCode = typeof user.referral_code === 'string' ? user.referral_code.trim() : '';
+    const storedPrimary = storedCodes.find((code) => code.code === referralCode) || storedCodes[0];
+    const discountSetting = readSettingNumber([
+      'affiliate_discount_percent', 'buyer_discount_percent', 'referral_discount_percent', 'discount_percent', 'discount_percentage',
+    ]);
+    const tierCommissionSetting = readSettingNumber([
+      `${tier}_commission_bdt`, `${tier}_reward_bdt_per_use`, `${tier}_commission_per_subscription_bdt`,
+    ]);
+    const commissionSetting = tierCommissionSetting ?? readSettingNumber([
+      'affiliate_commission_bdt', 'affiliate_commission_amount_bdt', 'commission_bdt', 'commission_amount',
+      'commission_per_subscription', 'commission_per_subscription_bdt', 'reward_bdt_per_use', 'reward_per_subscription_bdt',
+    ]);
+    const storedDiscount = Number(storedPrimary?.discount_percent);
+    const storedReward = Number(storedPrimary?.reward_bdt_per_use);
+    const discountPercent = discountSetting ?? (Number.isFinite(storedDiscount) ? storedDiscount : 15);
+    const rewardBdtPerUse = commissionSetting ?? (Number.isFinite(storedReward) ? storedReward : tier === 'business' ? 600 : 300);
+    const promoCodes = storedCodes.map((code) => ({
+      ...code,
+      discount_percent: discountSetting ?? (Number.isFinite(Number(code.discount_percent)) ? Number(code.discount_percent) : discountPercent),
+      reward_bdt_per_use: commissionSetting ?? (Number.isFinite(Number(code.reward_bdt_per_use)) ? Number(code.reward_bdt_per_use) : rewardBdtPerUse),
+    }));
+    const referralCodes = [...new Set([
+      ...promoCodes.map((code) => String(code.code || '').toUpperCase()),
+      referralCode.toUpperCase(),
+    ].filter(Boolean))];
+
+    let referralPayments = [];
+    if (referralCodes.length) {
+      let paymentResult = await supabase.from('payments')
+        .select('coupon_code,status,created_at,approved_at')
+        .in('coupon_code', referralCodes)
+        .in('status', ['approved', 'completed', 'active']);
+      if (paymentResult.error) {
+        paymentResult = await supabase.from('subscription_payment_requests')
+          .select('coupon_code,status,created_at,approved_at')
+          .in('coupon_code', referralCodes)
+          .in('status', ['approved', 'completed', 'active']);
+      }
+      if (!paymentResult.error) referralPayments = paymentResult.data || [];
+    }
+
+    const totalUsesFromCodes = promoCodes.reduce((sum, code) => sum + (Number(code.usage_count) || 0), 0);
+    const totalEarnedFromCodes = promoCodes.reduce((sum, code) => sum + (Number(code.total_earned_bdt) || 0), 0);
+    const earningsFromPayments = referralPayments.reduce((sum, payment) => {
+      const code = promoCodes.find((entry) => entry.code.toUpperCase() === String(payment.coupon_code || '').toUpperCase());
+      return sum + (Number(code?.reward_bdt_per_use) || rewardBdtPerUse);
+    }, 0);
+    const totalUses = Math.max(totalUsesFromCodes, referralPayments.length);
+    const totalEarnings = Math.max(totalEarnedFromCodes, earningsFromPayments);
+    const now = new Date();
+    let cumulativeEarnedBdt = 0;
+    const dailyGrowth30d = Array.from({ length: 30 }, (_, index) => {
+      const date = new Date(now.getTime() - (29 - index) * 86400000);
+      const dateKey = date.toISOString().slice(0, 10);
+      const dailyPayments = referralPayments.filter((payment) => String(payment.approved_at || payment.created_at || '').slice(0, 10) === dateKey);
+      const earnedBdt = dailyPayments.reduce((sum, payment) => {
+        const code = promoCodes.find((entry) => entry.code.toUpperCase() === String(payment.coupon_code || '').toUpperCase());
+        return sum + (Number(code?.reward_bdt_per_use) || rewardBdtPerUse);
+      }, 0);
+      cumulativeEarnedBdt += earnedBdt;
+      return {
+        date: dateKey,
+        displayDate: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+        signups: dailyPayments.length,
+        earnedBdt,
+        cumulativeEarnedBdt,
+      };
+    });
+
+    return res.status(200).json({
+      success: true,
+      summary: {
+        user_id: user.id,
+        user_email: user.email,
+        user_tier: tier,
+        subscription_status: user.subscription_status,
+        referral_code: referralCode || storedPrimary?.code || null,
+        affiliate_discount_percent: discountPercent,
+        affiliate_reward_bdt_per_use: rewardBdtPerUse,
+        can_generate_codes: tier !== 'free' && ['active', 'paid'].includes(user.subscription_status),
+        tier_restriction_reason: tier === 'free' || !['active', 'paid'].includes(user.subscription_status)
+          ? 'Referral cash rewards are available to eligible active paid-plan members.'
+          : undefined,
+        total_referral_earnings_bdt: totalEarnings,
+        reward_credits_bdt: Number(user.reward_credits_bdt) || 0,
+        total_referral_uses: totalUses,
+        active_codes_count: promoCodes.filter((code) => code.is_active).length,
+        promo_codes: promoCodes,
+        daily_growth_30d: dailyGrowth30d,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// GET /api/v1/promocodes/withdrawals/:userId
+app.get('/api/v1/promocodes/withdrawals/:userId', requireStreamAuthentication, async (req, res, next) => {
+  try {
+    if (!SUPABASE_ADMIN_CONFIGURED) {
+      return res.status(503).json({ success: false, error: 'Supabase withdrawal service is not configured.' });
+    }
+    if (req.streamUser.id !== req.params.userId) {
+      return res.status(403).json({ success: false, error: 'You can only view your own withdrawal history.' });
+    }
+    const { data, error } = await supabase.from('withdrawal_requests')
+      .select('*')
+      .eq('user_id', req.params.userId)
+      .order('created_at', { ascending: false });
+    if (error) throw error;
+    return res.status(200).json({ success: true, count: data?.length || 0, withdrawals: data || [] });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 // POST /api/v1/promocodes/apply
 // Express routes are registered with their full path; no separate router mount
 // is required for the /api/v1/promocodes prefix in this API gateway.
