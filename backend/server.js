@@ -109,6 +109,42 @@ async function fetchPaymentGatewaySettings() {
   return { ...defaultPaymentSettings, ...(data || {}) };
 }
 
+// The checkout's receiver numbers come exclusively from this table. Keep this
+// separate from the legacy payment_gateway_settings record used for support
+// settings such as the WhatsApp number.
+async function fetchActivePaymentGatewayConfigs() {
+  if (!SUPABASE_ADMIN_CONFIGURED) {
+    throw new Error('Payment gateway configuration database is unavailable.');
+  }
+
+  const { data, error } = await supabase
+    .from('payment_gateway_configs')
+    .select('id,provider,account_type,phone_number,is_active,updated_at')
+    .eq('is_active', true)
+    .order('provider', { ascending: true })
+    .order('account_type', { ascending: true });
+  if (error) throw error;
+
+  return (data || []).flatMap((row) => {
+    const provider = String(row.provider || '').trim().toLowerCase();
+    const accountType = String(row.account_type || '').trim().toLowerCase();
+    const phoneNumber = typeof row.phone_number === 'string' ? row.phone_number.trim() : '';
+    const isValidProvider = provider === 'bkash' || provider === 'nagad' || provider === 'rocket';
+    const isValidAccountType = accountType === 'personal' || accountType === 'merchant';
+
+    if (!isValidProvider || !isValidAccountType || !phoneNumber) return [];
+
+    return [{
+      id: row.id,
+      provider,
+      account_type: accountType,
+      phone_number: phoneNumber,
+      is_active: true,
+      updated_at: row.updated_at,
+    }];
+  });
+}
+
 function readSiteContent() {
   return readJsonFile(SITE_CONTENT_FILE, {
     id: 'site_content',
@@ -408,6 +444,27 @@ app.get('/api/payment-settings', async (_req, res, next) => {
   }
 });
 
+// This must remain above the final `app.use('/api', ...)` 404 handler.
+app.get('/api/payments/gateway-configs', async (_req, res) => {
+  try {
+    const configs = await fetchActivePaymentGatewayConfigs();
+    if (configs.length === 0) {
+      return res.status(503).json({
+        success: false,
+        error: 'No active payment destinations are configured.',
+      });
+    }
+
+    return res.status(200).json({ success: true, configs });
+  } catch (error) {
+    console.error('[Payments Gateway Configs] Failed to load active configs:', error);
+    return res.status(503).json({
+      success: false,
+      error: 'Payment destinations are temporarily unavailable. Please try again shortly.',
+    });
+  }
+});
+
 app.post('/api/subscription/manual-payment', requireStreamAuthentication, async (req, res, next) => {
   try {
     if (!SUPABASE_ADMIN_CONFIGURED) {
@@ -437,11 +494,10 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
     if (typeof accountNumber !== 'string' || !accountNumber.trim()) {
       return res.status(400).json({ success: false, error: 'The payment receiver number is required.' });
     }
-    const gatewaySettings = await fetchPaymentGatewaySettings();
-    const validReceiverNumbers = [
-      gatewaySettings[`${paymentMethod}_personal`],
-      gatewaySettings[`${paymentMethod}_merchant`],
-    ].filter((number) => typeof number === 'string' && number.trim());
+    const gatewayConfigs = await fetchActivePaymentGatewayConfigs();
+    const validReceiverNumbers = gatewayConfigs
+      .filter((config) => config.provider === paymentMethod)
+      .map((config) => config.phone_number);
     if (!validReceiverNumbers.includes(accountNumber.trim())) {
       return res.status(409).json({ success: false, error: 'The payment destination was updated. Refresh the payment screen and use the current number.' });
     }
