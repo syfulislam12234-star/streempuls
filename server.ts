@@ -12,7 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'node:os';
 import { spawn, ChildProcess } from 'child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer as createViteServer } from 'vite';
 import { createClient } from '@supabase/supabase-js';
 import {
@@ -2214,138 +2214,96 @@ app.get('/api/v1/promocodes/user/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
     const bearerToken = (req.headers.authorization as string | undefined)?.match(/^Bearer\s+([^\s]+)$/i)?.[1];
-    if (!isSupabaseAdminConfigured || !supabase) {
-      return res.status(503).json({ success: false, error: 'Supabase service is not configured.' });
-    }
+    if (!isSupabaseAdminConfigured || !supabase) return res.status(503).json({ success: false, error: 'Supabase service is not configured.' });
     if (!bearerToken) return res.status(401).json({ success: false, error: 'Authentication required.' });
     const user = await authenticateSupabaseProfileToken(bearerToken);
     if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
     if (user.id !== userId) return res.status(403).json({ success: false, error: 'You can only view your own referral data.' });
 
-    const [promoResult, systemSettingsResult, adminSettingsResult] = await Promise.all([
-      supabase.from('creator_promo_codes').select('*').eq('creator_id', userId).order('created_at', { ascending: false }),
-      supabase.from('system_settings').select('*').eq('id', 'primary_cluster').maybeSingle(),
-      supabase.from('admin_settings').select('id,value'),
-    ]);
-    if (promoResult.error) throw promoResult.error;
-
-    const adminSettings = (adminSettingsResult.data || [])
-      .filter((row: any) => /affiliate|referral/i.test(String(row.id || '')))
-      .map((row: any) => row.value);
-    const settingSources = [...adminSettings, systemSettingsResult.data].filter(Boolean);
-    const readSettingNumber = (keys: string[]): number | undefined => {
-      for (const source of settingSources) {
-        const values = [source, source?.affiliate, source?.affiliate_settings, source?.referral, source?.referral_settings]
-          .filter((value) => value && typeof value === 'object');
-        for (const value of values) {
-          for (const key of keys) {
-            const raw = value[key];
-            const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
-            if (Number.isFinite(parsed) && parsed >= 0) return parsed;
-          }
-        }
-      }
-      return undefined;
-    };
-
     const tier = String(user.subscription_tier || user.plan_tier || 'free').toLowerCase();
-    const storedCodes = (promoResult.data || []) as UserPromoCode[];
-    const referralCode = typeof user.referral_code === 'string' ? user.referral_code.trim() : '';
-    const primaryStoredCode = storedCodes.find((code) => code.code === referralCode) || storedCodes[0];
-    const discountSetting = readSettingNumber([
-      'affiliate_discount_percent', 'buyer_discount_percent', 'referral_discount_percent', 'discount_percent', 'discount_percentage',
-    ]);
-    const tierCommissionSetting = readSettingNumber([
-      `${tier}_commission_bdt`, `${tier}_reward_bdt_per_use`, `${tier}_commission_per_subscription_bdt`,
-    ]);
-    const commissionSetting = tierCommissionSetting ?? readSettingNumber([
-      'affiliate_commission_bdt', 'affiliate_commission_amount_bdt', 'commission_bdt', 'commission_amount',
-      'commission_per_subscription', 'commission_per_subscription_bdt', 'reward_bdt_per_use', 'reward_per_subscription_bdt',
-    ]);
-    const storedDiscount = Number(primaryStoredCode?.discount_percent);
-    const storedReward = Number(primaryStoredCode?.reward_bdt_per_use);
-    const discountPercent = discountSetting ?? (Number.isFinite(storedDiscount) ? storedDiscount : 15);
-    const rewardBdtPerUse = commissionSetting ?? (Number.isFinite(storedReward) ? storedReward : tier === 'business' ? 600 : 300);
-    const promoCodes = storedCodes.map((code) => ({
-      ...code,
-      discount_percent: discountSetting ?? (Number.isFinite(Number(code.discount_percent)) ? Number(code.discount_percent) : discountPercent),
-      reward_bdt_per_use: commissionSetting ?? (Number.isFinite(Number(code.reward_bdt_per_use)) ? Number(code.reward_bdt_per_use) : rewardBdtPerUse),
-    }));
-    const referralCodes = [...new Set([
-      ...promoCodes.map((code) => String(code.code || '').toUpperCase()),
-      referralCode.toUpperCase(),
-    ].filter(Boolean))];
+    const promoQuery = () => supabase
+      .from('creator_promo_codes')
+      .select('*')
+      .or(`creator_id.eq.${userId},user_id.eq.${userId}`)
+      .maybeSingle();
+    let { data: promoRecord, error: promoError } = await promoQuery();
+    if (promoError) throw promoError;
 
-    let referralPayments: any[] = [];
-    if (referralCodes.length > 0) {
-      const paymentsResult = await supabase
-        .from('payments')
-        .select('coupon_code,status,created_at,approved_at')
-        .in('coupon_code', referralCodes)
-        .in('status', ['approved', 'completed', 'active']);
-      if (!paymentsResult.error) {
-        referralPayments = paymentsResult.data || [];
+    if (!promoRecord) {
+      const cleanName = String(user.full_name || user.email || 'CREATOR')
+        .split('@')[0].toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8) || 'CREATOR';
+      let generatedCode = typeof user.referral_code === 'string' && user.referral_code.trim()
+        ? user.referral_code.trim().toUpperCase()
+        : `PULSE-${cleanName}-${randomUUID().replace(/-/g, '').slice(0, 6).toUpperCase()}`;
+      const createPromo = (code: string) => supabase.from('creator_promo_codes').insert({
+        creator_id: userId,
+        user_id: userId,
+        code,
+        discount_percentage: 15,
+        commission_amount: tier === 'business' ? 600 : 300,
+        is_active: true,
+      }).select('*').single();
+
+      let insertResult = await createPromo(generatedCode);
+      if (insertResult.error?.code === '23505') {
+        const existingAfterConflict = await promoQuery();
+        if (existingAfterConflict.error) throw existingAfterConflict.error;
+        if (existingAfterConflict.data) {
+          promoRecord = existingAfterConflict.data;
+        } else {
+          generatedCode = `PULSE-${cleanName}-${randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+          insertResult = await createPromo(generatedCode);
+          if (insertResult.error) throw insertResult.error;
+          promoRecord = insertResult.data;
+        }
       } else {
-        // Older deployments may still use the legacy subscription payment table.
-        const legacyPaymentsResult = await supabase
-          .from('subscription_payment_requests')
-          .select('coupon_code,status,created_at,approved_at')
-          .in('coupon_code', referralCodes)
-          .in('status', ['approved', 'completed', 'active']);
-        if (!legacyPaymentsResult.error) referralPayments = legacyPaymentsResult.data || [];
+        if (insertResult.error) throw insertResult.error;
+        promoRecord = insertResult.data;
       }
     }
 
-    const storedUses = promoCodes.reduce((total, code) => total + (Number(code.usage_count) || 0), 0);
-    const storedEarnings = promoCodes.reduce((total, code) => total + (Number(code.total_earned_bdt) || 0), 0);
-    const paymentEarnings = referralPayments.reduce((total, payment) => {
-      const code = promoCodes.find((entry) => entry.code.toUpperCase() === String(payment.coupon_code || '').toUpperCase());
-      return total + (Number(code?.reward_bdt_per_use) || rewardBdtPerUse);
-    }, 0);
-    const totalUses = Math.max(storedUses, referralPayments.length);
-    const totalEarnings = Math.max(storedEarnings, paymentEarnings);
-    const now = new Date();
-    let runningEarnings = 0;
-    const dailyGrowth30d = Array.from({ length: 30 }, (_, index) => {
-      const date = new Date(now.getTime() - (29 - index) * 86400000);
-      const dateKey = date.toISOString().slice(0, 10);
-      const matchingPayments = referralPayments.filter((payment) =>
-        String(payment.approved_at || payment.created_at || '').slice(0, 10) === dateKey,
-      );
-      const earnedBdt = matchingPayments.reduce((sum, payment) => {
-        const code = promoCodes.find((entry) => entry.code.toUpperCase() === String(payment.coupon_code || '').toUpperCase());
-        return sum + (Number(code?.reward_bdt_per_use) || rewardBdtPerUse);
-      }, 0);
-      runningEarnings += earnedBdt;
-      return {
-        date: dateKey,
-        displayDate: date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-        signups: matchingPayments.length,
-        earnedBdt,
-        cumulativeEarnedBdt: runningEarnings,
-      };
-    });
+    const code = String(promoRecord.code || '');
+    const storedDiscount = Number(promoRecord.discount_percentage);
+    const storedCommission = Number(promoRecord.commission_amount);
+    const discountPercent = Number.isFinite(storedDiscount) ? storedDiscount : 15;
+    const commissionAmount = Number.isFinite(storedCommission) ? storedCommission : tier === 'business' ? 600 : 300;
+    const promoCode: UserPromoCode = {
+      ...promoRecord,
+      creator_id: promoRecord.creator_id || userId,
+      creator_email: user.email || '',
+      creator_name: user.full_name || user.email?.split('@')[0] || 'Creator',
+      creator_tier: tier,
+      discount_percentage: discountPercent,
+      discount_percent: discountPercent,
+      commission_amount: commissionAmount,
+      reward_bdt_per_use: commissionAmount,
+      usage_count: Number(promoRecord.usage_count) || 0,
+      total_earned_bdt: Number(promoRecord.total_earned_bdt) || 0,
+      referral_link: `${req.protocol}://${req.get('host')}/plans?ref=${encodeURIComponent(code)}`,
+      created_at: promoRecord.created_at || new Date().toISOString(),
+    };
 
     return res.status(200).json({
       success: true,
+      data: promoCode,
       summary: {
         user_id: user.id,
         user_email: user.email,
         user_tier: tier,
         subscription_status: user.subscription_status,
-        referral_code: referralCode || primaryStoredCode?.code || null,
+        referral_code: code,
         affiliate_discount_percent: discountPercent,
-        affiliate_reward_bdt_per_use: rewardBdtPerUse,
-        can_generate_codes: tier !== 'free' && user.subscription_status === 'active',
-        tier_restriction_reason: tier === 'free' || user.subscription_status !== 'active'
+        affiliate_reward_bdt_per_use: commissionAmount,
+        can_generate_codes: tier !== 'free' && ['active', 'paid'].includes(user.subscription_status),
+        tier_restriction_reason: tier === 'free' || !['active', 'paid'].includes(user.subscription_status)
           ? 'Referral cash rewards are available to eligible active paid-plan members.'
           : undefined,
-        total_referral_earnings_bdt: totalEarnings,
+        total_referral_earnings_bdt: promoCode.total_earned_bdt,
         reward_credits_bdt: Number(user.reward_credits_bdt) || 0,
-        total_referral_uses: totalUses,
-        active_codes_count: promoCodes.filter((code) => code.is_active).length,
-        promo_codes: promoCodes,
-        daily_growth_30d: dailyGrowth30d,
+        total_referral_uses: promoCode.usage_count,
+        active_codes_count: promoCode.is_active ? 1 : 0,
+        promo_codes: [promoCode],
+        daily_growth_30d: [],
       },
     });
   } catch (err: any) {
@@ -2736,14 +2694,16 @@ app.get('/api/v1/promocodes/withdrawals/:userId', async (req, res) => {
     if (!requestingProfile) return res.status(401).json({ success: false, error: 'Authentication required.' });
     if (requestingProfile.id !== userId) return res.status(403).json({ success: false, error: 'You can only view your own withdrawal history.' });
     const userWithdrawals = await runAdminQuery(
-      supabase!.from('withdrawal_requests').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
+      supabase!.from('creator_withdrawals').select('*').or(`creator_id.eq.${userId},user_id.eq.${userId}`).order('created_at', { ascending: false }),
       'list user withdrawal history',
     );
+    const withdrawals = Array.isArray(userWithdrawals) ? userWithdrawals : [];
 
     return res.status(200).json({
       success: true,
-      count: userWithdrawals.length,
-      withdrawals: userWithdrawals,
+      count: withdrawals.length,
+      data: withdrawals,
+      withdrawals,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });

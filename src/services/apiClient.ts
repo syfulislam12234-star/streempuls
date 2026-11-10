@@ -1625,7 +1625,53 @@ export const apiClient = {
     if (!res.ok || !data.success) {
       throw new Error(data.error || 'Failed to load referral promo codes');
     }
-    return data.summary;
+
+    let payload = data.summary ?? data.data ?? data.promoCode ?? data;
+    if (payload?.summary) payload = payload.summary;
+    if (payload?.data && !payload.code && !payload.promo_codes) payload = payload.data;
+    const rawPromoCodes = Array.isArray(payload?.promo_codes)
+      ? payload.promo_codes
+      : payload?.code ? [payload] : [];
+    const promoCodes: UserPromoCode[] = rawPromoCodes.map((promo: any) => {
+      const discountPercent = Number(promo.discount_percent ?? promo.discount_percentage ?? promo.discountPercent ?? 15);
+      const commissionAmount = Number(promo.reward_bdt_per_use ?? promo.commission_amount ?? promo.commission_bdt ?? 300);
+      return {
+        ...promo,
+        creator_id: String(promo.creator_id ?? promo.user_id ?? userId),
+        code: String(promo.code || ''),
+        creator_email: String(promo.creator_email || ''),
+        creator_tier: promo.creator_tier || payload.user_tier || 'free',
+        discount_percent: Number.isFinite(discountPercent) ? discountPercent : 15,
+        reward_bdt_per_use: Number.isFinite(commissionAmount) ? commissionAmount : 300,
+        usage_count: Number(promo.usage_count ?? promo.total_uses ?? 0) || 0,
+        max_uses: Number(promo.max_uses ?? 0) || 0,
+        is_active: promo.is_active !== false,
+        total_earned_bdt: Number(promo.total_earned_bdt ?? promo.total_earnings_bdt ?? 0) || 0,
+        referral_link: String(promo.referral_link || ''),
+        created_at: String(promo.created_at || new Date().toISOString()),
+      };
+    });
+    const primaryPromo = promoCodes[0];
+    const discountPercent = Number(payload?.affiliate_discount_percent ?? payload?.discount_percentage ?? primaryPromo?.discount_percent ?? 15);
+    const commissionAmount = Number(payload?.affiliate_reward_bdt_per_use ?? payload?.commission_amount ?? primaryPromo?.reward_bdt_per_use ?? 300);
+
+    return {
+      user_id: String(payload?.user_id || userId),
+      user_email: String(payload?.user_email || ''),
+      user_tier: payload?.user_tier || primaryPromo?.creator_tier || 'free',
+      subscription_status: payload?.subscription_status || 'unpaid',
+      referral_code: payload?.referral_code || primaryPromo?.code || null,
+      affiliate_discount_percent: Number.isFinite(discountPercent) ? discountPercent : 15,
+      affiliate_reward_bdt_per_use: Number.isFinite(commissionAmount) ? commissionAmount : 300,
+      can_generate_codes: Boolean(payload?.can_generate_codes),
+      tier_restriction_reason: payload?.tier_restriction_reason,
+      total_referral_earnings_bdt: Number(payload?.total_referral_earnings_bdt ?? primaryPromo?.total_earned_bdt ?? 0) || 0,
+      reward_credits_bdt: Number(payload?.reward_credits_bdt ?? payload?.available_balance_bdt ?? 0) || 0,
+      total_referral_uses: Number(payload?.total_referral_uses ?? primaryPromo?.usage_count ?? 0) || 0,
+      active_codes_count: Number(payload?.active_codes_count ?? promoCodes.filter((promo) => promo.is_active).length) || 0,
+      promo_codes: promoCodes,
+      daily_growth_30d: Array.isArray(payload?.daily_growth_30d) ? payload.daily_growth_30d : [],
+    };
   },
 
   async requestNewPromoCode(payload: {
@@ -1698,7 +1744,11 @@ export const apiClient = {
     if (!res.ok || !data.success) {
       throw new Error(data.error || 'Failed to load payout history');
     }
-    return Array.isArray(data.withdrawals) ? data.withdrawals : [];
+    if (Array.isArray(data)) return data;
+    if (Array.isArray(data.withdrawals)) return data.withdrawals;
+    if (Array.isArray(data.data)) return data.data;
+    if (Array.isArray(data.data?.withdrawals)) return data.data.withdrawals;
+    return [];
   },
 
   async getPaymentSettings(): Promise<any> {
