@@ -162,7 +162,13 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
       setConfigsLoading(true);
       try {
         const configs = await apiClient.getGatewayConfigs();
+        console.log('Fetched payment configs:', configs);
         if (!cancelled) setGatewayConfigs(configs);
+        // If Supabase returned no rows, gracefully fall back to legacy settings
+        // (handled in currentAccountNumber resolution below).
+        if (!cancelled && configs.length === 0) {
+          console.warn('[ManualPaymentModal] No gateway configs returned from API; falling back to legacy payment settings.');
+        }
       } catch (err) {
         console.warn('[ManualPaymentModal] Failed to load gateway configs:', err);
         if (!cancelled) setGatewayConfigs([]);

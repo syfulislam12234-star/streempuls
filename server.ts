@@ -4820,9 +4820,20 @@ app.get('/api/payment-settings', async (_req, res) => {
 // Returns rows that can be consumed directly by the manual payment checkout UI.
 // ----------------------------------------------------------------------------
 app.get('/api/payments/gateway-configs', async (_req, res) => {
+  // Guard: Supabase client not configured (missing env / placeholder URL)
+  if (!supabase) {
+    console.error('Supabase fetch error: Supabase client is not configured (SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY missing or placeholder).');
+    return res.status(200).json({
+      success: true,
+      configs: buildFallbackGatewayConfigs(),
+      fallback: true,
+      reason: 'supabase_not_configured',
+    });
+  }
+
   try {
     console.log('[Payments Gateway Configs] Fetching active gateway configs from Supabase');
-    const { data, error } = await supabase!
+    const { data, error } = await supabase
       .from('payment_gateway_configs')
       .select('*')
       .eq('is_active', true)
@@ -4830,7 +4841,7 @@ app.get('/api/payments/gateway-configs', async (_req, res) => {
       .order('account_type', { ascending: true });
 
     if (error) {
-      console.error('[Payments Gateway Configs] Supabase query error:', error);
+      console.error('Supabase fetch error:', error);
       throw error;
     }
 
@@ -4849,22 +4860,32 @@ app.get('/api/payments/gateway-configs', async (_req, res) => {
     console.log(`[Payments Gateway Configs] Loaded ${configs.length} active gateway configs`);
     return res.status(200).json({ success: true, configs });
   } catch (err: any) {
-    console.error('[Payments Gateway Configs] Failed to fetch from Supabase, using fallback:', err.message);
+    console.error('Supabase fetch error:', err);
 
     // Graceful fallback when Supabase is not configured or the migration has not
     // been applied yet. Keeps the checkout UI functional in every environment.
-    const fallback = readPaymentSettings();
-    const configs = [
-      { provider: 'bkash', account_type: 'personal', phone_number: fallback.bkash_personal, is_active: true },
-      { provider: 'bkash', account_type: 'merchant', phone_number: fallback.bkash_merchant, is_active: true },
-      { provider: 'nagad', account_type: 'personal', phone_number: fallback.nagad_personal, is_active: true },
-      { provider: 'nagad', account_type: 'merchant', phone_number: fallback.nagad_merchant, is_active: true },
-      { provider: 'rocket', account_type: 'personal', phone_number: fallback.rocket_personal, is_active: true },
-      { provider: 'rocket', account_type: 'merchant', phone_number: fallback.rocket_merchant, is_active: true },
-    ];
-    return res.status(200).json({ success: true, configs, fallback: true });
+    return res.status(200).json({
+      success: true,
+      configs: buildFallbackGatewayConfigs(),
+      fallback: true,
+      reason: err?.message ?? 'unknown_error',
+    });
   }
 });
+
+// Builds the database-shaped fallback array from legacy payment_settings.json
+// so the frontend always receives a consistent structure regardless of source.
+function buildFallbackGatewayConfigs() {
+  const fallback = readPaymentSettings();
+  return [
+    { provider: 'bkash', account_type: 'personal', phone_number: fallback.bkash_personal, is_active: true },
+    { provider: 'bkash', account_type: 'merchant', phone_number: fallback.bkash_merchant, is_active: true },
+    { provider: 'nagad', account_type: 'personal', phone_number: fallback.nagad_personal, is_active: true },
+    { provider: 'nagad', account_type: 'merchant', phone_number: fallback.nagad_merchant, is_active: true },
+    { provider: 'rocket', account_type: 'personal', phone_number: fallback.rocket_personal, is_active: true },
+    { provider: 'rocket', account_type: 'merchant', phone_number: fallback.rocket_merchant, is_active: true },
+  ];
+}
 
 // ----------------------------------------------------------------------------
 // Dynamic Legal & Site Content APIs (TOS, Privacy Policy, AUP, Tier Limits)
