@@ -15,7 +15,7 @@ import { TutorialsModal } from './components/TutorialsModal';
 import { GmailManagerModal } from './components/GmailManagerModal';
 import { UserReferralPortal } from './components/UserReferralPortal';
 import { apiClient, hasActiveSubscription, UserProfile } from './services/apiClient';
-import { Loader2, X, CreditCard, Volume2 } from 'lucide-react';
+import { Loader2, X, CreditCard, Volume2, Youtube, Facebook, Send, MessageCircle } from 'lucide-react';
 import { RealtimeSyncProvider, useRealtimeSync } from './context/RealtimeSyncContext';
 
 /**
@@ -114,11 +114,11 @@ function MainApp() {
 
   const whatsappDigits = platformSettings.whatsapp_number.replace(/[^0-9]/g, '');
   const platformLinks = [
-    { label: 'YouTube', url: platformSettings.youtube_url },
-    { label: 'Facebook', url: platformSettings.facebook_url },
-    { label: 'Telegram', url: platformSettings.telegram_url },
+    { label: 'YouTube', url: platformSettings.youtube_url, Icon: Youtube, iconClassName: 'text-red-400' },
+    { label: 'Facebook', url: platformSettings.facebook_url, Icon: Facebook, iconClassName: 'text-blue-400' },
+    { label: 'Telegram', url: platformSettings.telegram_url, Icon: Send, iconClassName: 'text-sky-400' },
     ...(whatsappDigits
-      ? [{ label: `WhatsApp: ${platformSettings.whatsapp_number}`, url: `https://wa.me/${whatsappDigits}` }]
+      ? [{ label: `WhatsApp: ${platformSettings.whatsapp_number}`, url: `https://wa.me/${whatsappDigits}`, Icon: MessageCircle, iconClassName: 'text-emerald-400' }]
       : []),
   ].filter((link) => Boolean(link.url));
 
@@ -352,16 +352,19 @@ function MainApp() {
               </button>
             </div>
             {platformLinks.length > 0 && (
-              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs">
-                {platformLinks.map((link) => (
+              <div className="flex flex-wrap items-center justify-center gap-2" aria-label="Platform social and support links">
+                {platformLinks.map(({ label, url, Icon, iconClassName }) => (
                   <a
-                    key={link.label}
-                    href={link.url}
+                    key={label}
+                    href={url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-slate-400 hover:text-red-400 underline transition-colors"
+                    title={label}
+                    aria-label={label}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 text-slate-300 transition-colors hover:border-slate-700 hover:bg-slate-800 hover:text-white"
                   >
-                    {link.label}
+                    <Icon className={`h-3.5 w-3.5 ${iconClassName}`} aria-hidden="true" />
+                    <span>{label}</span>
                   </a>
                 ))}
               </div>
