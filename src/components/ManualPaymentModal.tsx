@@ -152,6 +152,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   // Database-driven payment gateway configs (bKash / Nagad / Rocket phone numbers)
   const [gatewayConfigs, setGatewayConfigs] = useState<PaymentGatewayConfig[]>([]);
   const [configsLoading, setConfigsLoading] = useState(false);
+  const [gatewayConfigsError, setGatewayConfigsError] = useState<string | null>(null);
 
   // Fetch live phone numbers from the `payment_gateway_configs` Supabase table
   // whenever the modal is opened, so admin SQL changes take effect instantly.
@@ -160,18 +161,22 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
     let cancelled = false;
     const loadGatewayConfigs = async () => {
       setConfigsLoading(true);
+      setGatewayConfigs([]);
+      setGatewayConfigsError(null);
       try {
         const configs = await apiClient.getGatewayConfigs();
-        console.log('Fetched payment configs:', configs);
-        if (!cancelled) setGatewayConfigs(configs);
-        // If Supabase returned no rows, gracefully fall back to legacy settings
-        // (handled in currentAccountNumber resolution below).
-        if (!cancelled && configs.length === 0) {
-          console.warn('[ManualPaymentModal] No gateway configs returned from API; falling back to legacy payment settings.');
+        if (configs.length === 0) {
+          throw new Error('No active payment destinations are configured. Please contact support.');
         }
+        if (!cancelled) setGatewayConfigs(configs);
       } catch (err) {
-        console.warn('[ManualPaymentModal] Failed to load gateway configs:', err);
-        if (!cancelled) setGatewayConfigs([]);
+        if (!cancelled) {
+          setGatewayConfigsError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to load the current payment destinations. Please try again.',
+          );
+        }
       } finally {
         if (!cancelled) setConfigsLoading(false);
       }
@@ -186,7 +191,17 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const configMap = useMemo(() => {
     const map: Record<string, string> = {};
     for (const config of gatewayConfigs) {
-      map[`${config.provider}_${config.account_type}`] = config.phone_number;
+      const provider = String(config.provider || '').trim().toLowerCase();
+      const accountType = String(config.account_type || '').trim().toLowerCase();
+      const phoneNumber = typeof config.phone_number === 'string' ? config.phone_number.trim() : '';
+
+      if (
+        (provider === 'bkash' || provider === 'nagad' || provider === 'rocket')
+        && (accountType === 'personal' || accountType === 'merchant')
+        && phoneNumber
+      ) {
+        map[`${provider}_${accountType}`] = phoneNumber;
+      }
     }
     return map;
   }, [gatewayConfigs]);
@@ -197,13 +212,9 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const WHATSAPP_NUMBER = paymentSettings.whatsapp_number;
   const WHATSAPP_DISPLAY = WHATSAPP_NUMBER;
 
-  // Live phone number for the selected method + account type:
-  // 1. Supabase payment_gateway_configs table (authoritative, SQL-managed)
-  // 2. Legacy payment_settings fallback
-  // 3. Empty string
-  const dbNumber = configMap[`${paymentMethod}_${accountType}`];
-  const settingsNumber = (paymentSettings as unknown as Record<string, string>)[`${paymentMethod}_${accountType}`];
-  const currentAccountNumber = dbNumber ?? settingsNumber ?? '';
+  // `payment_gateway_configs` is the single source of truth for payment numbers.
+  const selectedGatewayKey = `${paymentMethod}_${accountType}`;
+  const currentAccountNumber = configMap[selectedGatewayKey] ?? '';
 
   const rawCopyNumber = currentAccountNumber.replace(/[^0-9]/g, '');
 
@@ -244,6 +255,11 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+
+    if (!currentAccountNumber) {
+      setErrorMessage('The current payment destination is unavailable. Refresh the page or contact support.');
+      return;
+    }
 
     // Streamlined verification: receipt screenshot is primary, sender mobile is optional/companion
     if (!screenshotFile && !screenshotPreview && !senderPhone.trim()) {
@@ -669,14 +685,20 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                     {paymentMethod === 'bkash' ? 'bKash' : paymentMethod === 'nagad' ? 'Nagad' : 'Rocket'} {accountType === 'personal' ? 'Personal Number' : 'Merchant Number'}:
                   </span>
                   <span className="text-base sm:text-lg font-black font-mono text-white tracking-wider">
-                    {currentAccountNumber}
+                    {configsLoading ? (
+                      <span className="inline-flex items-center gap-2 text-sm text-slate-400 font-sans font-semibold tracking-normal">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Loading current number…
+                      </span>
+                    ) : currentAccountNumber || 'Not currently available'}
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleCopyNumber(rawCopyNumber)}
-                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-slate-700 flex items-center space-x-1.5 transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
-                  title="Copy account number"
+                  disabled={!currentAccountNumber || configsLoading}
+                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-slate-700 flex items-center space-x-1.5 transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
+                  title={currentAccountNumber ? 'Copy account number' : 'No active account number is available'}
                 >
                   {copiedNumber === rawCopyNumber ? (
                     <>
@@ -691,6 +713,13 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                   )}
                 </button>
               </div>
+
+              {gatewayConfigsError && (
+                <div className="p-2.5 rounded-xl bg-red-950/40 border border-red-800/60 text-[11px] text-red-200 flex items-start space-x-2">
+                  <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                  <span>{gatewayConfigsError}</span>
+                </div>
+              )}
 
               {/* Quick Instructions list */}
               <div className="text-[11px] text-slate-400 space-y-1.5 pt-1 leading-relaxed">
@@ -857,7 +886,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
             <div className="pt-2 space-y-3">
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || configsLoading || !currentAccountNumber}
                 className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-xs sm:text-sm shadow-xl shadow-emerald-950/60 hover:shadow-2xl hover:shadow-emerald-500/25 transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer flex items-center justify-center space-x-2 disabled:opacity-50"
               >
                 {isSubmitting ? (

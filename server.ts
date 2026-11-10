@@ -1784,11 +1784,19 @@ app.post('/api/subscription/manual-payment', requireSupabaseUser, async (req, re
     if (!['bkash', 'nagad', 'rocket'].includes(paymentMethod)) {
       return res.status(400).json({ success: false, error: 'Payment method must be bKash, Nagad, or Rocket.' });
     }
-    const gatewaySettings = await readPaymentGatewaySettings();
-    const validReceiverNumbers = [
-      gatewaySettings[`${paymentMethod}_personal`],
-      gatewaySettings[`${paymentMethod}_merchant`],
-    ].filter((number) => typeof number === 'string' && number.trim());
+    let validReceiverNumbers: string[];
+    try {
+      const gatewayConfigs = await readActiveGatewayConfigs();
+      validReceiverNumbers = gatewayConfigs
+        .filter((config) => config.provider === paymentMethod)
+        .map((config) => config.phone_number);
+    } catch (gatewayConfigError) {
+      console.error('[Manual Payment] Failed to load active payment destinations:', gatewayConfigError);
+      return res.status(503).json({
+        success: false,
+        error: 'Payment destinations are temporarily unavailable. Please try again shortly.',
+      });
+    }
     if (!accountNumber || !validReceiverNumbers.includes(String(accountNumber).trim())) {
       return res.status(409).json({ success: false, error: 'The payment destination was updated. Refresh the payment screen and use the current number.' });
     }
@@ -4815,77 +4823,64 @@ app.get('/api/payment-settings', async (_req, res) => {
 });
 
 // ----------------------------------------------------------------------------
-// Public GET /api/payments/gateway-configs (Active bKash / Nagad / Rocket destinations)
-// Fully database-driven via the `payment_gateway_configs` Supabase table.
-// Returns rows that can be consumed directly by the manual payment checkout UI.
+// Retrieves normalized, active payment destinations from the sole checkout source
+// of truth: `payment_gateway_configs`.
 // ----------------------------------------------------------------------------
-app.get('/api/payments/gateway-configs', async (_req, res) => {
-  // Guard: Supabase client not configured (missing env / placeholder URL)
+async function readActiveGatewayConfigs() {
   if (!supabase) {
-    console.error('Supabase fetch error: Supabase client is not configured (SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY missing or placeholder).');
-    return res.status(200).json({
-      success: true,
-      configs: buildFallbackGatewayConfigs(),
-      fallback: true,
-      reason: 'supabase_not_configured',
-    });
+    throw new Error('Payment gateway configuration database is unavailable.');
   }
 
-  try {
-    console.log('[Payments Gateway Configs] Fetching active gateway configs from Supabase');
-    const { data, error } = await supabase
-      .from('payment_gateway_configs')
-      .select('*')
-      .eq('is_active', true)
-      .order('provider', { ascending: true })
-      .order('account_type', { ascending: true });
+  const { data, error } = await supabase
+    .from('payment_gateway_configs')
+    .select('*')
+    .eq('is_active', true)
+    .order('provider', { ascending: true })
+    .order('account_type', { ascending: true });
 
-    if (error) {
-      console.error('Supabase fetch error:', error);
-      throw error;
+  if (error) throw error;
+
+  return (data || []).flatMap((row: any) => {
+    const provider = String(row.provider ?? '').trim().toLowerCase();
+    const accountType = String(row.account_type ?? '').trim().toLowerCase();
+    const phoneNumber = typeof row.phone_number === 'string' ? row.phone_number.trim() : '';
+    const isValidProvider = provider === 'bkash' || provider === 'nagad' || provider === 'rocket';
+    const isValidAccountType = accountType === 'personal' || accountType === 'merchant';
+
+    if (!isValidProvider || !isValidAccountType || !phoneNumber) return [];
+
+    return [{
+      id: row.id,
+      provider,
+      account_type: accountType,
+      phone_number: phoneNumber,
+      is_active: true,
+      updated_at: row.updated_at,
+    }];
+  });
+}
+
+// Public GET /api/payments/gateway-configs (Active bKash / Nagad / Rocket destinations)
+// Fully database-driven via the `payment_gateway_configs` Supabase table.
+app.get('/api/payments/gateway-configs', async (_req, res) => {
+  try {
+    const configs = await readActiveGatewayConfigs();
+    if (configs.length === 0) {
+      return res.status(503).json({
+        success: false,
+        error: 'No active payment destinations are configured.',
+      });
     }
 
-    // Normalize provider/account_type to lowercase so frontend lookups
-    // (e.g. "bkash_personal") match the database values exactly.
-    // Supabase text comparisons are case-sensitive; stored values are lowercase.
-    const configs = (data || []).map((row: any) => ({
-      id: row.id,
-      provider: String(row.provider ?? '').toLowerCase(),
-      account_type: String(row.account_type ?? '').toLowerCase(),
-      phone_number: row.phone_number,
-      is_active: row.is_active,
-      updated_at: row.updated_at,
-    }));
-
-    console.log(`[Payments Gateway Configs] Loaded ${configs.length} active gateway configs`);
     return res.status(200).json({ success: true, configs });
   } catch (err: any) {
-    console.error('Supabase fetch error:', err);
-
-    // Graceful fallback when Supabase is not configured or the migration has not
-    // been applied yet. Keeps the checkout UI functional in every environment.
-    return res.status(200).json({
-      success: true,
-      configs: buildFallbackGatewayConfigs(),
-      fallback: true,
-      reason: err?.message ?? 'unknown_error',
+    console.error('[Payments Gateway Configs] Failed to load active configs:', err);
+    return res.status(503).json({
+      success: false,
+      error: 'Payment destinations are temporarily unavailable. Please try again shortly.',
     });
   }
 });
-
-// Builds the database-shaped fallback array from legacy payment_settings.json
-// so the frontend always receives a consistent structure regardless of source.
-function buildFallbackGatewayConfigs() {
-  const fallback = readPaymentSettings();
-  return [
-    { provider: 'bkash', account_type: 'personal', phone_number: fallback.bkash_personal, is_active: true },
-    { provider: 'bkash', account_type: 'merchant', phone_number: fallback.bkash_merchant, is_active: true },
-    { provider: 'nagad', account_type: 'personal', phone_number: fallback.nagad_personal, is_active: true },
-    { provider: 'nagad', account_type: 'merchant', phone_number: fallback.nagad_merchant, is_active: true },
-    { provider: 'rocket', account_type: 'personal', phone_number: fallback.rocket_personal, is_active: true },
-    { provider: 'rocket', account_type: 'merchant', phone_number: fallback.rocket_merchant, is_active: true },
-  ];
-}
 
 // ----------------------------------------------------------------------------
 // Dynamic Legal & Site Content APIs (TOS, Privacy Policy, AUP, Tier Limits)

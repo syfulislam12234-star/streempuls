@@ -1807,16 +1807,17 @@ export const apiClient = {
   // Fetched from the database-driven `payment_gateway_configs` Supabase table.
   // --------------------------------------------------------------------------
   async getGatewayConfigs(): Promise<PaymentGatewayConfig[]> {
-    try {
-      const res = await fetch('/api/payments/gateway-configs');
-      if (res.ok) {
-        const data = await res.json();
-        if (data.success && Array.isArray(data.configs)) return data.configs;
-      }
-    } catch (e) {
-      // Silent fallback; the consuming component falls back to payment settings.
+    const res = await fetch('/api/payments/gateway-configs');
+    const data = await res.json().catch(() => null);
+
+    if (!res.ok || !data?.success) {
+      throw new Error(data?.error || 'Unable to load the current payment destinations.');
     }
-    return [];
+    if (!Array.isArray(data.configs)) {
+      throw new Error('Payment gateway configuration response is invalid.');
+    }
+
+    return data.configs;
   },
 
   // --------------------------------------------------------------------------
