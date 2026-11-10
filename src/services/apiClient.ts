@@ -209,6 +209,9 @@ export interface UserReferralSummary {
   user_email: string;
   user_tier: SubscriptionTier;
   subscription_status: SubscriptionStatus;
+  referral_code?: string | null;
+  affiliate_discount_percent?: number;
+  affiliate_reward_bdt_per_use?: number;
   can_generate_codes: boolean;
   tier_restriction_reason?: string;
   total_referral_earnings_bdt: number;
@@ -1688,16 +1691,14 @@ export const apiClient = {
   },
 
   async getUserWithdrawals(userId: string): Promise<WithdrawalRequest[]> {
-    try {
-      const res = await fetch(`/api/v1/promocodes/withdrawals/${encodeURIComponent(userId)}`, {
-        headers: getAuthHeaders({ 'x-user-id': userId }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        return data.withdrawals || [];
-      }
-    } catch (e) {}
-    return [];
+    const res = await fetch(`/api/v1/promocodes/withdrawals/${encodeURIComponent(userId)}`, {
+      headers: getAuthHeaders({ 'x-user-id': userId }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'Failed to load payout history');
+    }
+    return Array.isArray(data.withdrawals) ? data.withdrawals : [];
   },
 
   async getPaymentSettings(): Promise<any> {

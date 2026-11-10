@@ -62,25 +62,37 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
 
   // Withdrawal State
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [withdrawalLoadFailed, setWithdrawalLoadFailed] = useState(false);
   const [isWithdrawalModalOpen, setIsWithdrawalModalOpen] = useState<boolean>(false);
 
   const subscriptionTier = getSubscriptionTier(currentUser);
   const isStarterFree = subscriptionTier === 'free' || !hasActiveSubscription(currentUser);
 
-  const availableBalance = currentUser.reward_credits_bdt ?? summary?.reward_credits_bdt ?? 0;
+  const availableBalance = summary?.reward_credits_bdt ?? currentUser.reward_credits_bdt ?? 0;
+  const buyerDiscountPercent = summary?.affiliate_discount_percent ?? 15;
+  const commissionPerReferral = summary?.affiliate_reward_bdt_per_use
+    ?? (subscriptionTier === 'business' ? 600 : 300);
 
   const loadReferralData = async () => {
     setIsLoading(true);
     setErrorMessage(null);
     try {
-      const [data, userWithdrawals] = await Promise.all([
+      const [summaryResult, withdrawalsResult] = await Promise.allSettled([
         apiClient.getUserPromoCodes(currentUser.id),
         apiClient.getUserWithdrawals(currentUser.id),
       ]);
-      setSummary(data);
-      setWithdrawals(userWithdrawals);
+      if (summaryResult.status === 'rejected') throw summaryResult.reason;
+      setSummary(summaryResult.value);
+      if (withdrawalsResult.status === 'fulfilled') {
+        setWithdrawals(withdrawalsResult.value);
+        setWithdrawalLoadFailed(false);
+      } else {
+        setWithdrawals([]);
+        setWithdrawalLoadFailed(true);
+      }
     } catch (err: any) {
       console.warn('Failed to load referral data:', err);
+      setErrorMessage('Live referral data is unavailable right now. Showing safe defaults until the database can be reached.');
       // Fallback state if server returns error or user is free
       setSummary({
         user_id: currentUser.id,
@@ -95,8 +107,12 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
         reward_credits_bdt: currentUser.reward_credits_bdt || 0,
         total_referral_uses: 0,
         active_codes_count: 0,
+        referral_code: currentUser.referral_code || null,
+        affiliate_discount_percent: 15,
+        affiliate_reward_bdt_per_use: subscriptionTier === 'business' ? 600 : 300,
         promo_codes: [],
       });
+      setWithdrawalLoadFailed(true);
     } finally {
       setIsLoading(false);
     }
@@ -163,7 +179,7 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Share your promo codes with creators. Your audience gets 15% discount, and you earn up to 600 BDT cash reward per subscriber!
+                Share your referral code. Buyers get {buyerDiscountPercent}% off, and you earn ৳{commissionPerReferral.toLocaleString()} per verified subscriber.
               </p>
             </div>
           </div>
@@ -208,6 +224,13 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
             </div>
           )}
 
+          {isLoading && (
+            <div className="flex items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-950/30 px-4 py-3 text-xs text-sky-200" role="status" aria-live="polite">
+              <Loader2 className="h-4 w-4 animate-spin text-sky-300" />
+              <span>Loading your referral settings, earnings, and payout history…</span>
+            </div>
+          )}
+
           {/* Tier Restriction Warning Banner if user is on Starter Free */}
           {isStarterFree && (
             <div className="p-5 rounded-3xl bg-gradient-to-r from-amber-950/60 via-slate-900 to-amber-950/40 border border-amber-500/50 shadow-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ring-1 ring-amber-500/20">
@@ -223,7 +246,7 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
                     </span>
                   </h4>
                   <p className="text-xs text-amber-200/80 mt-1 max-w-xl">
-                    Promo code creation and referral cash rewards are reserved for <strong>Creator Pro</strong> and <strong>Ultra</strong> plan members. Upgrade today to generate branded promo codes and earn 300 to 600 BDT on every checkout!
+                    Promo code creation and referral cash rewards are reserved for <strong>Creator Pro</strong> and <strong>Ultra</strong> plan members. Upgrade to generate a referral code and earn the current commission for each verified activation.
                   </p>
                 </div>
               </div>
@@ -287,7 +310,7 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
               </div>
               <div>
                 <div className="text-xl sm:text-2xl font-black text-white font-mono">
-                  ৳ {(summary?.total_referral_earnings_bdt || 0).toLocaleString()}
+                    {isLoading ? '—' : `৳ ${(summary?.total_referral_earnings_bdt || 0).toLocaleString()}`}
                 </div>
                 <p className="text-[10px] text-emerald-400 mt-0.5">Paid Referral Credits</p>
               </div>
@@ -301,7 +324,7 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
               </div>
               <div>
                 <div className="text-xl sm:text-2xl font-black text-white font-mono">
-                  {summary?.total_referral_uses || 0}
+                  {isLoading ? '—' : summary?.total_referral_uses || 0}
                 </div>
                 <p className="text-[10px] text-slate-400 mt-0.5">Subscribers Referred</p>
               </div>
@@ -322,21 +345,19 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
 
           {/* Single Permanent Referral Promo Code Showcase (Clean & Hassle-Free) */}
           {(() => {
-            const rawUsername = currentUser.full_name
-              ? currentUser.full_name.trim().split(' ')[0]
-              : currentUser.email.split('@')[0];
-            const cleanUsername = rawUsername.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'CREATOR';
-            const fallbackCode = currentUser.referral_code || `PULSE-${cleanUsername}`;
+            const fallbackCode = summary?.referral_code || currentUser.referral_code || '';
 
-            const primaryPromo = (summary?.promo_codes && summary.promo_codes[0]) || {
+            const storedPromo = summary?.promo_codes?.find((promo) => promo.code === fallbackCode)
+              || summary?.promo_codes?.[0];
+            const primaryPromo = storedPromo || {
               id: `promo-${currentUser.id}`,
               code: fallbackCode,
               creator_id: currentUser.id,
               creator_email: currentUser.email,
               creator_name: currentUser.full_name || currentUser.email.split('@')[0],
               creator_tier: currentUser.subscription_tier,
-              discount_percent: subscriptionTier === 'business' ? 20 : 15,
-              reward_bdt_per_use: subscriptionTier === 'business' ? 600 : 300,
+              discount_percent: buyerDiscountPercent,
+              reward_bdt_per_use: commissionPerReferral,
               usage_count: summary?.total_referral_uses || 0,
               max_uses: 500,
               is_active: true,
@@ -345,13 +366,15 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
               created_at: currentUser.created_at,
             };
 
-            const directLink = `${window.location.origin}/plans?ref=${encodeURIComponent(primaryPromo.code)}`;
+            const directLink = primaryPromo.code
+              ? `${window.location.origin}/plans?ref=${encodeURIComponent(primaryPromo.code)}`
+              : '';
             const isCodeCopied = copiedCode === primaryPromo.code;
             const isLinkCopied = copiedLink === primaryPromo.code;
 
-            const shareMessage = `Stream 24/7 like a pro with StreamPulse! Use my official promo code "${primaryPromo.code}" for an instant ${primaryPromo.discount_percent}% discount: ${directLink}`;
+            const shareMessage = `Stream 24/7 like a pro with StreamPulse! Use my official promo code "${primaryPromo.code}" for an instant ${buyerDiscountPercent}% discount: ${directLink}`;
             const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(shareMessage)}`;
-            const telegramUrl = `https://t.me/share/url?url=${encodeURIComponent(directLink)}&text=${encodeURIComponent(`Get ${primaryPromo.discount_percent}% OFF StreamPulse with code: ${primaryPromo.code}`)}`;
+            const telegramUrl = `https://t.me/share/url?url=${encodeURIComponent(directLink)}&text=${encodeURIComponent(`Get ${buyerDiscountPercent}% OFF StreamPulse with code: ${primaryPromo.code}`)}`;
             const facebookUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(directLink)}`;
 
             return (
@@ -380,10 +403,11 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
                       </span>
                       <div className="flex items-center space-x-3">
                         <span className="px-4 py-2 rounded-2xl font-mono text-xl sm:text-2xl font-black tracking-widest bg-slate-950 text-amber-300 border border-amber-500/50 shadow-inner select-all">
-                          {primaryPromo.code}
+                          {primaryPromo.code || 'Referral code not assigned'}
                         </span>
                         <button
                           onClick={() => handleCopyCode(primaryPromo.code)}
+                          disabled={!primaryPromo.code}
                           className="px-3.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 hover:text-white border border-amber-500/30 transition-all font-semibold text-xs flex items-center space-x-1.5 cursor-pointer shadow-sm active:scale-95"
                           title="Copy Promo Code"
                         >
@@ -407,13 +431,13 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
                       <div className="px-3.5 py-2 rounded-2xl bg-emerald-950/50 border border-emerald-500/30 text-center">
                         <span className="text-[10px] text-emerald-400/80 block font-semibold">Buyer Discount</span>
                         <span className="text-xs sm:text-sm font-black text-emerald-300 font-mono">
-                          {primaryPromo.discount_percent}% OFF
+                          {buyerDiscountPercent}% OFF
                         </span>
                       </div>
                       <div className="px-3.5 py-2 rounded-2xl bg-amber-950/50 border border-amber-500/30 text-center">
                         <span className="text-[10px] text-amber-400/80 block font-semibold">Your Commission</span>
                         <span className="text-xs sm:text-sm font-black text-amber-300 font-mono">
-                          ৳ {primaryPromo.reward_bdt_per_use} <span className="text-[10px]">/sub</span>
+                          ৳ {commissionPerReferral.toLocaleString()} <span className="text-[10px]">/sub</span>
                         </span>
                       </div>
                     </div>
@@ -428,6 +452,7 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
                       </span>
                       <button
                         onClick={() => handleCopyLink(primaryPromo.code)}
+                        disabled={!primaryPromo.code}
                         className="text-xs text-amber-400 hover:text-amber-300 font-bold flex items-center space-x-1 cursor-pointer transition-colors"
                       >
                         {isLinkCopied ? (
@@ -446,10 +471,11 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
 
                     <div className="flex items-center gap-2">
                       <div className="flex-1 px-3.5 py-2.5 bg-slate-900 rounded-xl border border-slate-800 font-mono text-xs text-slate-300 truncate select-all">
-                        {directLink}
+                        {directLink || 'A referral code has not been assigned to this profile yet.'}
                       </div>
                       <button
                         onClick={() => handleCopyLink(primaryPromo.code)}
+                        disabled={!primaryPromo.code}
                         className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-amber-600 to-emerald-600 hover:from-amber-500 hover:to-emerald-500 text-white font-bold text-xs shrink-0 transition-all active:scale-95 cursor-pointer shadow-md shadow-amber-950/40 flex items-center space-x-1.5"
                       >
                         {isLinkCopied ? (
@@ -471,18 +497,18 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-slate-800/80 text-xs text-slate-400">
                     <div className="flex items-center space-x-4 font-mono">
                       <span>
-                        Referred: <strong className="text-white">{primaryPromo.usage_count}</strong> subscribers
+                        Referred: <strong className="text-white">{summary?.total_referral_uses ?? primaryPromo.usage_count}</strong> subscribers
                       </span>
                       <span>&bull;</span>
                       <span>
-                        Total Earned: <strong className="text-emerald-400">৳ {(primaryPromo.total_earned_bdt || 0).toLocaleString()} BDT</strong>
+                        Total Earned: <strong className="text-emerald-400">৳ {(summary?.total_referral_earnings_bdt ?? primaryPromo.total_earned_bdt ?? 0).toLocaleString()} BDT</strong>
                       </span>
                       <span>&bull;</span>
                       <span className="text-slate-500">Lifetime Validity</span>
                     </div>
 
                     {/* Social Share Buttons */}
-                    <div className="flex items-center space-x-2">
+                    {primaryPromo.code && <div className="flex items-center space-x-2">
                       <span className="text-[11px] text-slate-500">Quick Share:</span>
                       <a
                         href={whatsappUrl}
@@ -508,7 +534,7 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
                       >
                         Facebook
                       </a>
-                    </div>
+                    </div>}
                   </div>
                 </div>
               </div>
@@ -524,7 +550,7 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
                   Withdrawal History &amp; Payouts
                 </h4>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-slate-800 text-slate-300">
-                  {withdrawals.length}
+                  {isLoading ? '…' : withdrawalLoadFailed ? '—' : withdrawals.length}
                 </span>
               </div>
               <button
@@ -537,7 +563,16 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
               </button>
             </div>
 
-            {withdrawals.length === 0 ? (
+            {isLoading ? (
+              <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-800 bg-slate-950/60 p-5 text-xs text-slate-400" role="status">
+                <Loader2 className="h-4 w-4 animate-spin" /> Loading payout history…
+              </div>
+            ) : withdrawalLoadFailed ? (
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-800/60 bg-amber-950/30 p-4 text-xs text-amber-200">
+                <span>Could not load payout history from the database.</span>
+                <button onClick={loadReferralData} className="font-bold text-amber-300 hover:text-white">Retry</button>
+              </div>
+            ) : withdrawals.length === 0 ? (
               <div className="p-5 rounded-2xl bg-slate-950/60 border border-slate-800/80 text-center space-y-1">
                 <p className="text-xs text-slate-300 font-semibold">No Payout Requests Yet</p>
                 <p className="text-[11px] text-slate-400">
@@ -633,7 +668,7 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
 
               <div className="p-3 rounded-xl bg-slate-900 border border-slate-800/80 space-y-1">
                 <span className="w-5 h-5 rounded-full bg-emerald-600/20 text-emerald-400 font-bold flex items-center justify-center text-[10px]">2</span>
-                <p className="font-bold text-white">Buyers Get 15% OFF</p>
+                <p className="font-bold text-white">Buyers Get {buyerDiscountPercent}% OFF</p>
                 <p className="text-[11px] text-slate-400 leading-relaxed">
                   Subscribers enter your code at checkout and instantly save up to 1,800 BDT on their streaming plan.
                 </p>
@@ -643,7 +678,7 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
                 <span className="w-5 h-5 rounded-full bg-amber-600/20 text-amber-400 font-bold flex items-center justify-center text-[10px]">3</span>
                 <p className="font-bold text-white">You Earn Cash Credits</p>
                 <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Receive up to 600 BDT credited directly to your account balance for every verified activation.
+                  Earn ৳{commissionPerReferral.toLocaleString()} credited directly to your account balance for every verified activation.
                 </p>
               </div>
             </div>
