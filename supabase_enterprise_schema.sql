@@ -859,17 +859,17 @@ ON CONFLICT (provider, account_type) DO NOTHING;
 CREATE INDEX IF NOT EXISTS idx_payment_gateway_configs_active
   ON public.payment_gateway_configs(is_active, provider, account_type);
 
--- RLS: anyone may read active configs; only service_role (server/admin SQL) may manage
+-- RLS: anyone may read gateway configs; only service_role (server/admin SQL) may manage
 ALTER TABLE public.payment_gateway_configs ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.payment_gateway_configs FROM anon, authenticated;
 GRANT SELECT ON TABLE public.payment_gateway_configs TO anon, authenticated;
 GRANT ALL ON TABLE public.payment_gateway_configs TO service_role;
 
-DROP POLICY IF EXISTS "Public read active payment gateway configs" ON public.payment_gateway_configs;
-CREATE POLICY "Public read active payment gateway configs"
+DROP POLICY IF EXISTS "Allow public read access" ON public.payment_gateway_configs;
+CREATE POLICY "Allow public read access"
   ON public.payment_gateway_configs
   FOR SELECT
-  USING (is_active = TRUE);
+  USING (true);
 
 -- Publish table changes over Supabase Realtime so connected frontends stay in sync
 DO $$

@@ -4821,16 +4821,36 @@ app.get('/api/payment-settings', async (_req, res) => {
 // ----------------------------------------------------------------------------
 app.get('/api/payments/gateway-configs', async (_req, res) => {
   try {
-    const configs = await runAdminQuery(
-      supabase!.from('payment_gateway_configs')
-        .select('id, provider, account_type, phone_number, is_active, updated_at')
-        .eq('is_active', true)
-        .order('provider', { ascending: true })
-        .order('account_type', { ascending: true }),
-      'read active payment gateway configs',
-    );
+    console.log('[Payments Gateway Configs] Fetching active gateway configs from Supabase');
+    const { data, error } = await supabase!
+      .from('payment_gateway_configs')
+      .select('*')
+      .eq('is_active', true)
+      .order('provider', { ascending: true })
+      .order('account_type', { ascending: true });
+
+    if (error) {
+      console.error('[Payments Gateway Configs] Supabase query error:', error);
+      throw error;
+    }
+
+    // Normalize provider/account_type to lowercase so frontend lookups
+    // (e.g. "bkash_personal") match the database values exactly.
+    // Supabase text comparisons are case-sensitive; stored values are lowercase.
+    const configs = (data || []).map((row: any) => ({
+      id: row.id,
+      provider: String(row.provider ?? '').toLowerCase(),
+      account_type: String(row.account_type ?? '').toLowerCase(),
+      phone_number: row.phone_number,
+      is_active: row.is_active,
+      updated_at: row.updated_at,
+    }));
+
+    console.log(`[Payments Gateway Configs] Loaded ${configs.length} active gateway configs`);
     return res.status(200).json({ success: true, configs });
   } catch (err: any) {
+    console.error('[Payments Gateway Configs] Failed to fetch from Supabase, using fallback:', err.message);
+
     // Graceful fallback when Supabase is not configured or the migration has not
     // been applied yet. Keeps the checkout UI functional in every environment.
     const fallback = readPaymentSettings();
