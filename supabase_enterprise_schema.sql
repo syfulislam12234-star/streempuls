@@ -914,6 +914,221 @@ CREATE TABLE IF NOT EXISTS public.creator_promo_codes (
   last_used_at TIMESTAMPTZ
 );
 
+-- ----------------------------------------------------------------------------
+-- 8b. DATABASE-MANAGED CREATOR PROMO CODES
+-- Every profile receives one unique six-character uppercase alphanumeric code.
+-- `profiles.promo_code` and `profiles.promo_code_is_active` are the only
+-- fields an administrator needs to edit in Supabase's Table Editor or SQL
+-- Editor. The synchronization trigger keeps the redemption table current.
+-- ----------------------------------------------------------------------------
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS promo_code VARCHAR(6),
+  ADD COLUMN IF NOT EXISTS promo_code_is_active BOOLEAN NOT NULL DEFAULT TRUE;
+
+CREATE OR REPLACE FUNCTION public.assign_profile_promo_code()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  alphabet CONSTANT TEXT := 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  candidate TEXT;
+  collision_exists BOOLEAN;
+  attempts INTEGER := 0;
+BEGIN
+  -- Serialize profile-code allocation so a concurrent registration cannot
+  -- choose the same six-character value between the collision check and save.
+  PERFORM pg_advisory_xact_lock(hashtext('public.profiles.promo_code'));
+
+  IF NEW.promo_code IS NULL OR btrim(NEW.promo_code) = '' THEN
+    LOOP
+      attempts := attempts + 1;
+
+      SELECT string_agg(
+        substr(alphabet, floor(random() * length(alphabet))::INTEGER + 1, 1),
+        ''
+        ORDER BY position
+      )
+      INTO candidate
+      FROM generate_series(1, 6) AS code_character(position);
+
+      -- Check every database table that can currently redeem a promo value.
+      SELECT EXISTS (
+        SELECT 1
+        FROM public.profiles AS profile
+        WHERE profile.promo_code = candidate
+          AND profile.id <> NEW.id
+
+        UNION ALL
+
+        SELECT 1
+        FROM public.creator_promo_codes AS creator_code
+        WHERE upper(creator_code.code) = candidate
+          AND creator_code.creator_id <> NEW.id
+
+        UNION ALL
+
+        SELECT 1
+        FROM public.coupons AS coupon
+        WHERE upper(coupon.code) = candidate
+      )
+      INTO collision_exists;
+
+      EXIT WHEN NOT collision_exists;
+
+      IF attempts >= 1000 THEN
+        RAISE EXCEPTION 'Unable to allocate a unique promo code after % attempts', attempts
+          USING ERRCODE = 'unique_violation';
+      END IF;
+    END LOOP;
+  ELSE
+    candidate := upper(btrim(NEW.promo_code));
+
+    IF candidate !~ '^[A-Z0-9]{6}$' THEN
+      RAISE EXCEPTION 'Promo codes must contain exactly six uppercase letters or digits'
+        USING ERRCODE = 'check_violation';
+    END IF;
+
+    SELECT EXISTS (
+      SELECT 1
+      FROM public.profiles AS profile
+      WHERE profile.promo_code = candidate
+        AND profile.id <> NEW.id
+
+      UNION ALL
+
+      SELECT 1
+      FROM public.creator_promo_codes AS creator_code
+      WHERE upper(creator_code.code) = candidate
+        AND creator_code.creator_id <> NEW.id
+
+      UNION ALL
+
+      SELECT 1
+      FROM public.coupons AS coupon
+      WHERE upper(coupon.code) = candidate
+    )
+    INTO collision_exists;
+
+    IF collision_exists THEN
+      RAISE EXCEPTION 'Promo code % is already in use', candidate
+        USING ERRCODE = 'unique_violation';
+    END IF;
+  END IF;
+
+  NEW.promo_code := candidate;
+  NEW.promo_code_is_active := COALESCE(NEW.promo_code_is_active, TRUE);
+  RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.sync_profile_promo_code()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  -- A profile is the source of truth. Preserve usage and reward figures in
+  -- creator_promo_codes; only synchronize identity, code, and activation.
+  UPDATE public.creator_promo_codes
+  SET code = NEW.promo_code,
+      is_active = NEW.promo_code_is_active,
+      creator_email = NEW.email,
+      creator_name = NULLIF(btrim(NEW.full_name), ''),
+      creator_tier = COALESCE(NULLIF(btrim(NEW.subscription_tier), ''), 'free')
+  WHERE creator_id = NEW.id;
+
+  IF NOT FOUND THEN
+    INSERT INTO public.creator_promo_codes (
+      id,
+      code,
+      creator_id,
+      creator_email,
+      creator_name,
+      creator_tier,
+      discount_percent,
+      reward_bdt_per_use,
+      is_active,
+      referral_link
+    )
+    VALUES (
+      NEW.id,
+      NEW.promo_code,
+      NEW.id,
+      NEW.email,
+      NULLIF(btrim(NEW.full_name), ''),
+      COALESCE(NULLIF(btrim(NEW.subscription_tier), ''), 'free'),
+      15,
+      8.33,
+      NEW.promo_code_is_active,
+      '/plans?ref=' || NEW.promo_code
+    )
+    ON CONFLICT (id) DO UPDATE
+    SET code = EXCLUDED.code,
+        is_active = EXCLUDED.is_active,
+        creator_email = EXCLUDED.creator_email,
+        creator_name = EXCLUDED.creator_name,
+        creator_tier = EXCLUDED.creator_tier;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_assign_profile_promo_code ON public.profiles;
+CREATE TRIGGER trg_assign_profile_promo_code
+  BEFORE INSERT OR UPDATE OF promo_code, promo_code_is_active
+  ON public.profiles
+  FOR EACH ROW
+  EXECUTE FUNCTION public.assign_profile_promo_code();
+
+DROP TRIGGER IF EXISTS trg_sync_profile_promo_code ON public.profiles;
+CREATE TRIGGER trg_sync_profile_promo_code
+  AFTER INSERT OR UPDATE OF promo_code, promo_code_is_active, email, full_name, subscription_tier
+  ON public.profiles
+  FOR EACH ROW
+  EXECUTE FUNCTION public.sync_profile_promo_code();
+
+-- Generate codes for all existing profiles and create/update their matching
+-- redemption records. Valid existing six-character admin-assigned values are
+-- preserved; absent or invalid values are replaced by generated ones.
+UPDATE public.profiles
+SET promo_code = CASE
+      WHEN upper(btrim(promo_code)) ~ '^[A-Z0-9]{6}$' THEN promo_code
+      ELSE NULL
+    END,
+    promo_code_is_active = COALESCE(promo_code_is_active, TRUE);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_profiles_promo_code_unique
+  ON public.profiles (promo_code)
+  WHERE promo_code IS NOT NULL;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'profiles_promo_code_format_check'
+      AND conrelid = 'public.profiles'::regclass
+  ) THEN
+    ALTER TABLE public.profiles
+      ADD CONSTRAINT profiles_promo_code_format_check
+      CHECK (promo_code IS NULL OR promo_code ~ '^[A-Z0-9]{6}$');
+  END IF;
+END;
+$$;
+
+-- Admin examples (run directly in Supabase SQL Editor, no app deployment):
+-- UPDATE public.profiles
+-- SET promo_code = 'A8X9K2', promo_code_is_active = TRUE
+-- WHERE email = 'creator@example.com';
+--
+-- UPDATE public.profiles
+-- SET promo_code_is_active = FALSE
+-- WHERE id = 'creator-profile-id';
+
 CREATE TABLE IF NOT EXISTS public.withdrawal_requests (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
