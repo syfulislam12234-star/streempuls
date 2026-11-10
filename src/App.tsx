@@ -90,7 +90,7 @@ export function useBroadcastNoticeSound(broadcastNotice: string | null) {
 }
 
 function MainApp() {
-  const { broadcastNotice } = useRealtimeSync();
+  const { broadcastNotice, platformSettings } = useRealtimeSync();
 
   // Play subtle notification sound when RealtimeSyncProvider receives a new broadcast notice
   useBroadcastNoticeSound(broadcastNotice);
@@ -111,6 +111,16 @@ function MainApp() {
   const [isLegalModalOpen, setIsLegalModalOpen] = useState<boolean>(false);
   const [legalInitialTab, setLegalInitialTab] = useState<'terms' | 'privacy'>('terms');
   const [legalInitialSection, setLegalInitialSection] = useState<string | undefined>(undefined);
+
+  const whatsappDigits = platformSettings.whatsapp_number.replace(/[^0-9]/g, '');
+  const platformLinks = [
+    { label: 'YouTube', url: platformSettings.youtube_url },
+    { label: 'Facebook', url: platformSettings.facebook_url },
+    { label: 'Telegram', url: platformSettings.telegram_url },
+    ...(whatsappDigits
+      ? [{ label: `WhatsApp: ${platformSettings.whatsapp_number}`, url: `https://wa.me/${whatsappDigits}` }]
+      : []),
+  ].filter((link) => Boolean(link.url));
 
   const handleNavigateToStudio = () => {
     setIsPlanModalOpen(false);
@@ -341,6 +351,21 @@ function MainApp() {
                 Acceptable Use Policy (AUP)
               </button>
             </div>
+            {platformLinks.length > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs">
+                {platformLinks.map((link) => (
+                  <a
+                    key={link.label}
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-slate-400 hover:text-red-400 underline transition-colors"
+                  >
+                    {link.label}
+                  </a>
+                ))}
+              </div>
+            )}
             <p className="text-slate-400 hidden xl:block">
               Continuous cloud streaming for YouTube &amp; Custom RTMP
             </p>

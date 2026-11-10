@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { apiClient, SiteContent } from '../services/apiClient';
+import { apiClient, PlatformSettings, SiteContent } from '../services/apiClient';
 
 export interface PaymentGatewaySettings {
   bkash_personal: string;
@@ -9,12 +9,12 @@ export interface PaymentGatewaySettings {
   nagad_merchant: string;
   rocket_personal: string;
   rocket_merchant: string;
-  whatsapp_number: string;
 }
 
 export interface RealtimeSyncContextType {
   paymentSettings: PaymentGatewaySettings;
   siteContent: SiteContent;
+  platformSettings: PlatformSettings;
   syncStatus: 'connected' | 'reconnecting' | 'fallback';
   lastSyncedAt: Date | null;
   refreshAllConfigs: () => Promise<void>;
@@ -28,14 +28,13 @@ const DEFAULT_PAYMENT_SETTINGS: PaymentGatewaySettings = {
   nagad_merchant: '01612-345678',
   rocket_personal: '01712-345678',
   rocket_merchant: '01987-654321',
-  whatsapp_number: '+8801712345678',
 };
 
 const DEFAULT_SITE_CONTENT: SiteContent = {
   terms_of_service: 'StreamPulse Terms of Service',
   acceptable_use_policy: 'StreamPulse Acceptable Use Policy',
   privacy_policy: 'StreamPulse Privacy Policy',
-  support_whatsapp: '+8801712345678',
+  support_whatsapp: '',
   tier_limits: {
     free: { maxStreams: 1, maxHours: 10, maxChannels: 1, watermark: true },
     pro: { maxStreams: 2, maxHours: 720, maxChannels: 2, watermark: false },
@@ -45,11 +44,35 @@ const DEFAULT_SITE_CONTENT: SiteContent = {
   last_updated: new Date().toISOString(),
 };
 
+// Blank values intentionally hide each destination until Supabase provides it.
+// They are not contact-link fallbacks.
+const EMPTY_PLATFORM_SETTINGS: PlatformSettings = {
+  youtube_url: '',
+  facebook_url: '',
+  telegram_url: '',
+  whatsapp_number: '',
+  is_active: false,
+};
+
+const normalizePlatformSettings = (settings: Partial<PlatformSettings> | null | undefined): PlatformSettings => {
+  const isActive = settings?.is_active === true;
+
+  return {
+    youtube_url: isActive && typeof settings?.youtube_url === 'string' ? settings.youtube_url.trim() : '',
+    facebook_url: isActive && typeof settings?.facebook_url === 'string' ? settings.facebook_url.trim() : '',
+    telegram_url: isActive && typeof settings?.telegram_url === 'string' ? settings.telegram_url.trim() : '',
+    whatsapp_number: isActive && typeof settings?.whatsapp_number === 'string' ? settings.whatsapp_number.trim() : '',
+    is_active: isActive,
+    updated_at: typeof settings?.updated_at === 'string' ? settings.updated_at : undefined,
+  };
+};
+
 const RealtimeSyncContext = createContext<RealtimeSyncContextType | null>(null);
 
 export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [paymentSettings, setPaymentSettings] = useState<PaymentGatewaySettings>(DEFAULT_PAYMENT_SETTINGS);
   const [siteContent, setSiteContent] = useState<SiteContent>(DEFAULT_SITE_CONTENT);
+  const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(EMPTY_PLATFORM_SETTINGS);
   const [syncStatus, setSyncStatus] = useState<'connected' | 'reconnecting' | 'fallback'>('reconnecting');
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [broadcastNotice, setBroadcastNotice] = useState<string | null>(null);
@@ -61,9 +84,13 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
   // 1. Initial REST API load of latest configs
   const refreshAllConfigs = useCallback(async () => {
     try {
-      const [fetchedSettings, fetchedContent] = await Promise.all([
+      const [fetchedSettings, fetchedContent, fetchedPlatformSettings] = await Promise.all([
         apiClient.getPaymentSettings(),
         apiClient.getSiteContent(),
+        apiClient.getPlatformSettings().catch((err) => {
+          console.warn('[RealtimeSync] Platform settings fetch error:', err);
+          return null;
+        }),
       ]);
 
       if (fetchedSettings) {
@@ -72,6 +99,11 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
       if (fetchedContent) {
         setSiteContent(fetchedContent);
       }
+      setPlatformSettings(
+        fetchedPlatformSettings
+          ? normalizePlatformSettings(fetchedPlatformSettings)
+          : EMPTY_PLATFORM_SETTINGS
+      );
       setLastSyncedAt(new Date());
     } catch (err) {
       console.warn('[RealtimeSync] REST fetch fallback error:', err);
@@ -116,11 +148,24 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
                   'nagad_merchant',
                   'rocket_personal',
                   'rocket_merchant',
-                  'whatsapp_number',
                 ].filter((key) => typeof (row as any)[key] === 'string').map((key) => [key, (row as any)[key]])),
               }));
               setLastSyncedAt(new Date());
               setBroadcastNotice('Payment methods updated by administrator in real time.');
+              setTimeout(() => setBroadcastNotice(null), 4000);
+            }
+          )
+          .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'platform_settings', filter: 'key=eq.primary' },
+            (payload) => {
+              if (payload.eventType === 'DELETE') {
+                setPlatformSettings(EMPTY_PLATFORM_SETTINGS);
+                return;
+              }
+              setPlatformSettings(normalizePlatformSettings(payload.new as Partial<PlatformSettings>));
+              setLastSyncedAt(new Date());
+              setBroadcastNotice('Platform contact links updated by administrator in real time.');
               setTimeout(() => setBroadcastNotice(null), 4000);
             }
           )
@@ -181,13 +226,21 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
           try {
             const data = JSON.parse(event.data);
             if (data.type === 'INITIAL_CONFIG' || data.type === 'CONFIG_UPDATED') {
-              const { paymentSettings: newPayments, siteContent: newContent, message } = data.payload || {};
+              const {
+                paymentSettings: newPayments,
+                siteContent: newContent,
+                platformSettings: newPlatformSettings,
+                message,
+              } = data.payload || {};
 
               if (newPayments) {
                 setPaymentSettings((prev) => ({ ...prev, ...newPayments }));
               }
               if (newContent) {
                 setSiteContent((prev) => ({ ...prev, ...newContent }));
+              }
+              if (newPlatformSettings) {
+                setPlatformSettings(normalizePlatformSettings(newPlatformSettings));
               }
 
               setLastSyncedAt(new Date());
@@ -236,6 +289,7 @@ export const RealtimeSyncProvider: React.FC<{ children: React.ReactNode }> = ({ 
       value={{
         paymentSettings,
         siteContent,
+        platformSettings,
         syncStatus,
         lastSyncedAt,
         refreshAllConfigs,
@@ -263,7 +317,7 @@ export function useConfigInvalidation(
   isOpen: boolean,
   configType: 'payment' | 'content' | 'all' = 'all'
 ) {
-  const { refreshAllConfigs, paymentSettings, siteContent } = useRealtimeSync();
+  const { refreshAllConfigs, paymentSettings, siteContent, platformSettings } = useRealtimeSync();
 
   useEffect(() => {
     if (isOpen) {
@@ -283,5 +337,5 @@ export function useConfigInvalidation(
     return () => window.removeEventListener('focus', handleFocus);
   }, [isOpen, refreshAllConfigs]);
 
-  return { paymentSettings, siteContent, refresh: refreshAllConfigs };
+  return { paymentSettings, siteContent, platformSettings, refresh: refreshAllConfigs };
 }

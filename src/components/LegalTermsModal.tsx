@@ -42,9 +42,11 @@ export const LegalTermsModal: React.FC<LegalTermsModalProps> = ({
   const [copied, setCopied] = useState(false);
 
   // Real-Time live legal policies & fail-safe background invalidation on modal open
-  const { siteContent: realtimeSiteContent } = useRealtimeSync();
+  const { siteContent: realtimeSiteContent, platformSettings } = useRealtimeSync();
   useConfigInvalidation(isOpen, 'content');
   const siteContent = realtimeSiteContent;
+  const whatsappDigits = platformSettings.whatsapp_number.replace(/[^0-9]/g, '');
+  const whatsappUrl = whatsappDigits ? `https://wa.me/${whatsappDigits}` : null;
 
   // Sync tab if initialTab changes when opening
   useEffect(() => {
@@ -704,16 +706,20 @@ export const LegalTermsModal: React.FC<LegalTermsModalProps> = ({
                 <a href="mailto:legal@streampulse.io" className="text-red-400 underline hover:text-red-300">
                   legal@streampulse.io
                 </a>
-                <span>&bull;</span>
-                <a
-                  href={`https://wa.me/${(siteContent?.support_whatsapp || '+8801712345678').replace(/[^0-9]/g, '')}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-emerald-400 font-semibold hover:underline inline-flex items-center space-x-1"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  <span>WhatsApp: {siteContent?.support_whatsapp || '+8801712345678'}</span>
-                </a>
+                {whatsappUrl && (
+                  <>
+                    <span>&bull;</span>
+                    <a
+                      href={whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-emerald-400 font-semibold hover:underline inline-flex items-center space-x-1"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>WhatsApp: {platformSettings.whatsapp_number}</span>
+                    </a>
+                  </>
+                )}
               </div>
             </div>
             <button

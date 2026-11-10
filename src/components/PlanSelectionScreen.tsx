@@ -55,7 +55,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
   onOpenLegal,
 }) => {
   // Real-Time auto-sync & fail-safe background invalidation
-  useConfigInvalidation(true, 'all');
+  const { platformSettings } = useConfigInvalidation(true, 'all');
 
   const [selectedPlanForPayment, setSelectedPlanForPayment] = useState<SubscriptionTier | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -65,6 +65,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
   const [localInitialSection, setLocalInitialSection] = useState<string | undefined>(undefined);
   const [urlReferralCode, setUrlReferralCode] = useState<string | null>(null);
   const [plans, setPlans] = useState<PlanCatalogEntry[]>(DEFAULT_PLAN_CATALOG);
+  const whatsappDigits = platformSettings.whatsapp_number.replace(/[^0-9]/g, '');
 
   const refreshPlans = async () => {
     setPlans(await apiClient.getPlans());
@@ -313,15 +314,17 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
                   {countdownStr}
                 </span>
               </div>
-              <a
-                href={`https://wa.me/8801712345678?text=${encodeURIComponent(`Hello StreamPulse Support, checking on my manual payment status for ${pendingPayment.plan_tier.toUpperCase()} Plan (${pendingPayment.sender_phone ? `Sender: ${pendingPayment.sender_phone}` : `Ref: ${pendingPayment.trx_id}`})`)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full sm:w-auto flex items-center justify-center space-x-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs text-white font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer shadow-md shadow-emerald-950/60"
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span>WhatsApp Support</span>
-              </a>
+              {whatsappDigits && (
+                <a
+                  href={`https://wa.me/${whatsappDigits}?text=${encodeURIComponent(`Hello StreamPulse Support, checking on my manual payment status for ${pendingPayment.plan_tier.toUpperCase()} Plan (${pendingPayment.sender_phone ? `Sender: ${pendingPayment.sender_phone}` : `Ref: ${pendingPayment.trx_id}`})`)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full sm:w-auto flex items-center justify-center space-x-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs text-white font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer shadow-md shadow-emerald-950/60"
+                >
+                  <MessageCircle className="w-4 h-4" />
+                  <span>WhatsApp Support</span>
+                </a>
+              )}
             </div>
           </div>
         );

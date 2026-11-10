@@ -746,6 +746,62 @@ CREATE TABLE IF NOT EXISTS public.admin_settings (
   updated_by TEXT REFERENCES public.profiles(id) ON DELETE SET NULL
 );
 
+-- Public social and support destinations. The single `primary` row is edited
+-- directly from Supabase's Table Editor or SQL Editor; empty values mean that
+-- destination is intentionally not displayed by the application.
+CREATE TABLE IF NOT EXISTS public.platform_settings (
+  key TEXT PRIMARY KEY DEFAULT 'primary',
+  youtube_url TEXT NOT NULL DEFAULT '',
+  facebook_url TEXT NOT NULL DEFAULT '',
+  telegram_url TEXT NOT NULL DEFAULT '',
+  whatsapp_number TEXT NOT NULL DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_by TEXT REFERENCES public.profiles(id) ON DELETE SET NULL
+);
+
+INSERT INTO public.platform_settings (key)
+VALUES ('primary')
+ON CONFLICT (key) DO NOTHING;
+
+ALTER TABLE public.platform_settings ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.platform_settings FROM anon, authenticated;
+GRANT SELECT ON TABLE public.platform_settings TO anon, authenticated;
+GRANT ALL ON TABLE public.platform_settings TO service_role;
+DROP POLICY IF EXISTS "Public read platform settings" ON public.platform_settings;
+CREATE POLICY "Public read platform settings"
+  ON public.platform_settings FOR SELECT USING (TRUE);
+
+CREATE OR REPLACE FUNCTION public.set_platform_settings_updated_at()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  NEW.updated_at = NOW();
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS platform_settings_set_updated_at ON public.platform_settings;
+CREATE TRIGGER platform_settings_set_updated_at
+  BEFORE UPDATE ON public.platform_settings
+  FOR EACH ROW
+  EXECUTE FUNCTION public.set_platform_settings_updated_at();
+
+-- Permit Table Editor updates to reach connected frontend clients immediately.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime')
+     AND NOT EXISTS (
+       SELECT 1 FROM pg_publication_tables
+       WHERE pubname = 'supabase_realtime'
+         AND schemaname = 'public'
+         AND tablename = 'platform_settings'
+     ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.platform_settings;
+  END IF;
+END $$;
+
 -- Payment destinations are individual columns so they can be managed and
 -- observed directly in the Supabase Table Editor and over Supabase Realtime.
 CREATE TABLE IF NOT EXISTS public.payment_gateway_settings (
@@ -756,7 +812,7 @@ CREATE TABLE IF NOT EXISTS public.payment_gateway_settings (
   nagad_merchant TEXT NOT NULL DEFAULT '01612-345678',
   rocket_personal TEXT NOT NULL DEFAULT '01712-345678',
   rocket_merchant TEXT NOT NULL DEFAULT '01987-654321',
-  whatsapp_number TEXT NOT NULL DEFAULT '+8801712345678',
+  whatsapp_number TEXT NOT NULL DEFAULT '',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_by TEXT REFERENCES public.profiles(id) ON DELETE SET NULL
 );
@@ -796,7 +852,7 @@ SELECT
   COALESCE(value->>'nagad_merchant', '01612-345678'),
   COALESCE(value->>'rocket_personal', value->>'rocket_number', '01712-345678'),
   COALESCE(value->>'rocket_merchant', '01987-654321'),
-  COALESCE(value->>'whatsapp_number', '+8801712345678')
+  COALESCE(value->>'whatsapp_number', '')
 FROM public.admin_settings
 WHERE id = 'payment_gateways'
 ON CONFLICT (key) DO NOTHING;

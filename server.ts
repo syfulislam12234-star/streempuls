@@ -140,7 +140,7 @@ function readPaymentSettings() {
     nagad_merchant: '01612-345678',
     rocket_personal: '01712-345678',
     rocket_merchant: '01987-654321',
-    whatsapp_number: '+8801712345678',
+    whatsapp_number: '',
   };
 }
 
@@ -150,7 +150,7 @@ function readSiteContent() {
     terms_of_service: `### StreamPulse Terms of Service\n\nWelcome to StreamPulse. By accessing our 24/7 automated continuous cloud live broadcasting platform, you agree to comply with our broadcast stability standards, platform rules, and subscription terms.\n\n1. **Prepaid Subscriptions**: All streaming quotas, concurrent channels, and server resources are provisioned on a prepaid basis.\n2. **Direct Copy Stream Stability**: StreamPulse provides direct copy encoding (-c:v copy) to maintain maximum visual fidelity and zero transcoding CPU load.\n3. **Account Responsibility**: You are solely responsible for securing your YouTube RTMP stream keys and broadcast destination credentials.`,
     acceptable_use_policy: `### StreamPulse Acceptable Use Policy (AUP)\n\nStreamPulse enforces a strict zero-tolerance policy against abusive, fraudulent, or non-compliant live streams.\n\n1. **Prohibited Content**: Transmission of copyright-infringing content, unauthorized sports rebroadcasts, scams, or adult material that violates YouTube Community Guidelines is strictly prohibited.\n2. **Network Abuse**: Attempting to bypass concurrency caps, spam RTMP endpoints, or abuse server bandwidth will result in immediate permanent suspension without refund.\n3. **Automated Monitoring**: Telemetry feeds and health watchdogs continuously monitor broadcast streams to prevent infrastructure disruption.`,
     privacy_policy: `### StreamPulse Privacy & Data Protection Policy\n\nYour privacy and credential security are our highest priority.\n\n1. **Zero Exposure**: Stream keys and third-party payment transaction IDs are encrypted at rest with AES-256 and never shared with unauthorized third parties.\n2. **Data Minimization**: We only store telemetry logs (bitrate, fps, dropped frames, uptime) necessary for broadcast stability and auto-recovery orchestration.\n3. **User Rights**: You may request complete deletion of your account and uploaded media files at any time through Account Settings or Support.`,
-    support_whatsapp: '+8801712345678',
+    support_whatsapp: '',
     tier_limits: {
       free: { maxStreams: 1, maxHours: 10, maxChannels: 1, watermark: true },
       pro: { maxStreams: 2, maxHours: 720, maxChannels: 2, watermark: false },
@@ -172,11 +172,12 @@ wss.on('connection', (ws: WebSocket) => {
   void Promise.all([
     readPaymentGatewaySettings(),
     readAdminSetting('site_content', readSiteContent()),
-  ]).then(([paymentSettings, siteContent]) => {
+    readActivePlatformSettings().catch(() => null),
+  ]).then(([paymentSettings, siteContent, platformSettings]) => {
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
         type: 'INITIAL_CONFIG',
-        payload: { paymentSettings, siteContent, timestamp: new Date().toISOString() },
+        payload: { paymentSettings, siteContent, platformSettings, timestamp: new Date().toISOString() },
       }));
     }
   }).catch((error) => console.error('[Supabase] Failed to load initial admin configuration:', error));
@@ -2059,6 +2060,37 @@ async function readPaymentGatewaySettings(): Promise<any> {
   return row
     ? Object.fromEntries(PAYMENT_GATEWAY_SETTING_COLUMNS.map((column) => [column, row[column] ?? fallback[column]]))
     : fallback;
+}
+
+async function readActivePlatformSettings(): Promise<{
+  youtube_url: string;
+  facebook_url: string;
+  telegram_url: string;
+  whatsapp_number: string;
+  is_active: boolean;
+  updated_at?: string;
+} | null> {
+  if (!supabase) {
+    throw new Error('Platform settings database is unavailable.');
+  }
+
+  const { data, error } = await supabase
+    .from('platform_settings')
+    .select('youtube_url,facebook_url,telegram_url,whatsapp_number,is_active,updated_at')
+    .eq('key', 'primary')
+    .eq('is_active', true)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+
+  return {
+    youtube_url: typeof data.youtube_url === 'string' ? data.youtube_url.trim() : '',
+    facebook_url: typeof data.facebook_url === 'string' ? data.facebook_url.trim() : '',
+    telegram_url: typeof data.telegram_url === 'string' ? data.telegram_url.trim() : '',
+    whatsapp_number: typeof data.whatsapp_number === 'string' ? data.whatsapp_number.trim() : '',
+    is_active: data.is_active === true,
+    updated_at: data.updated_at,
+  };
 }
 
 async function writePaymentGatewaySettings(settings: any, updatedBy?: string): Promise<any> {
@@ -4822,6 +4854,27 @@ app.get('/api/payment-settings', async (_req, res) => {
   }
 });
 
+// Public social channels and support contact details. Values come only from
+// public.platform_settings and have no application-level fallback.
+app.get('/api/settings/platform', async (_req, res) => {
+  try {
+    const settings = await readActivePlatformSettings();
+    if (!settings) {
+      return res.status(503).json({
+        success: false,
+        error: 'Platform contact settings are not currently active.',
+      });
+    }
+    return res.status(200).json({ success: true, settings });
+  } catch (err: any) {
+    console.error('[Platform Settings] Failed to load settings:', err);
+    return res.status(503).json({
+      success: false,
+      error: 'Platform contact settings are temporarily unavailable.',
+    });
+  }
+});
+
 // ----------------------------------------------------------------------------
 // Retrieves normalized, active payment destinations from the sole checkout source
 // of truth: `payment_gateway_configs`.
@@ -4888,15 +4941,15 @@ app.get('/api/payments/gateway-configs', async (_req, res) => {
 // Public GET /api/site-content (Consumed by user-facing pages and LegalTermsModal)
 app.get('/api/site-content', async (_req, res) => {
   try {
-    const [content, payments] = await Promise.all([
+    const [content, platformSettings] = await Promise.all([
       readAdminSetting('site_content', readSiteContent()),
-      readPaymentGatewaySettings(),
+      readActivePlatformSettings().catch(() => null),
     ]);
     return res.status(200).json({
       success: true,
       content: {
         ...content,
-        support_whatsapp: payments.whatsapp_number || content.support_whatsapp,
+        support_whatsapp: platformSettings?.whatsapp_number || '',
       },
     });
   } catch (err: any) {

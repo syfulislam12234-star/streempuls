@@ -91,7 +91,7 @@ const defaultPaymentSettings = {
   nagad_merchant: '01612-345678',
   rocket_personal: '01712-345678',
   rocket_merchant: '01987-654321',
-  whatsapp_number: '+8801712345678',
+  whatsapp_number: '',
 };
 
 function readPaymentSettings() {
@@ -107,6 +107,30 @@ async function fetchPaymentGatewaySettings() {
     .maybeSingle();
   if (error) throw error;
   return { ...defaultPaymentSettings, ...(data || {}) };
+}
+
+async function fetchActivePlatformSettings() {
+  if (!SUPABASE_ADMIN_CONFIGURED) {
+    throw new Error('Platform settings database is unavailable.');
+  }
+
+  const { data, error } = await supabase
+    .from('platform_settings')
+    .select('youtube_url,facebook_url,telegram_url,whatsapp_number,is_active,updated_at')
+    .eq('key', 'primary')
+    .eq('is_active', true)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+
+  return {
+    youtube_url: typeof data.youtube_url === 'string' ? data.youtube_url.trim() : '',
+    facebook_url: typeof data.facebook_url === 'string' ? data.facebook_url.trim() : '',
+    telegram_url: typeof data.telegram_url === 'string' ? data.telegram_url.trim() : '',
+    whatsapp_number: typeof data.whatsapp_number === 'string' ? data.whatsapp_number.trim() : '',
+    is_active: data.is_active === true,
+    updated_at: data.updated_at,
+  };
 }
 
 // The checkout's receiver numbers come exclusively from this table. Keep this
@@ -151,7 +175,7 @@ function readSiteContent() {
     terms_of_service: 'StreamPulse Terms of Service',
     acceptable_use_policy: 'StreamPulse Acceptable Use Policy',
     privacy_policy: 'StreamPulse Privacy Policy',
-    support_whatsapp: defaultPaymentSettings.whatsapp_number,
+    support_whatsapp: '',
     tier_limits: {
       free: { maxStreams: 1, maxHours: 10, maxChannels: 1, watermark: true },
       pro: { maxStreams: 2, maxHours: 720, maxChannels: 2, watermark: false },
@@ -444,6 +468,27 @@ app.get('/api/payment-settings', async (_req, res, next) => {
   }
 });
 
+// Public social channels and support contact details. This has no hardcoded
+// fallback so Supabase remains the single source of truth.
+app.get('/api/settings/platform', async (_req, res) => {
+  try {
+    const settings = await fetchActivePlatformSettings();
+    if (!settings) {
+      return res.status(503).json({
+        success: false,
+        error: 'Platform contact settings are not currently active.',
+      });
+    }
+    return res.status(200).json({ success: true, settings });
+  } catch (error) {
+    console.error('[Platform Settings] Failed to load settings:', error);
+    return res.status(503).json({
+      success: false,
+      error: 'Platform contact settings are temporarily unavailable.',
+    });
+  }
+});
+
 // This must remain above the final `app.use('/api', ...)` 404 handler.
 app.get('/api/payments/gateway-configs', async (_req, res) => {
   try {
@@ -584,12 +629,12 @@ app.get('/api/subscription/manual-payments/me', requireStreamAuthentication, asy
 app.get('/api/site-content', async (_req, res, next) => {
   try {
     const content = readSiteContent();
-    const paymentSettings = await fetchPaymentGatewaySettings();
+    const platformSettings = await fetchActivePlatformSettings().catch(() => null);
     return res.status(200).json({
       success: true,
       content: {
         ...content,
-        support_whatsapp: paymentSettings.whatsapp_number || content.support_whatsapp,
+        support_whatsapp: platformSettings?.whatsapp_number || '',
       },
     });
   } catch (error) {

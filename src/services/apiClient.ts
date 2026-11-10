@@ -125,6 +125,15 @@ export interface SiteContent {
   last_updated: string;
 }
 
+export interface PlatformSettings {
+  youtube_url: string;
+  facebook_url: string;
+  telegram_url: string;
+  whatsapp_number: string;
+  is_active?: boolean;
+  updated_at?: string;
+}
+
 export interface StreamDestination {
   id: string;
   platform: 'youtube' | 'twitch' | 'kick' | 'custom';
@@ -1798,7 +1807,29 @@ export const apiClient = {
       nagad_merchant: '01612-345678',
       rocket_personal: '01712-345678',
       rocket_merchant: '01987-654321',
-      whatsapp_number: '+8801712345678',
+    };
+  },
+
+  // --------------------------------------------------------------------------
+  // Public Platform Settings (social channels and support WhatsApp)
+  // These values are managed exclusively in Supabase's platform_settings row.
+  // --------------------------------------------------------------------------
+  async getPlatformSettings(): Promise<PlatformSettings> {
+    const res = await fetch('/api/settings/platform');
+    const data = await res.json().catch(() => null);
+
+    if (!res.ok || !data?.success || !data.settings) {
+      throw new Error(data?.error || 'Unable to load platform contact settings.');
+    }
+
+    const settings = data.settings as Partial<PlatformSettings>;
+    return {
+      youtube_url: typeof settings.youtube_url === 'string' ? settings.youtube_url.trim() : '',
+      facebook_url: typeof settings.facebook_url === 'string' ? settings.facebook_url.trim() : '',
+      telegram_url: typeof settings.telegram_url === 'string' ? settings.telegram_url.trim() : '',
+      whatsapp_number: typeof settings.whatsapp_number === 'string' ? settings.whatsapp_number.trim() : '',
+      is_active: settings.is_active === true,
+      updated_at: typeof settings.updated_at === 'string' ? settings.updated_at : undefined,
     };
   },
 
@@ -1837,7 +1868,7 @@ export const apiClient = {
       terms_of_service: `### StreamPulse Terms of Service\n\nWelcome to StreamPulse. By accessing our 24/7 automated continuous cloud live broadcasting platform, you agree to comply with our broadcast stability standards, platform rules, and subscription terms.\n\n1. **Prepaid Subscriptions**: All streaming quotas, concurrent channels, and server resources are provisioned on a prepaid basis.\n2. **Direct Copy Stream Stability**: StreamPulse provides direct copy encoding (-c:v copy) to maintain maximum visual fidelity and zero transcoding CPU load.\n3. **Account Responsibility**: You are solely responsible for securing your YouTube RTMP stream keys and broadcast destination credentials.`,
       acceptable_use_policy: `### StreamPulse Acceptable Use Policy (AUP)\n\nStreamPulse enforces a strict zero-tolerance policy against abusive, fraudulent, or non-compliant live streams.\n\n1. **Prohibited Content**: Transmission of copyright-infringing content, unauthorized sports rebroadcasts, scams, or adult material that violates YouTube Community Guidelines is strictly prohibited.\n2. **Network Abuse**: Attempting to bypass concurrency caps, spam RTMP endpoints, or abuse server bandwidth will result in immediate permanent suspension without refund.\n3. **Automated Monitoring**: Telemetry feeds and health watchdogs continuously monitor broadcast streams to prevent infrastructure disruption.`,
       privacy_policy: `### StreamPulse Privacy & Data Protection Policy\n\nYour privacy and credential security are our highest priority.\n\n1. **Zero Exposure**: Stream keys and third-party payment transaction IDs are encrypted at rest with AES-256 and never shared with unauthorized third parties.\n2. **Data Minimization**: We only store telemetry logs (bitrate, fps, dropped frames, uptime) necessary for broadcast stability and auto-recovery orchestration.\n3. **User Rights**: You may request complete deletion of your account and uploaded media files at any time through Account Settings or Support.`,
-      support_whatsapp: '+8801712345678',
+      support_whatsapp: '',
       tier_limits: {
         free: { maxStreams: 1, maxHours: 10, maxChannels: 1, watermark: true },
         pro: { maxStreams: 2, maxHours: 720, maxChannels: 2, watermark: false },

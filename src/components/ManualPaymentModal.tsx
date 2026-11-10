@@ -145,9 +145,8 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   }, [submittedPayment]);
 
   // Real-Time auto-sync & fail-safe background invalidation on modal open
-  const { paymentSettings: realtimePaymentSettings } = useRealtimeSync();
+  const { platformSettings } = useRealtimeSync();
   useConfigInvalidation(isOpen, 'payment');
-  const paymentSettings = realtimePaymentSettings;
 
   // Database-driven payment gateway configs (bKash / Nagad / Rocket phone numbers)
   const [gatewayConfigs, setGatewayConfigs] = useState<PaymentGatewayConfig[]>([]);
@@ -208,8 +207,8 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
 
   if (!isOpen) return null;
 
-  // WhatsApp support number (from backend settings, with fallback)
-  const WHATSAPP_NUMBER = paymentSettings.whatsapp_number;
+  // Support contact is supplied by the Supabase-backed platform settings API.
+  const WHATSAPP_NUMBER = platformSettings.whatsapp_number;
   const WHATSAPP_DISPLAY = WHATSAPP_NUMBER;
 
   // `payment_gateway_configs` is the single source of truth for payment numbers.
@@ -310,7 +309,10 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const whatsappMessage = encodeURIComponent(
     `Hello StreamPulse Support,\n\nI have submitted a manual payment for StreamPulse 24/7 Live:\n- Plan: ${planTier.toUpperCase()} Plan (${finalAmountToPay} BDT)\n- Payment Method: ${paymentMethod.toUpperCase()} (${accountType})\n- Sender Mobile: ${senderPhone.trim() || '[Receipt Screenshot Attached]'}\n- User Email: ${currentUser.email}\n\nPlease verify and activate my subscription.`
   );
-  const whatsappUrl = `https://wa.me/${WHATSAPP_NUMBER.replace(/[^0-9]/g, '')}?text=${whatsappMessage}`;
+  const whatsappDigits = WHATSAPP_NUMBER.replace(/[^0-9]/g, '');
+  const whatsappUrl = whatsappDigits
+    ? `https://wa.me/${whatsappDigits}?text=${whatsappMessage}`
+    : null;
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4 overflow-y-auto">
@@ -448,16 +450,18 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                 <ArrowRight className="w-4 h-4" />
               </button>
 
-              <a
-                href={whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-semibold flex items-center justify-center space-x-2 transition-colors cursor-pointer"
-              >
-                <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
-                <span>WhatsApp Instant Support</span>
-                <ExternalLink className="w-3 h-3 opacity-70" />
-              </a>
+              {whatsappUrl && (
+                <a
+                  href={whatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-semibold flex items-center justify-center space-x-2 transition-colors cursor-pointer"
+                >
+                  <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>WhatsApp Instant Support</span>
+                  <ExternalLink className="w-3 h-3 opacity-70" />
+                </a>
+              )}
             </div>
           </div>
         ) : (
@@ -903,18 +907,20 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
               </button>
 
               {/* Direct WhatsApp Support Button */}
-              <div className="pt-1 border-t border-slate-800/80">
-                <a
-                  href={whatsappUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-slate-850 border border-emerald-900/40 hover:border-emerald-600/60 text-emerald-400 hover:text-emerald-300 text-xs font-semibold flex items-center justify-center space-x-2 transition-all duration-300 ease-in-out hover:scale-[1.01] active:scale-[0.99] cursor-pointer"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  <span>Have questions or need fast approval? Contact WhatsApp: {WHATSAPP_DISPLAY}</span>
-                  <ExternalLink className="w-3 h-3 opacity-70" />
-                </a>
-              </div>
+              {whatsappUrl && (
+                <div className="pt-1 border-t border-slate-800/80">
+                  <a
+                    href={whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-slate-850 border border-emerald-900/40 hover:border-emerald-600/60 text-emerald-400 hover:text-emerald-300 text-xs font-semibold flex items-center justify-center space-x-2 transition-all duration-300 ease-in-out hover:scale-[1.01] active:scale-[0.99] cursor-pointer"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Have questions or need fast approval? Contact WhatsApp: {WHATSAPP_DISPLAY}</span>
+                    <ExternalLink className="w-3 h-3 opacity-70" />
+                  </a>
+                </div>
+              )}
             </div>
           </form>
         )}
