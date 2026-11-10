@@ -185,7 +185,10 @@ export interface UserPromoCode {
   creator_email: string;
   creator_name?: string;
   creator_tier: SubscriptionTier;
+  discount_percentage?: number;
   discount_percent: number;
+  commission_percentage?: number;
+  commission_amount?: number;
   reward_bdt_per_use: number;
   usage_count: number;
   max_uses: number;
@@ -211,6 +214,8 @@ export interface UserReferralSummary {
   subscription_status: SubscriptionStatus;
   referral_code?: string | null;
   affiliate_discount_percent?: number;
+  affiliate_commission_percentage?: number;
+  /** @deprecated Retained for older API consumers; this value is now a percentage. */
   affiliate_reward_bdt_per_use?: number;
   can_generate_codes: boolean;
   tier_restriction_reason?: string;
@@ -227,10 +232,14 @@ export interface ApplyPromoCodeResult {
   valid: boolean;
   code: string;
   discountBdt: number;
+  discountPercent?: number;
   originalPriceBdt: number;
   finalPriceBdt: number;
   creatorId?: string | null;
   creatorName?: string;
+  commissionPercentage?: number;
+  commissionBdt?: number;
+  /** Calculated percentage commission amount in BDT for this plan. */
   rewardBdt?: number;
   message: string;
 }
@@ -1634,15 +1643,20 @@ export const apiClient = {
       : payload?.code ? [payload] : [];
     const promoCodes: UserPromoCode[] = rawPromoCodes.map((promo: any) => {
       const discountPercent = Number(promo.discount_percent ?? promo.discount_percentage ?? promo.discountPercent ?? 15);
-      const commissionAmount = Number(promo.reward_bdt_per_use ?? promo.commission_amount ?? promo.commission_bdt ?? 300);
+      const commissionPercentage = Number(
+        promo.commission_percentage ?? promo.commission_amount ?? promo.reward_bdt_per_use ?? promo.commission_bdt ?? 8.33,
+      );
       return {
         ...promo,
         creator_id: String(promo.creator_id ?? promo.user_id ?? userId),
         code: String(promo.code || ''),
         creator_email: String(promo.creator_email || ''),
         creator_tier: promo.creator_tier || payload.user_tier || 'free',
+        discount_percentage: Number.isFinite(discountPercent) ? discountPercent : 15,
         discount_percent: Number.isFinite(discountPercent) ? discountPercent : 15,
-        reward_bdt_per_use: Number.isFinite(commissionAmount) ? commissionAmount : 300,
+        commission_percentage: Number.isFinite(commissionPercentage) ? commissionPercentage : 8.33,
+        commission_amount: Number.isFinite(commissionPercentage) ? commissionPercentage : 8.33,
+        reward_bdt_per_use: Number.isFinite(commissionPercentage) ? commissionPercentage : 8.33,
         usage_count: Number(promo.usage_count ?? promo.total_uses ?? 0) || 0,
         max_uses: Number(promo.max_uses ?? 0) || 0,
         is_active: promo.is_active !== false,
@@ -1653,7 +1667,15 @@ export const apiClient = {
     });
     const primaryPromo = promoCodes[0];
     const discountPercent = Number(payload?.affiliate_discount_percent ?? payload?.discount_percentage ?? primaryPromo?.discount_percent ?? 15);
-    const commissionAmount = Number(payload?.affiliate_reward_bdt_per_use ?? payload?.commission_amount ?? primaryPromo?.reward_bdt_per_use ?? 300);
+    const commissionPercentage = Number(
+      payload?.affiliate_commission_percentage
+      ?? payload?.commission_percentage
+      ?? payload?.affiliate_reward_bdt_per_use
+      ?? payload?.commission_amount
+      ?? primaryPromo?.commission_percentage
+      ?? primaryPromo?.commission_amount
+      ?? 8.33,
+    );
 
     return {
       user_id: String(payload?.user_id || userId),
@@ -1662,7 +1684,8 @@ export const apiClient = {
       subscription_status: payload?.subscription_status || 'unpaid',
       referral_code: payload?.referral_code || primaryPromo?.code || null,
       affiliate_discount_percent: Number.isFinite(discountPercent) ? discountPercent : 15,
-      affiliate_reward_bdt_per_use: Number.isFinite(commissionAmount) ? commissionAmount : 300,
+      affiliate_commission_percentage: Number.isFinite(commissionPercentage) ? commissionPercentage : 8.33,
+      affiliate_reward_bdt_per_use: Number.isFinite(commissionPercentage) ? commissionPercentage : 8.33,
       can_generate_codes: Boolean(payload?.can_generate_codes),
       tier_restriction_reason: payload?.tier_restriction_reason,
       total_referral_earnings_bdt: Number(payload?.total_referral_earnings_bdt ?? primaryPromo?.total_earned_bdt ?? 0) || 0,

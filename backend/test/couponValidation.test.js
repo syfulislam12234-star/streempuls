@@ -141,6 +141,61 @@ test('coupon validation yields the same flat discount for Basic and Pro', async 
   assert.equal(business.ok, false);
 });
 
+test('creator referral percentages drive Basic and Pro discount and commission calculations', async () => {
+  const database = new FakeDatabase({
+    creator_promo_codes: [{
+      code: 'RATE833', creator_id: 'creator-1', is_active: true,
+      discount_percentage: 8.33, commission_amount: 8.33,
+    }],
+  });
+  const basic = await validateCouponForPurchase({ code: 'RATE833', planTier: 'basic', basePrice: 1200 }, { database });
+  const pro = await validateCouponForPurchase({ code: 'RATE833', planTier: 'pro', basePrice: 4000 }, { database });
+
+  assert.equal(basic.discountPercent, 8.33);
+  assert.equal(basic.discountBdt, 100);
+  assert.equal(basic.commissionPercentage, 8.33);
+  assert.equal(basic.commissionBdt, 100);
+  assert.equal(pro.discountBdt, 333);
+  assert.equal(pro.commissionBdt, 333);
+});
+
+test('creator referral gives Business 0% buyer discount but calculates commission on plan price', async () => {
+  const database = new FakeDatabase({
+    creator_promo_codes: [{
+      code: 'BUSINESSRATE', creator_id: 'creator-1', is_active: true,
+      discount_percentage: 8.33, commission_percentage: 8.33,
+    }],
+  });
+  const business = await validateCouponForPurchase({
+    code: 'BUSINESSRATE', planTier: 'business', basePrice: 8000,
+  }, { database });
+
+  assert.equal(business.ok, true);
+  assert.equal(business.discountPercent, 0);
+  assert.equal(business.discountBdt, 0);
+  assert.equal(business.commissionPercentage, 8.33);
+  assert.equal(business.commissionBdt, 666);
+});
+
+test('manual payment pricing uses the Supabase referral percentage instead of fixed coupon values', async () => {
+  const database = new FakeDatabase({
+    creator_promo_codes: [{
+      code: 'DYNAMICRATE', creator_id: 'creator-1', is_active: true,
+      discount_percentage: 8.33, commission_amount: 8.33,
+    }],
+  });
+  const pricing = await resolveManualPaymentPricing({
+    planTier: 'basic', couponCode: 'DYNAMICRATE', buyerUserId: 'buyer-1',
+  }, {
+    getTierConfigForPurchase: () => ({ price_bdt: 1200 }),
+    validateCoupon: (args) => validateCouponForPurchase(args, { database }),
+  });
+
+  assert.equal(pricing.ok, true);
+  assert.equal(pricing.discountBdt, 100);
+  assert.equal(pricing.amountBdt, 1100);
+});
+
 test('manual payment pricing rejects invalid coupons without accepting client amounts', async () => {
   const pricing = await resolveManualPaymentPricing({
     planTier: 'basic',

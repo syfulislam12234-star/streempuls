@@ -70,8 +70,10 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
 
   const availableBalance = summary?.reward_credits_bdt ?? currentUser.reward_credits_bdt ?? 0;
   const buyerDiscountPercent = summary?.affiliate_discount_percent ?? 15;
-  const commissionPerReferral = summary?.affiliate_reward_bdt_per_use
-    ?? (subscriptionTier === 'business' ? 600 : 300);
+  const commissionPercentage = summary?.affiliate_commission_percentage
+    ?? summary?.affiliate_reward_bdt_per_use
+    ?? 8.33;
+  const formatPercent = (value: number) => Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 });
 
   const loadReferralData = async () => {
     setIsLoading(true);
@@ -109,7 +111,8 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
         active_codes_count: 0,
         referral_code: currentUser.referral_code || null,
         affiliate_discount_percent: 15,
-        affiliate_reward_bdt_per_use: subscriptionTier === 'business' ? 600 : 300,
+        affiliate_commission_percentage: 8.33,
+        affiliate_reward_bdt_per_use: 8.33,
         promo_codes: [],
       });
       setWithdrawalLoadFailed(true);
@@ -141,6 +144,10 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
   useEffect(() => {
     if (isOpen) {
       loadReferralData();
+      const refreshInterval = window.setInterval(() => {
+        void loadReferralData();
+      }, 10000);
+      return () => window.clearInterval(refreshInterval);
     }
   }, [isOpen, currentUser.id, currentUser.subscription_tier]);
 
@@ -179,7 +186,7 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Share your referral code. Buyers get {buyerDiscountPercent}% off, and you earn ৳{commissionPerReferral.toLocaleString()} per verified subscriber.
+                Share your referral code. Buyers get {formatPercent(buyerDiscountPercent)}% off (Basic/Pro), and you earn {formatPercent(commissionPercentage)}% commission.
               </p>
             </div>
           </div>
@@ -356,8 +363,11 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
               creator_email: currentUser.email,
               creator_name: currentUser.full_name || currentUser.email.split('@')[0],
               creator_tier: currentUser.subscription_tier,
+              discount_percentage: buyerDiscountPercent,
               discount_percent: buyerDiscountPercent,
-              reward_bdt_per_use: commissionPerReferral,
+              commission_percentage: commissionPercentage,
+              commission_amount: commissionPercentage,
+              reward_bdt_per_use: commissionPercentage,
               usage_count: summary?.total_referral_uses || 0,
               max_uses: 500,
               is_active: true,
@@ -372,9 +382,9 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
             const isCodeCopied = copiedCode === primaryPromo.code;
             const isLinkCopied = copiedLink === primaryPromo.code;
 
-            const shareMessage = `Stream 24/7 like a pro with StreamPulse! Use my official promo code "${primaryPromo.code}" for an instant ${buyerDiscountPercent}% discount: ${directLink}`;
+            const shareMessage = `Stream 24/7 like a pro with StreamPulse! Use my official promo code "${primaryPromo.code}" for an instant ${formatPercent(buyerDiscountPercent)}% discount: ${directLink}`;
             const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(shareMessage)}`;
-            const telegramUrl = `https://t.me/share/url?url=${encodeURIComponent(directLink)}&text=${encodeURIComponent(`Get ${buyerDiscountPercent}% OFF StreamPulse with code: ${primaryPromo.code}`)}`;
+            const telegramUrl = `https://t.me/share/url?url=${encodeURIComponent(directLink)}&text=${encodeURIComponent(`Get ${formatPercent(buyerDiscountPercent)}% OFF StreamPulse with code: ${primaryPromo.code}`)}`;
             const facebookUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(directLink)}`;
 
             return (
@@ -431,13 +441,13 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
                       <div className="px-3.5 py-2 rounded-2xl bg-emerald-950/50 border border-emerald-500/30 text-center">
                         <span className="text-[10px] text-emerald-400/80 block font-semibold">Buyer Discount</span>
                         <span className="text-xs sm:text-sm font-black text-emerald-300 font-mono">
-                          {buyerDiscountPercent}% OFF
+                          {formatPercent(buyerDiscountPercent)}% OFF
                         </span>
                       </div>
                       <div className="px-3.5 py-2 rounded-2xl bg-amber-950/50 border border-amber-500/30 text-center">
                         <span className="text-[10px] text-amber-400/80 block font-semibold">Your Commission</span>
                         <span className="text-xs sm:text-sm font-black text-amber-300 font-mono">
-                          ৳ {commissionPerReferral.toLocaleString()} <span className="text-[10px]">/sub</span>
+                          {formatPercent(commissionPercentage)}% <span className="text-[10px]">/sub</span>
                         </span>
                       </div>
                     </div>
@@ -668,17 +678,17 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
 
               <div className="p-3 rounded-xl bg-slate-900 border border-slate-800/80 space-y-1">
                 <span className="w-5 h-5 rounded-full bg-emerald-600/20 text-emerald-400 font-bold flex items-center justify-center text-[10px]">2</span>
-                <p className="font-bold text-white">Buyers Get {buyerDiscountPercent}% OFF</p>
+                <p className="font-bold text-white">Buyers Get {formatPercent(buyerDiscountPercent)}% OFF</p>
                 <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Subscribers enter your code at checkout and instantly save up to 1,800 BDT on their streaming plan.
+                  Subscribers enter your code at checkout to save {formatPercent(buyerDiscountPercent)}% on Basic and Pro plans.
                 </p>
               </div>
 
               <div className="p-3 rounded-xl bg-slate-900 border border-slate-800/80 space-y-1">
                 <span className="w-5 h-5 rounded-full bg-amber-600/20 text-amber-400 font-bold flex items-center justify-center text-[10px]">3</span>
-                <p className="font-bold text-white">You Earn Cash Credits</p>
+                <p className="font-bold text-white">You Earn {formatPercent(commissionPercentage)}% Commission</p>
                 <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Earn ৳{commissionPerReferral.toLocaleString()} credited directly to your account balance for every verified activation.
+                  Earn {formatPercent(commissionPercentage)}% credited directly to your account balance for every verified activation.
                 </p>
               </div>
             </div>

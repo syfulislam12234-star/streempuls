@@ -17,8 +17,9 @@ function isExpired(record) {
 }
 
 function isExhausted(used, maximum) {
+  if (maximum === undefined || maximum === null || maximum === '') return false;
   const maxUses = Number(maximum || 0);
-  return !Number.isFinite(maxUses) || maxUses < 0 || Number(used || 0) >= maxUses;
+  return Number.isFinite(maxUses) && maxUses > 0 && Number(used || 0) >= maxUses;
 }
 
 function fixedDiscountForTier(planTier, basePrice) {
@@ -38,9 +39,6 @@ export async function validateCouponForPurchase({ code, planTier, buyerUserId, b
   if (!cleanCode || !normalizedTier || !Number.isFinite(Number(basePrice)) || Number(basePrice) < 0) {
     return { ok: false, status: 400, error: INVALID_COUPON };
   }
-  const discountBdt = fixedDiscountForTier(normalizedTier, Number(basePrice));
-  if (!discountBdt) return { ok: false, status: 400, error: INVALID_COUPON };
-
   let creatorPromo = null;
   const { data: creatorData, error: creatorLookupError } = await database
     .from('creator_promo_codes')
@@ -53,6 +51,17 @@ export async function validateCouponForPurchase({ code, planTier, buyerUserId, b
   if (!creatorLookupError) creatorPromo = creatorData;
 
   if (creatorPromo) {
+    const discountValue = Number(creatorPromo.discount_percentage ?? creatorPromo.discount_percent);
+    const commissionPercentage = Number(creatorPromo.commission_percentage ?? creatorPromo.commission_amount);
+    const discountPercentage = normalizedTier === 'business'
+      ? 0
+      : Number.isFinite(discountValue) ? Math.min(100, Math.max(0, discountValue)) : 0;
+    const normalizedCommission = Number.isFinite(commissionPercentage)
+      ? Math.max(0, commissionPercentage)
+      : 0;
+    const discountBdt = Math.round((Number(basePrice) * discountPercentage) / 100);
+    const commissionBdt = Math.round((Number(basePrice) * normalizedCommission) / 100);
+
     if (!creatorPromo.is_active
       || isExhausted(creatorPromo.usage_count, creatorPromo.max_uses)
       || isExpired(creatorPromo)
@@ -78,11 +87,15 @@ export async function validateCouponForPurchase({ code, planTier, buyerUserId, b
       ok: true,
       discountBdt,
       code: creatorPromo.code,
-      discountType: 'fixed_bdt',
-      discountValue: discountBdt,
-      creatorId: creatorPromo.creator_id || null,
+      discountType: 'percent',
+      discountValue: discountPercentage,
+      discountPercent: discountPercentage,
+      commissionPercentage: normalizedCommission,
+      commissionBdt,
+      isCreatorPromo: true,
+      creatorId: creatorPromo.creator_id || creatorPromo.user_id || null,
       creatorName: creatorPromo.creator_name || null,
-      rewardBdt: Number(creatorPromo.reward_bdt_per_use) || 0,
+      rewardBdt: commissionBdt,
     };
   }
 
@@ -100,12 +113,19 @@ export async function validateCouponForPurchase({ code, planTier, buyerUserId, b
     return { ok: false, status: 400, error: INVALID_COUPON };
   }
 
+  const discountBdt = fixedDiscountForTier(normalizedTier, Number(basePrice));
+  if (discountBdt === null || discountBdt === 0) return { ok: false, status: 400, error: INVALID_COUPON };
+
   return {
     ok: true,
     discountBdt,
     code: coupon.code,
     discountType: 'fixed_bdt',
     discountValue: discountBdt,
+    discountPercent: Math.round((discountBdt / Number(basePrice)) * 100),
+    commissionPercentage: 0,
+    commissionBdt: 0,
+    isCreatorPromo: false,
     creatorId: null,
     creatorName: null,
     rewardBdt: 0,

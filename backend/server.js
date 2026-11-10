@@ -1045,7 +1045,7 @@ app.get('/api/v1/promocodes/user/:userId', requireStreamAuthentication, async (r
         user_id: userId,
         code,
         discount_percentage: 15,
-        commission_amount: tier === 'business' ? 600 : 300,
+        commission_amount: 8.33,
         is_active: true,
       }).select('*').single();
 
@@ -1070,9 +1070,9 @@ app.get('/api/v1/promocodes/user/:userId', requireStreamAuthentication, async (r
 
     const code = String(promoRecord.code || '');
     const storedDiscount = Number(promoRecord.discount_percentage);
-    const storedCommission = Number(promoRecord.commission_amount);
+    const storedCommission = Number(promoRecord.commission_percentage ?? promoRecord.commission_amount);
     const discountPercent = Number.isFinite(storedDiscount) ? storedDiscount : 15;
-    const commissionAmount = Number.isFinite(storedCommission) ? storedCommission : tier === 'business' ? 600 : 300;
+    const commissionPercentage = Number.isFinite(storedCommission) ? storedCommission : 8.33;
     const promoCode = {
       ...promoRecord,
       creator_id: promoRecord.creator_id || userId,
@@ -1081,8 +1081,9 @@ app.get('/api/v1/promocodes/user/:userId', requireStreamAuthentication, async (r
       creator_tier: tier,
       discount_percentage: discountPercent,
       discount_percent: discountPercent,
-      commission_amount: commissionAmount,
-      reward_bdt_per_use: commissionAmount,
+      commission_percentage: commissionPercentage,
+      commission_amount: commissionPercentage,
+      reward_bdt_per_use: commissionPercentage,
       usage_count: Number(promoRecord.usage_count) || 0,
       total_earned_bdt: Number(promoRecord.total_earned_bdt) || 0,
       referral_link: `${req.protocol}://${req.get('host')}/plans?ref=${encodeURIComponent(code)}`,
@@ -1100,7 +1101,8 @@ app.get('/api/v1/promocodes/user/:userId', requireStreamAuthentication, async (r
         subscription_status: user.subscription_status,
         referral_code: code,
         affiliate_discount_percent: discountPercent,
-        affiliate_reward_bdt_per_use: commissionAmount,
+        affiliate_commission_percentage: commissionPercentage,
+        affiliate_reward_bdt_per_use: commissionPercentage,
         can_generate_codes: tier !== 'free' && ['active', 'paid'].includes(user.subscription_status),
         tier_restriction_reason: tier === 'free' || !['active', 'paid'].includes(user.subscription_status)
           ? 'Referral cash rewards are available to eligible active paid-plan members.'
@@ -1173,12 +1175,15 @@ registerCouponValidationRoute(app, {
         valid: true,
         code: result.code,
         discountType: 'fixed_bdt',
-        discountValue: result.discountBdt,
+        discountValue: result.discountPercent,
+        discountPercent: result.discountPercent,
         discountBdt: result.discountBdt,
         originalPriceBdt: basePrice,
         finalPriceBdt: Math.max(0, basePrice - result.discountBdt),
         creatorId: result.creatorId,
         creatorName: result.creatorName,
+        commissionPercentage: result.commissionPercentage,
+        commissionBdt: result.commissionBdt,
         rewardBdt: result.rewardBdt,
         message: `Code applied! Saved ${result.discountBdt.toLocaleString()} BDT`,
       });

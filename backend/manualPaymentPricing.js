@@ -15,7 +15,7 @@ export async function resolveManualPaymentPricing({ planTier, couponCode, buyerU
 
   let discountBdt = 0;
   let normalizedCode = null;
-  if (planTier !== 'business' && couponCode !== undefined) {
+  if (couponCode !== undefined) {
     const coupon = await validateCoupon({
       code: couponCode,
       planTier,
@@ -23,7 +23,11 @@ export async function resolveManualPaymentPricing({ planTier, couponCode, buyerU
       basePrice,
     });
     if (!coupon.ok) return coupon;
-    discountBdt = Math.min(basePrice, FIXED_COUPON_DISCOUNTS[planTier]);
+    discountBdt = planTier === 'business'
+      ? 0
+      : coupon.isCreatorPromo
+        ? Math.min(basePrice, Number(coupon.discountBdt) || 0)
+        : Math.min(basePrice, FIXED_COUPON_DISCOUNTS[planTier]);
     normalizedCode = String(coupon.code).trim().toUpperCase();
   }
 

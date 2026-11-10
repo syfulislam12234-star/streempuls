@@ -68,18 +68,12 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const basePriceBdt = priceBdt ?? DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier)?.price_bdt ?? 0;
-  const fixedCouponDiscountBdt = planTier === 'basic' ? 100 : planTier === 'pro' ? 150 : 0;
-  const discountBdt = appliedPromo && planTier !== 'business' ? Math.min(fixedCouponDiscountBdt, basePriceBdt) : 0;
+  const discountBdt = appliedPromo && planTier !== 'business'
+    ? Math.min(appliedPromo.discountBdt, basePriceBdt)
+    : 0;
   const finalAmountToPay = Math.max(0, basePriceBdt - discountBdt);
 
   const handleApplyPromo = async (codeOverride?: string) => {
-    if (planTier === 'business') {
-      setAppliedPromo(null);
-      setPromoCodeInput('');
-      setPromoError(null);
-      setPromoSuccessMsg(null);
-      return;
-    }
     const rawCode = codeOverride !== undefined ? codeOverride : promoCodeInput;
     const code = rawCode.trim().toUpperCase();
     if (!code) {
@@ -99,7 +93,9 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
         setAppliedPromo(result);
         const canonicalCode = result.code.trim().toUpperCase();
         setPromoCodeInput(canonicalCode);
-        setPromoSuccessMsg(`Code applied! Saved ${Math.min(fixedCouponDiscountBdt, basePriceBdt)} BDT`);
+        setPromoSuccessMsg(
+          `Code applied! ${Number(result.discountPercent ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}% off${result.discountBdt > 0 ? `, saved ${result.discountBdt.toLocaleString()} BDT` : ''}`,
+        );
       } else {
         setAppliedPromo(null);
         setPromoError(result.message || 'Promo code is invalid or expired.');
@@ -244,7 +240,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
         accountNumber: currentAccountNumber,
         senderPhone: senderPhone.trim() || undefined,
         screenshotUrl: uploadedScreenshotUrl,
-        couponCode: planTier === 'business' ? undefined : appliedPromo?.code.trim().toUpperCase(),
+        couponCode: appliedPromo?.code.trim().toUpperCase(),
         discountBdt,
       });
 
@@ -433,12 +429,14 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                 <span className="font-mono">{basePriceBdt.toLocaleString()} BDT</span>
               </div>
 
-              {appliedPromo && planTier !== 'business' && (
+              {appliedPromo && (
                 <div className="flex justify-between items-center text-emerald-400 bg-emerald-950/40 border border-emerald-500/30 px-3 py-2 rounded-xl text-xs">
                   <div className="flex items-center space-x-1.5 min-w-0">
                     <Tag className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
                     <span className="font-mono font-bold">{appliedPromo.code}</span>
-                    <span className="text-emerald-300/80">(Saved {discountBdt} BDT)</span>
+                    <span className="text-emerald-300/80">
+                      ({Number(appliedPromo.discountPercent ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}% off{discountBdt > 0 ? ` · Saved ${discountBdt.toLocaleString()} BDT` : ' · creator commission applies'})
+                    </span>
                   </div>
                   <div className="flex items-center space-x-2 shrink-0">
                     <span className="font-mono font-bold">-{discountBdt.toLocaleString()} BDT</span>
@@ -455,9 +453,9 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
               )}
 
               {/* Promo Code Input Block */}
-              {planTier === 'business' ? (
+              {planTier === 'business' && !appliedPromo ? (
                 <p className="pt-2 border-t border-slate-800/80 text-[11px] text-slate-400">
-                  Coupons and discounts are not available for the Business plan.
+                  Business receives no buyer discount. A valid referral code can still credit the creator commission.
                 </p>
               ) : !appliedPromo ? (
                 <div className="pt-2 border-t border-slate-800/80 space-y-2">

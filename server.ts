@@ -32,6 +32,7 @@ import { downloadVideoToLocalFile } from './backend/localVideoSource.js';
 import { directCopyIneligibility, parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryMb, sampleProcessCpuPercent } from './backend/ffmpegProgress.js';
 import { scheduleRestartAfterExit } from './backend/ffmpegLifecycle.js';
 import { getCacheFallbackReason, retryCachePreparation } from './backend/cacheFallback.js';
+import { validateCouponForPurchase } from './backend/couponValidation.js';
 import {
   clusterRegistry,
   TIER_RESOURCE_PROFILES,
@@ -618,7 +619,7 @@ export interface UserPromoCode {
   creator_name?: string;
   creator_tier: SubscriptionTier;
   discount_percent: number;      // Discount applied for buyer (e.g. 15%)
-  reward_bdt_per_use: number;    // Earning in BDT awarded to creator per usage (e.g. 300 BDT)
+  reward_bdt_per_use: number;    // Commission percentage awarded to creator per usage (e.g. 8.33%)
   usage_count: number;
   max_uses: number;
   is_active: boolean;
@@ -645,7 +646,7 @@ function readLocalPromoCodes(): UserPromoCode[] {
       creator_name: 'Pro Partner Creator',
       creator_tier: 'pro',
       discount_percent: 15,
-      reward_bdt_per_use: 300,
+      reward_bdt_per_use: 8.33,
       usage_count: 6,
       max_uses: 250,
       is_active: true,
@@ -661,7 +662,7 @@ function readLocalPromoCodes(): UserPromoCode[] {
       creator_name: 'Ultra Broadcaster Studio',
       creator_tier: 'business',
       discount_percent: 20,
-      reward_bdt_per_use: 600,
+      reward_bdt_per_use: 8.33,
       usage_count: 12,
       max_uses: 500,
       is_active: true,
@@ -1755,14 +1756,12 @@ app.post('/api/subscription/manual-payment', requireSupabaseUser, async (req, re
     const {
       userId,
       planTier: requestedPlanTier,
-      amountBdt,
       paymentMethod,
       accountNumber,
       senderPhone,
       trxId,
       screenshotUrl,
       couponCode,
-      discountBdt,
     } = req.body;
     const planTier = typeof requestedPlanTier === 'string'
       ? requestedPlanTier.trim().toLowerCase() as SubscriptionTier
@@ -1828,11 +1827,23 @@ app.post('/api/subscription/manual-payment', requireSupabaseUser, async (req, re
     }
 
     const tierConfig = getTierConfig(planTier);
-    const requestedAmount = amountBdt === undefined ? tierConfig.price_bdt : Number(amountBdt);
-    if (!Number.isFinite(requestedAmount) || requestedAmount < 0) {
-      return res.status(400).json({ success: false, error: 'A valid payment amount is required.' });
+    const basePrice = tierConfig.price_bdt;
+    let calculatedDiscountBdt = 0;
+    let normalizedCouponCode: string | undefined;
+    if (couponCode) {
+      const couponResult = await validateCouponForPurchase({
+        code: String(couponCode).trim().toUpperCase(),
+        planTier,
+        buyerUserId: user.id,
+        basePrice,
+      });
+      if (!couponResult.ok) {
+        return res.status(couponResult.status).json({ success: false, error: couponResult.error });
+      }
+      calculatedDiscountBdt = planTier === 'business' ? 0 : Math.min(basePrice, couponResult.discountBdt);
+      normalizedCouponCode = couponResult.code;
     }
-    const finalAmount = requestedAmount;
+    const finalAmount = Math.max(0, basePrice - calculatedDiscountBdt);
 
     const nowIso = new Date().toISOString();
     const newPaymentRequest: PaymentRequest = {
@@ -1848,8 +1859,8 @@ app.post('/api/subscription/manual-payment', requireSupabaseUser, async (req, re
       trx_id: cleanTrxId,
       screenshot_url: screenshotUrl || undefined,
       status: 'pending',
-      coupon_code: couponCode ? String(couponCode).trim().toUpperCase() : undefined,
-      discount_bdt: typeof discountBdt === 'number' ? discountBdt : 0,
+      coupon_code: normalizedCouponCode,
+      discount_bdt: calculatedDiscountBdt,
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -2240,7 +2251,7 @@ app.get('/api/v1/promocodes/user/:userId', async (req, res) => {
         user_id: userId,
         code,
         discount_percentage: 15,
-        commission_amount: tier === 'business' ? 600 : 300,
+        commission_amount: 8.33,
         is_active: true,
       }).select('*').single();
 
@@ -2264,9 +2275,9 @@ app.get('/api/v1/promocodes/user/:userId', async (req, res) => {
 
     const code = String(promoRecord.code || '');
     const storedDiscount = Number(promoRecord.discount_percentage);
-    const storedCommission = Number(promoRecord.commission_amount);
+    const storedCommission = Number(promoRecord.commission_percentage ?? promoRecord.commission_amount);
     const discountPercent = Number.isFinite(storedDiscount) ? storedDiscount : 15;
-    const commissionAmount = Number.isFinite(storedCommission) ? storedCommission : tier === 'business' ? 600 : 300;
+    const commissionPercentage = Number.isFinite(storedCommission) ? storedCommission : 8.33;
     const promoCode: UserPromoCode = {
       ...promoRecord,
       creator_id: promoRecord.creator_id || userId,
@@ -2275,8 +2286,9 @@ app.get('/api/v1/promocodes/user/:userId', async (req, res) => {
       creator_tier: tier,
       discount_percentage: discountPercent,
       discount_percent: discountPercent,
-      commission_amount: commissionAmount,
-      reward_bdt_per_use: commissionAmount,
+      commission_percentage: commissionPercentage,
+      commission_amount: commissionPercentage,
+      reward_bdt_per_use: commissionPercentage,
       usage_count: Number(promoRecord.usage_count) || 0,
       total_earned_bdt: Number(promoRecord.total_earned_bdt) || 0,
       referral_link: `${req.protocol}://${req.get('host')}/plans?ref=${encodeURIComponent(code)}`,
@@ -2293,7 +2305,8 @@ app.get('/api/v1/promocodes/user/:userId', async (req, res) => {
         subscription_status: user.subscription_status,
         referral_code: code,
         affiliate_discount_percent: discountPercent,
-        affiliate_reward_bdt_per_use: commissionAmount,
+        affiliate_commission_percentage: commissionPercentage,
+        affiliate_reward_bdt_per_use: commissionPercentage,
         can_generate_codes: tier !== 'free' && ['active', 'paid'].includes(user.subscription_status),
         tier_restriction_reason: tier === 'free' || !['active', 'paid'].includes(user.subscription_status)
           ? 'Referral cash rewards are available to eligible active paid-plan members.'
@@ -2406,86 +2419,35 @@ app.post('/api/v1/promocodes/request', handleCreatePromoCodeRoute);
 app.post('/api/v1/promocodes/apply', async (req, res) => {
   try {
     const { code, planTier = 'pro', buyerUserId } = req.body;
-    if (!code) {
-      return res.status(400).json({ success: false, error: 'Promo code is required.' });
+    const cleanCode = typeof code === 'string' ? code.trim().toUpperCase() : '';
+    const tierConfig = getTierConfig(planTier);
+    if (!cleanCode) return res.status(400).json({ success: false, error: 'Promo code is required.' });
+    if (!tierConfig || !Number.isFinite(tierConfig.price_bdt)) {
+      return res.status(400).json({ success: false, error: 'A valid plan tier is required.' });
     }
+    const result = await validateCouponForPurchase({
+      code: cleanCode,
+      planTier,
+      buyerUserId: buyerUserId || null,
+      basePrice: tierConfig.price_bdt,
+    });
+    if (!result.ok) return res.status(result.status).json({ success: false, error: result.error });
 
-    const cleanCode = String(code).trim().toUpperCase();
-    const allPromoCodes = readLocalPromoCodes();
-    const matchedPromo = allPromoCodes.find((c) => c.code.toUpperCase() === cleanCode);
-
-    // If matches a UserPromoCode
-    if (matchedPromo) {
-      if (!matchedPromo.is_active) {
-        return res.status(400).json({ success: false, error: 'This promo code is currently inactive.' });
-      }
-
-      if (matchedPromo.usage_count >= matchedPromo.max_uses) {
-        return res.status(400).json({ success: false, error: 'Promo code usage limit has been reached.' });
-      }
-
-      // Self-referral prevention guardrail
-      if (buyerUserId && matchedPromo.creator_id === buyerUserId) {
-        return res.status(400).json({ success: false, error: 'You cannot use your own referral promo code on your subscription.' });
-      }
-
-      // Check creator's paid status
-      const users = readLocalUsers();
-      const creator = users.find((u) => u.id === matchedPromo.creator_id);
-      if (creator && (creator.subscription_status !== 'active' || creator.subscription_tier === 'free')) {
-        return res.status(400).json({ success: false, error: 'This creator referral code is temporarily inactive because the creator does not have an active Creator Pro or Ultra plan.' });
-      }
-
-      const tierConfig = getTierConfig(planTier);
-      const basePrice = tierConfig.price_bdt;
-      const discountBdt = Math.round((basePrice * matchedPromo.discount_percent) / 100);
-      const finalPrice = Math.max(0, basePrice - discountBdt);
-
-      return res.status(200).json({
-        success: true,
-        valid: true,
-        code: matchedPromo.code,
-        discountPercent: matchedPromo.discount_percent,
-        discountBdt,
-        originalPriceBdt: basePrice,
-        finalPriceBdt: finalPrice,
-        creatorId: matchedPromo.creator_id,
-        creatorName: matchedPromo.creator_name,
-        rewardBdt: matchedPromo.reward_bdt_per_use,
-        message: `Promo code '${matchedPromo.code}' applied! ${matchedPromo.discount_percent}% discount saved ${discountBdt.toLocaleString()} BDT.`,
-      });
-    }
-
-    // Fallback to checking admin coupons (e.g. PULSE20, CREATOR500, VIP30)
-    const matchCoupon = await runAdminQuery(
-      supabase!.from('coupons').select('*').eq('code', cleanCode).eq('is_active', true).maybeSingle(),
-      'apply admin coupon',
-    );
-    if (matchCoupon) {
-      const tierConfig = getTierConfig(planTier);
-      const basePrice = tierConfig.price_bdt;
-      let discountBdt = 0;
-      if (matchCoupon.discount_type === 'percent') {
-        discountBdt = Math.round((basePrice * matchCoupon.discount_value) / 100);
-      } else {
-        discountBdt = Math.min(basePrice, matchCoupon.discount_value);
-      }
-
-      return res.status(200).json({
-        success: true,
-        valid: true,
-        code: matchCoupon.code,
-        discountPercent: matchCoupon.discount_type === 'percent' ? matchCoupon.discount_value : Math.round((discountBdt / basePrice) * 100),
-        discountBdt,
-        originalPriceBdt: basePrice,
-        finalPriceBdt: Math.max(0, basePrice - discountBdt),
-        creatorId: null,
-        rewardBdt: 0,
-        message: `Coupon code '${matchCoupon.code}' applied! Saved ${discountBdt.toLocaleString()} BDT.`,
-      });
-    }
-
-    return res.status(404).json({ success: false, error: `Promo code '${cleanCode}' is invalid or expired.` });
+    return res.status(200).json({
+      success: true,
+      valid: true,
+      code: result.code,
+      discountPercent: result.discountPercent,
+      discountBdt: result.discountBdt,
+      originalPriceBdt: tierConfig.price_bdt,
+      finalPriceBdt: Math.max(0, tierConfig.price_bdt - result.discountBdt),
+      creatorId: result.creatorId,
+      creatorName: result.creatorName,
+      commissionPercentage: result.commissionPercentage,
+      commissionBdt: result.commissionBdt,
+      rewardBdt: result.rewardBdt,
+      message: `Code applied! ${result.discountPercent}% off${result.discountBdt ? `, saved ${result.discountBdt.toLocaleString()} BDT` : ''}.`,
+    });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err.message });
   }
