@@ -54,6 +54,7 @@ const EMPTY_PLATFORM_SETTINGS: PlatformSettings = {
   terms_notice: undefined,
   aup_notice: undefined,
   privacy_notice: undefined,
+  tutorials_content: undefined,
   is_active: false,
 };
 
@@ -69,6 +70,7 @@ const normalizePlatformSettings = (settings: Partial<PlatformSettings> | null | 
     terms_notice: typeof settings?.terms_notice === 'string' ? settings.terms_notice : undefined,
     aup_notice: typeof settings?.aup_notice === 'string' ? settings.aup_notice : undefined,
     privacy_notice: typeof settings?.privacy_notice === 'string' ? settings.privacy_notice : undefined,
+    tutorials_content: typeof settings?.tutorials_content === 'string' ? settings.tutorials_content : undefined,
     is_active: isActive,
     updated_at: typeof settings?.updated_at === 'string' ? settings.updated_at : undefined,
   };

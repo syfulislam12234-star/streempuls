@@ -2070,6 +2070,7 @@ async function readPlatformSettings(): Promise<{
   terms_notice?: string;
   aup_notice?: string;
   privacy_notice?: string;
+  tutorials_content?: string;
   is_active: boolean;
   updated_at?: string;
 } | null> {
@@ -2079,7 +2080,7 @@ async function readPlatformSettings(): Promise<{
 
   const { data, error } = await supabase
     .from('platform_settings')
-    .select('youtube_url,facebook_url,telegram_url,whatsapp_number,terms_notice,aup_notice,privacy_notice,is_active,updated_at')
+    .select('youtube_url,facebook_url,telegram_url,whatsapp_number,terms_notice,aup_notice,privacy_notice,tutorials_content,is_active,updated_at')
     .eq('key', 'primary')
     .maybeSingle();
   if (error) throw error;
@@ -2093,6 +2094,7 @@ async function readPlatformSettings(): Promise<{
     terms_notice: typeof data.terms_notice === 'string' ? data.terms_notice : undefined,
     aup_notice: typeof data.aup_notice === 'string' ? data.aup_notice : undefined,
     privacy_notice: typeof data.privacy_notice === 'string' ? data.privacy_notice : undefined,
+    tutorials_content: typeof data.tutorials_content === 'string' ? data.tutorials_content : undefined,
     is_active: data.is_active === true,
     updated_at: data.updated_at,
   };

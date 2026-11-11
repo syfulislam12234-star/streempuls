@@ -133,6 +133,7 @@ export interface PlatformSettings {
   terms_notice?: string;
   aup_notice?: string;
   privacy_notice?: string;
+  tutorials_content?: string;
   is_active?: boolean;
   updated_at?: string;
 }
@@ -1834,6 +1835,7 @@ export const apiClient = {
       terms_notice: typeof settings.terms_notice === 'string' ? settings.terms_notice : undefined,
       aup_notice: typeof settings.aup_notice === 'string' ? settings.aup_notice : undefined,
       privacy_notice: typeof settings.privacy_notice === 'string' ? settings.privacy_notice : undefined,
+      tutorials_content: typeof settings.tutorials_content === 'string' ? settings.tutorials_content : undefined,
       is_active: settings.is_active === true,
       updated_at: typeof settings.updated_at === 'string' ? settings.updated_at : undefined,
     };

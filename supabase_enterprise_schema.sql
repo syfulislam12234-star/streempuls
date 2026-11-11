@@ -758,6 +758,7 @@ CREATE TABLE IF NOT EXISTS public.platform_settings (
   terms_notice TEXT,
   aup_notice TEXT,
   privacy_notice TEXT,
+  tutorials_content TEXT,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_by TEXT REFERENCES public.profiles(id) ON DELETE SET NULL
@@ -767,7 +768,8 @@ CREATE TABLE IF NOT EXISTS public.platform_settings (
 ALTER TABLE public.platform_settings
   ADD COLUMN IF NOT EXISTS terms_notice TEXT,
   ADD COLUMN IF NOT EXISTS aup_notice TEXT,
-  ADD COLUMN IF NOT EXISTS privacy_notice TEXT;
+  ADD COLUMN IF NOT EXISTS privacy_notice TEXT,
+  ADD COLUMN IF NOT EXISTS tutorials_content TEXT;
 
 INSERT INTO public.platform_settings (key)
 VALUES ('primary')
