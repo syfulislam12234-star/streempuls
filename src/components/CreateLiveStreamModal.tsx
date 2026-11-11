@@ -149,6 +149,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadControllerRef = useRef<AbortController | null>(null);
 
   // Initialize or prefill state
   useEffect(() => {
@@ -219,14 +220,22 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
     };
   }, [isInlinePreviewOpen, selectedVideoUrl]);
 
+  useEffect(() => {
+    if (!isOpen) uploadControllerRef.current?.abort();
+    return () => uploadControllerRef.current?.abort();
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   // Upload handler
   const handleFileUpload = async (file: File) => {
+    if (uploadControllerRef.current) return;
     if (!file.name.match(/\.(mp4|mov|mkv|m4v)$/i)) {
       setUploadError('Please select a video file (MP4, MOV, or MKV format).');
       return;
     }
+    const uploadController = new AbortController();
+    uploadControllerRef.current = uploadController;
     setUploadError(null);
     setIsUploading(true);
     setUploadProgress(10);
@@ -234,7 +243,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
     try {
       const asset = await apiClient.uploadDirectToR2(file, (percent) => {
         setUploadProgress(percent);
-      });
+      }, uploadController.signal);
       setSelectedVideoUrl(asset.url);
       setUserUploads((uploads) => [asset, ...uploads.filter((item) => item.url !== asset.url)]);
       const cleanName = asset.titleSuggestion || file.name.replace(/\.[^/.]+$/, '');
@@ -245,10 +254,25 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
         setUploadProgress(null);
       }, 600);
     } catch (err: any) {
-      setUploadError(err.message || 'Video upload failed. Please try again.');
-      setIsUploading(false);
-      setUploadProgress(null);
+      if (err?.name !== 'AbortError') {
+        setUploadError(err.message || 'Video upload failed. Please try again.');
+        setIsUploading(false);
+        setUploadProgress(null);
+      }
+    } finally {
+      if (uploadControllerRef.current === uploadController) {
+        uploadControllerRef.current = null;
+      }
     }
+  };
+
+  const handleCancelUpload = () => {
+    uploadControllerRef.current?.abort();
+    uploadControllerRef.current = null;
+    setIsUploading(false);
+    setUploadProgress(null);
+    setUploadError(null);
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   // Submit and optionally auto-start
@@ -588,12 +612,21 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                   {/* Progress bar */}
                   {isUploading && (
                     <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-2">
-                      <div className="flex justify-between text-xs font-medium text-slate-300">
+                      <div className="flex items-center justify-between gap-3 text-xs font-medium text-slate-300">
                         <span className="flex items-center space-x-2">
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-red-500" />
                           <span>Uploading your video...</span>
                         </span>
-                        <span>{uploadProgress}%</span>
+                        <div className="flex items-center gap-3">
+                          <span>{uploadProgress}%</span>
+                          <button
+                            type="button"
+                            onClick={handleCancelUpload}
+                            className="rounded-lg border border-red-500/40 px-2.5 py-1 text-xs font-semibold text-red-300 transition-colors hover:bg-red-500/10 hover:text-red-200"
+                          >
+                            Cancel
+                          </button>
+                        </div>
                       </div>
                       <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
                         <div
