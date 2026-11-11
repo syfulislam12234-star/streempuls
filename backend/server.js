@@ -116,9 +116,8 @@ async function fetchActivePlatformSettings() {
 
   const { data, error } = await supabase
     .from('platform_settings')
-    .select('youtube_url,facebook_url,telegram_url,whatsapp_number,is_active,updated_at')
+    .select('youtube_url,facebook_url,telegram_url,whatsapp_number,terms_notice,aup_notice,privacy_notice,tutorials_content,is_active,updated_at')
     .eq('key', 'primary')
-    .eq('is_active', true)
     .maybeSingle();
   if (error) throw error;
   if (!data) return null;
@@ -128,6 +127,12 @@ async function fetchActivePlatformSettings() {
     facebook_url: typeof data.facebook_url === 'string' ? data.facebook_url.trim() : '',
     telegram_url: typeof data.telegram_url === 'string' ? data.telegram_url.trim() : '',
     whatsapp_number: typeof data.whatsapp_number === 'string' ? data.whatsapp_number.trim() : '',
+    // Legal notices are readable independently of whether social/contact links
+    // are active, matching the frontend's legal-notice contract.
+    terms_notice: typeof data.terms_notice === 'string' ? data.terms_notice : undefined,
+    aup_notice: typeof data.aup_notice === 'string' ? data.aup_notice : undefined,
+    privacy_notice: typeof data.privacy_notice === 'string' ? data.privacy_notice : undefined,
+    tutorials_content: typeof data.tutorials_content === 'string' ? data.tutorials_content : undefined,
     is_active: data.is_active === true,
     updated_at: data.updated_at,
   };
@@ -468,15 +473,15 @@ app.get('/api/payment-settings', async (_req, res, next) => {
   }
 });
 
-// Public social channels and support contact details. This has no hardcoded
-// fallback so Supabase remains the single source of truth.
+// Public social channels, support contact details, and legal notices. This has
+// no hardcoded fallback so Supabase remains the single source of truth.
 app.get('/api/settings/platform', async (_req, res) => {
   try {
     const settings = await fetchActivePlatformSettings();
     if (!settings) {
       return res.status(503).json({
         success: false,
-        error: 'Platform contact settings are not currently active.',
+        error: 'Platform settings are not currently available.',
       });
     }
     return res.status(200).json({ success: true, settings });

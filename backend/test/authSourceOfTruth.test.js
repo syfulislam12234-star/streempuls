@@ -51,6 +51,18 @@ test('authentication rate limiting and plaintext-password removal are wired', ()
   assert.doesNotMatch(serverSource, /typeof user\.password === 'string'/);
 });
 
+test('public platform settings include legal notices regardless of contact-link activation', () => {
+  const queryStart = serverSource.indexOf('async function fetchActivePlatformSettings()');
+  const queryEnd = serverSource.indexOf('// The checkout', queryStart);
+  const querySource = serverSource.slice(queryStart, queryEnd);
+
+  assert.match(querySource, /terms_notice,aup_notice,privacy_notice,tutorials_content/);
+  assert.doesNotMatch(querySource, /\.eq\('is_active', true\)/);
+  assert.match(querySource, /terms_notice: typeof data\.terms_notice === 'string'/);
+  assert.match(querySource, /aup_notice: typeof data\.aup_notice === 'string'/);
+  assert.match(querySource, /privacy_notice: typeof data\.privacy_notice === 'string'/);
+});
+
 test('stream auth middleware rejects missing tokens and resolves verified profiles', async () => {
   const token = 'auth-source-test-token';
   const user = { id: 'profile-1', email: 'profile@example.test', auth_token_hash: tokenHash(token) };
