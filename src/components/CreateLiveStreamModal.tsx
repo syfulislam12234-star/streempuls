@@ -13,14 +13,9 @@ import {
   Radio,
   Sparkles,
   Repeat,
-  ShieldCheck,
   HelpCircle,
   Video,
   Loader2,
-  Layers,
-  Tv,
-  Trash2,
-  Plus,
   Smartphone,
   Monitor,
   Globe,
@@ -38,11 +33,9 @@ import {
   apiClient,
   StreamRecord,
   UserProfile,
-  StreamDestination,
   StreamAudience,
   StreamVisibility,
   StreamCategory,
-  getSubscriptionTier,
 } from '../services/apiClient';
 
 interface CuratedVideo {
@@ -93,6 +86,8 @@ function isCompleteRtmpUrl(value: string): boolean {
   return /^[a-z][a-z\d+.-]*:\/\//i.test(value.trim());
 }
 
+const YOUTUBE_RTMP_URL = 'rtmp://a.rtmp.youtube.com/live2';
+
 export const YOUTUBE_CATEGORIES: { id: StreamCategory; label: string; iconEmoji: string }[] = [
   { id: 'Entertainment', label: 'Entertainment', iconEmoji: '🎭' },
   { id: 'Gaming', label: 'Gaming', iconEmoji: '🎮' },
@@ -139,23 +134,8 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
   const [inlinePreviewError, setInlinePreviewError] = useState<string | null>(null);
 
   // Step 2: Destination State
-  const [platform, setPlatform] = useState<'youtube' | 'custom'>('youtube');
-  const [streamUrl, setStreamUrl] = useState<string>('rtmp://a.rtmp.youtube.com/live2');
   const [streamKey, setStreamKey] = useState<string>('');
   const [isKeyVisible, setIsKeyVisible] = useState(false);
-  const [connectionTestStatus, setConnectionTestStatus] = useState<{
-    tested: boolean;
-    success: boolean;
-    message: string;
-  } | null>(null);
-  const [isTestingConnection, setIsTestingConnection] = useState(false);
-
-  // Multi-Platform Multi-Casting (Restreaming) state:
-  // Pro: up to 2 destinations, Business: up to 4 destinations, Free & Basic: 1 destination
-  const subscriptionTier = getSubscriptionTier(currentUser);
-  const maxAllowedDestinations = subscriptionTier === 'business' ? 4 :
-                                 subscriptionTier === 'pro' ? 2 : 1;
-  const [secondaryDestinations, setSecondaryDestinations] = useState<StreamDestination[]>([]);
 
   // Step 3: Review & Options
   const [orientation, setOrientation] = useState<'horizontal' | 'vertical'>('horizontal');
@@ -176,7 +156,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       setSelectedVideoUrl(editingStream.video_url);
       setSelectedVideoTitle(editingStream.title);
       setStreamKey(editingStream.stream_key);
-      setStreamUrl(editingStream.rtmp_server_url || 'rtmp://a.rtmp.youtube.com/live2');
       setIsLooping(editingStream.is_looping ?? true);
       setOrientation(editingStream.orientation === 'vertical' ? 'vertical' : 'horizontal');
       setCategory(editingStream.category || 'Entertainment');
@@ -185,20 +164,9 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       setScheduledFor(editingStream.scheduled_for ? editingStream.scheduled_for.slice(0, 16) : '');
       setSubmitError(null);
 
-      if (editingStream.rtmp_server_url?.includes('youtube')) {
-        setPlatform('youtube');
-      } else {
-        setPlatform('custom');
-      }
-      if (Array.isArray(editingStream.destinations)) {
-        setSecondaryDestinations(editingStream.destinations);
-      } else {
-        setSecondaryDestinations([]);
-      }
       setStep(1);
     } else if (isOpen) {
       // Default for new stream
-      setSecondaryDestinations([]);
       setOrientation('horizontal');
       setCategory('Entertainment');
       setAudience('not_for_kids');
@@ -253,19 +221,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Handle platform button change
-  const handlePlatformSelect = (p: 'youtube' | 'custom') => {
-    setPlatform(p);
-    setConnectionTestStatus(null);
-    if (p === 'youtube') {
-      setStreamUrl('rtmp://a.rtmp.youtube.com/live2');
-    } else {
-      if (streamUrl.includes('youtube')) {
-        setStreamUrl('');
-      }
-    }
-  };
-
   // Upload handler
   const handleFileUpload = async (file: File) => {
     if (!file.name.match(/\.(mp4|mov|mkv|m4v)$/i)) {
@@ -296,53 +251,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
     }
   };
 
-  // Safe connection test action
-  const handleTestConnection = async () => {
-    if (!streamKey.trim()) {
-      setConnectionTestStatus({
-        tested: true,
-        success: false,
-        message: 'Please enter your stream key first.',
-      });
-      return;
-    }
-    if (!streamUrl.trim()) {
-      setConnectionTestStatus({
-        tested: true,
-        success: false,
-        message: 'Please enter a valid stream destination URL.',
-      });
-      return;
-    }
-    if (isCompleteRtmpUrl(streamKey)) {
-      setConnectionTestStatus({
-        tested: true,
-        success: false,
-        message: 'Enter the stream key only, not a complete RTMP URL.',
-      });
-      return;
-    }
-
-    setIsTestingConnection(true);
-    setConnectionTestStatus(null);
-    try {
-      const res = await apiClient.testConnection(streamUrl.trim(), streamKey.trim());
-      setConnectionTestStatus({
-        tested: true,
-        success: true,
-        message: res.message || `Connection ready! Verified ${platform === 'youtube' ? 'YouTube Live' : 'Custom RTMP'} destination.`,
-      });
-    } catch (err: any) {
-      setConnectionTestStatus({
-        tested: true,
-        success: false,
-        message: err.message || 'Unable to verify connection. Please double check your stream address and key.',
-      });
-    } finally {
-      setIsTestingConnection(false);
-    }
-  };
-
   // Submit and optionally auto-start
   const handleSubmit = async (autoStart: boolean) => {
     if (!selectedVideoUrl) {
@@ -355,20 +263,8 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       setStep(2);
       return;
     }
-    const invalidSecondaryKey = secondaryDestinations.some(
-      (destination) => destination.isEnabled && destination.streamKey?.trim() && isCompleteRtmpUrl(destination.streamKey),
-    );
-    if (invalidSecondaryKey) {
-      setSubmitError('Enter a stream key—not a complete RTMP URL—for each enabled destination.');
-      setStep(2);
-      return;
-    }
     setIsSubmitting(true);
     setSubmitError(null);
-
-    const validDestinations = secondaryDestinations
-      .filter((d) => d.isEnabled && d.streamKey?.trim())
-      .slice(0, Math.max(0, maxAllowedDestinations - 1));
 
     try {
       let resultStream: StreamRecord;
@@ -377,20 +273,20 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
         resultStream = await apiClient.updateStream(editingStream.id, {
           videoUrl: selectedVideoUrl,
           streamKey: streamKey.trim(),
-          rtmpServerUrl: streamUrl.trim(),
+          rtmpServerUrl: YOUTUBE_RTMP_URL,
           isLooping,
           orientation,
           category,
           audience,
           visibility,
           scheduledFor: visibility === 'scheduled' ? scheduledIso : undefined,
-          destinations: validDestinations,
+          destinations: [],
         });
       } else {
         resultStream = await apiClient.createStream({
           videoUrl: selectedVideoUrl,
           streamKey: streamKey.trim(),
-          rtmpServerUrl: streamUrl.trim(),
+          rtmpServerUrl: YOUTUBE_RTMP_URL,
           isLooping,
           orientation,
           category,
@@ -398,7 +294,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
           visibility,
           scheduledFor: visibility === 'scheduled' ? scheduledIso : undefined,
           directCopyMode: true,
-          destinations: validDestinations,
+          destinations: [],
         });
       }
 
@@ -768,54 +664,18 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
           {/* ================================================================ */}
           {step === 2 && (
             <div className="space-y-6">
-              {/* Platform Choice Buttons */}
-              <div className="space-y-2">
-                <label className="text-xs font-bold text-slate-300 block">
-                  Select Live Streaming Platform:
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => handlePlatformSelect('youtube')}
-                    className={`p-3.5 rounded-2xl border flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] ${
-                      platform === 'youtube'
-                        ? 'bg-red-600 text-white border-red-500 shadow-md shadow-red-950/60 hover:shadow-lg hover:shadow-red-500/25 font-bold'
-                        : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-slate-700 hover:text-white'
-                    }`}
-                  >
-                    <Radio className="w-5 h-5 mb-1 text-white" />
-                    <span className="text-xs">YouTube Live</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => handlePlatformSelect('custom')}
-                    className={`p-3.5 rounded-2xl border flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] ${
-                      platform === 'custom'
-                        ? 'bg-purple-600 text-white border-purple-500 shadow-md shadow-purple-950/60 hover:shadow-lg hover:shadow-purple-500/25 font-bold'
-                        : 'bg-slate-950 text-slate-400 border-slate-800 hover:border-slate-700 hover:text-white'
-                    }`}
-                  >
-                    <Radio className="w-5 h-5 mb-1 text-white" />
-                    <span className="text-xs">Custom RTMP</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Destination URL */}
+              {/* YouTube Live Destination */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-300">
-                    Stream Destination URL
+                    YouTube Live RTMP URL
                   </label>
-                  <span className="text-[11px] text-slate-400">Pre-filled for {platform === 'youtube' ? 'YouTube' : 'Custom'}</span>
+                  <span className="text-[11px] text-slate-400">Standard YouTube endpoint</span>
                 </div>
                 <input
                   type="text"
-                  value={streamUrl}
-                  onChange={(e) => setStreamUrl(e.target.value)}
-                  readOnly={platform === 'youtube'}
-                  placeholder="rtmp://..."
+                  value={YOUTUBE_RTMP_URL}
+                  readOnly
                   className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs font-mono focus:border-red-500 focus:outline-none transition-colors read-only:text-slate-400"
                 />
               </div>
@@ -824,7 +684,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-300 flex items-center space-x-1.5">
-                    <span>{platform === 'youtube' ? 'YouTube Stream Key' : 'Secret Stream Key'}</span>
+                    <span>YouTube Stream Key</span>
                     <span className="text-red-400">*</span>
                   </label>
                   <span className="text-[11px] text-slate-400">
@@ -836,11 +696,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                   <input
                     type={isKeyVisible ? 'text' : 'password'}
                     value={streamKey}
-                    onChange={(e) => {
-                      const keyValue = e.target.value;
-                      setStreamKey(keyValue);
-                      setConnectionTestStatus(null);
-                    }}
+                    onChange={(e) => setStreamKey(e.target.value)}
                     placeholder="Paste your stream key here"
                     autoComplete="off"
                     className="w-full pl-4 pr-11 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs font-mono focus:border-red-500 focus:outline-none transition-colors"
@@ -857,231 +713,10 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
 
                 <p className="text-[11px] text-slate-400 flex items-center space-x-1 pt-1">
                   <HelpCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  <span>
-                    {platform === 'youtube'
-                      ? 'Paste the stream key from YouTube Studio → Go Live → Stream settings. No Google sign-in or YouTube API access is needed.'
-                      : <>Get your key from <strong className="text-slate-300">your streaming provider</strong>.</>}
-                  </span>
+                  <span>Paste the stream key from YouTube Studio → Go Live → Stream settings. No Google sign-in or YouTube API access is needed.</span>
                 </p>
               </div>
 
-              {/* Test Connection Button & Status */}
-              {platform === 'custom' && <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-2">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h5 className="text-xs font-bold text-white">Test Connection (Optional)</h5>
-                    <p className="text-[11px] text-slate-400">Safely check your stream URL and key before broadcasting</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleTestConnection}
-                    disabled={isTestingConnection}
-                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 border border-slate-700 cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-md flex items-center space-x-1.5"
-                  >
-                    {isTestingConnection ? (
-                      <>
-                        <Loader2 className="w-3 h-3 animate-spin text-amber-400" />
-                        <span>Checking...</span>
-                      </>
-                    ) : (
-                      <>
-                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>Test Connection</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {connectionTestStatus && (
-                  <div
-                    className={`p-2.5 rounded-xl text-xs font-medium flex items-center space-x-2 ${
-                      connectionTestStatus.success
-                        ? 'bg-emerald-950/70 border border-emerald-800 text-emerald-300'
-                        : 'bg-red-950/70 border border-red-800 text-red-300'
-                    }`}
-                  >
-                    {connectionTestStatus.success ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                    ) : (
-                      <X className="w-4 h-4 text-red-400 shrink-0" />
-                    )}
-                    <span>{connectionTestStatus.message}</span>
-                  </div>
-                )}
-              </div>}
-
-              {/* ================================================================ */}
-              {/* Multi-Platform Multi-Casting (Restreaming Engine)               */}
-              {/* Pro: 2 channels | Business: 4 channels | Free/Basic: 1 channel   */}
-              {/* ================================================================ */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div className="flex items-center space-x-2">
-                    <Layers className="w-4 h-4 text-red-500" />
-                    <h5 className="text-xs font-extrabold text-white tracking-tight">
-                      Multi-Platform Multi-Casting (Restreaming)
-                    </h5>
-                  </div>
-
-                  {maxAllowedDestinations > 1 ? (
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-purple-950/80 text-purple-300 border border-purple-800/60 font-bold self-start sm:self-auto">
-                      {currentUser?.subscription_tier?.toUpperCase()} Tier: {1 + secondaryDestinations.length}/{maxAllowedDestinations} Destinations
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 self-start sm:self-auto">
-                      Single-Channel Tier (1/1)
-                    </span>
-                  )}
-                </div>
-
-                {maxAllowedDestinations > 1 ? (
-                  <div className="space-y-3">
-                    <p className="text-[11px] text-slate-300 leading-relaxed">
-                      Broadcast simultaneously to YouTube, Twitch, Kick &amp; Custom RTMP from one single video source with zero additional CPU load.
-                    </p>
-
-                    {/* Secondary destinations list */}
-                    {secondaryDestinations.map((dest, idx) => (
-                      <div key={dest.id || idx} className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 space-y-2.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-white flex items-center space-x-1.5">
-                            <Tv className="w-3.5 h-3.5 text-purple-400" />
-                            <span>Destination #{idx + 2}: {dest.label}</span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSecondaryDestinations(secondaryDestinations.filter((_, i) => i !== idx));
-                            }}
-                            className="text-slate-400 hover:text-red-400 text-xs p-1 cursor-pointer transition-colors"
-                            title="Remove destination"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                          <div>
-                            <label className="text-[10px] text-slate-400 block mb-0.5">RTMP Server URL</label>
-                            <input
-                              type="text"
-                              value={dest.rtmpServerUrl}
-                              onChange={(e) => {
-                                const copy = [...secondaryDestinations];
-                                copy[idx].rtmpServerUrl = e.target.value;
-                                setSecondaryDestinations(copy);
-                              }}
-                              placeholder="rtmp://..."
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white font-mono text-[11px] focus:outline-none focus:border-red-500"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="text-[10px] text-slate-400 block mb-0.5">Stream Key</label>
-                            <input
-                              type="password"
-                              value={dest.streamKey}
-                              onChange={(e) => {
-                                const copy = [...secondaryDestinations];
-                                copy[idx].streamKey = e.target.value;
-                                setSecondaryDestinations(copy);
-                              }}
-                              placeholder="Paste key here"
-                              className="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-white font-mono text-[11px] focus:outline-none focus:border-red-500"
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-
-                    {/* Quick Add Destination Preset Buttons */}
-                    {1 + secondaryDestinations.length < maxAllowedDestinations ? (
-                      <div className="pt-1 space-y-1.5">
-                        <span className="text-[11px] text-slate-400 block">Add Destination:</span>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSecondaryDestinations([
-                                ...secondaryDestinations,
-                                {
-                                  id: `dest-${Date.now()}`,
-                                  platform: 'twitch',
-                                  label: 'Twitch Live',
-                                  rtmpServerUrl: 'rtmp://live.twitch.tv/app',
-                                  streamKey: '',
-                                  isEnabled: true,
-                                },
-                              ]);
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-purple-950/60 hover:bg-purple-900/60 border border-purple-800/60 text-purple-300 text-xs font-semibold flex items-center space-x-1 cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-sm"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>+ Twitch</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSecondaryDestinations([
-                                ...secondaryDestinations,
-                                {
-                                  id: `dest-${Date.now()}`,
-                                  platform: 'kick',
-                                  label: 'Kick Live',
-                                  rtmpServerUrl: 'rtmps://fa723fc1b122.global-contribute.live-video.net:443/app/',
-                                  streamKey: '',
-                                  isEnabled: true,
-                                },
-                              ]);
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-800/60 text-emerald-300 text-xs font-semibold flex items-center space-x-1 cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-sm"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>+ Kick</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSecondaryDestinations([
-                                ...secondaryDestinations,
-                                {
-                                  id: `dest-${Date.now()}`,
-                                  platform: 'custom',
-                                  label: 'Custom RTMP',
-                                  rtmpServerUrl: '',
-                                  streamKey: '',
-                                  isEnabled: true,
-                                },
-                              ]);
-                            }}
-                            className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-850 border border-slate-800 text-slate-300 text-xs font-semibold flex items-center space-x-1 cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-sm"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>+ Custom</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400">
-                        Maximum multi-casting capacity reached ({maxAllowedDestinations}/{maxAllowedDestinations} destinations configured).
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  /* Single channel restriction message for Free / Basic */
-                  <div className="space-y-2">
-                    <p className="text-[11px] text-slate-400 leading-relaxed">
-                      Multi-Platform Multi-Casting is exclusive to <strong>Pro Plan (2 channels)</strong> and <strong>Business Plan (4 channels)</strong>. Free and Basic tiers broadcast to 1 destination at a time.
-                    </p>
-                    <div className="p-2.5 rounded-xl bg-amber-950/30 border border-amber-800/30 flex items-center justify-between text-xs text-amber-300">
-                      <span>Restream to YouTube + Twitch + Kick + Custom RTMP</span>
-                      <span className="font-bold underline text-[11px]">Pro &amp; Business Only</span>
-                    </div>
-                  </div>
-                )}
-              </div>
             </div>
           )}
 
@@ -1130,10 +765,9 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                   </div>
 
                   <div className="p-3 rounded-xl bg-slate-900 border border-slate-800/80">
-                    <span className="text-[10px] text-slate-500 block uppercase font-medium">Destination(s)</span>
+                    <span className="text-[10px] text-slate-500 block uppercase font-medium">Destination</span>
                     <span className="text-white font-bold block mt-0.5 truncate">
-                      {platform === 'youtube' ? 'YouTube Live' : 'Custom RTMP'}
-                      {secondaryDestinations.length > 0 && ` + ${secondaryDestinations.length} multi-cast`}
+                      YouTube Live
                     </span>
                   </div>
 
@@ -1185,18 +819,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                   </div>
 
                 </div>
-
-                {secondaryDestinations.length > 0 && (
-                  <div className="p-2.5 rounded-xl bg-purple-950/40 border border-purple-800/40 text-xs flex items-center justify-between">
-                    <span className="text-purple-300 font-semibold flex items-center space-x-1.5">
-                      <Layers className="w-3.5 h-3.5" />
-                      <span>Multi-Casting: {1 + secondaryDestinations.length} Platforms simultaneously</span>
-                    </span>
-                    <span className="text-[10px] text-purple-400 font-mono">
-                      {secondaryDestinations.map((d) => d.label).join(', ')}
-                    </span>
-                  </div>
-                )}
 
               </div>
 
@@ -1252,7 +874,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                         Standard Live Stream
                       </span>
                       <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
-                        Full HD 1920x1080 widescreen format. Ideal for YouTube Live, Twitch, and desktop viewers.
+                        Full HD 1920x1080 widescreen format. Ideal for YouTube Live and desktop viewers.
                       </p>
                     </div>
                   </button>
@@ -1289,7 +911,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                         Shorts &amp; Reels Live Style
                       </span>
                       <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
-                        Portrait 1080x1920 format. Auto-scaled &amp; padded for YouTube Shorts Live, TikTok, and Instagram feeds.
+                        Portrait 1080x1920 format. Auto-scaled &amp; padded for YouTube Shorts Live.
                       </p>
                     </div>
                   </button>
@@ -1547,11 +1169,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                     return;
                   }
                   if (step === 2 && !streamKey.trim()) {
-                    setConnectionTestStatus({
-                      tested: true,
-                      success: false,
-                      message: 'Please enter your stream key before continuing to Step 3.',
-                    });
+                    setSubmitError('Please enter your YouTube stream key before continuing to Step 3.');
                     return;
                   }
                   setStep((step + 1) as any);
