@@ -50,6 +50,17 @@ async function postJson(baseUrl, route, body, token, origin) {
   });
 }
 
+async function deleteJson(baseUrl, route, body, token) {
+  return fetch(`${baseUrl}${route}`, {
+    method: 'DELETE',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+}
+
 async function registerUser(baseUrl, name) {
   const credentials = {
     email: `${name}@example.test`,
@@ -140,6 +151,12 @@ test('direct R2 upload, confirmation, private preview, and per-user asset isolat
         contentType: req.headers['content-type'] || 'application/octet-stream',
       });
       res.writeHead(200, { ETag: '"test-etag"' }).end();
+      return;
+    }
+
+    if (req.method === 'DELETE') {
+      mediaObjects.delete(key);
+      res.writeHead(204).end();
       return;
     }
 
@@ -268,6 +285,7 @@ test('direct R2 upload, confirmation, private preview, and per-user asset isolat
   assert.equal(unauthenticatedPresign.status, 401, 'presigning must require a verified bearer token');
   assert.equal((await postJson(baseUrl, '/api/storage/confirm-upload', { key: 'media/unowned.mp4' })).status, 401);
   assert.equal((await fetch(`${baseUrl}/api/uploads`)).status, 401);
+  assert.equal((await deleteJson(baseUrl, '/api/uploads', { key: 'media/unowned.mp4' })).status, 401);
   assert.equal((await postJson(baseUrl, '/api/storage/preview-url', { videoUrl: 'https://example.test/video.mp4' })).status, 401);
 
   const presignPayload = {
@@ -342,6 +360,13 @@ test('direct R2 upload, confirmation, private preview, and per-user asset isolat
   assert.equal(otherConfirmResponse.status, 404);
   const otherPreviewResponse = await postJson(baseUrl, '/api/storage/preview-url', { videoUrl: confirmation.asset.url }, otherToken);
   assert.equal(otherPreviewResponse.status, 404);
+  const otherDeleteResponse = await deleteJson(baseUrl, '/api/uploads', { key: presign.key }, otherToken);
+  assert.equal(otherDeleteResponse.status, 404, 'another user cannot delete an owner upload');
+  const ownerDeleteResponse = await deleteJson(baseUrl, '/api/uploads', { key: presign.key }, ownerToken);
+  assert.equal(ownerDeleteResponse.status, 200);
+  assert.equal(mediaObjects.has(presign.key), false, 'deleting an upload removes its R2 object');
+  const deletedOwnerListResponse = await fetch(`${baseUrl}/api/uploads`, { headers: { Authorization: `Bearer ${ownerToken}` } });
+  assert.deepEqual((await deletedOwnerListResponse.json()).assets, [], 'deleting an upload removes it from the owner library');
 
   const unauthenticatedMultipart = await postJson(baseUrl, '/api/storage/multipart/initiate', {
     fileName: 'multipart-video.mp4',
@@ -446,6 +471,9 @@ test('direct R2 upload, confirmation, private preview, and per-user asset isolat
   assert.equal(readyStream.normalization_status, 'ready');
   assert.equal(readyStream.normalized, true);
   assert.equal(readyStream.normalized_object_key, multipart.key);
+
+  const inUseDeleteResponse = await deleteJson(baseUrl, '/api/uploads', { key: multipart.key }, ownerToken);
+  assert.equal(inUseDeleteResponse.status, 409, 'a video used by a saved stream cannot be deleted');
 
   const abortInitResponse = await postJson(baseUrl, '/api/storage/multipart/initiate', {
     fileName: 'cancelled-video.mp4',

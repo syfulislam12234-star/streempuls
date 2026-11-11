@@ -28,6 +28,7 @@ import {
   Link as LinkIcon,
   Tag,
   ChevronDown,
+  Trash2,
 } from 'lucide-react';
 import {
   apiClient,
@@ -129,6 +130,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [userUploads, setUserUploads] = useState<any[]>([]);
+  const [deletingUploadKey, setDeletingUploadKey] = useState<string | null>(null);
   const [isInlinePreviewOpen, setIsInlinePreviewOpen] = useState(false);
   const [inlinePreviewUrl, setInlinePreviewUrl] = useState<string>('');
   const [inlinePreviewError, setInlinePreviewError] = useState<string | null>(null);
@@ -273,6 +275,31 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
     setUploadProgress(null);
     setUploadError(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleDeleteUploadedVideo = async (event: React.MouseEvent<HTMLButtonElement>, item: any) => {
+    event.stopPropagation();
+    if (!item.key || deletingUploadKey) {
+      if (!item.key) setUploadError('This uploaded video cannot be deleted because its storage key is unavailable.');
+      return;
+    }
+    if (!window.confirm(`Delete \"${item.fileName || 'this video'}\" from your library? This cannot be undone.`)) return;
+
+    setDeletingUploadKey(item.key);
+    setUploadError(null);
+    try {
+      await apiClient.deleteUpload(item.key);
+      setUserUploads((uploads) => uploads.filter((upload) => upload.key !== item.key));
+      if (selectedVideoUrl === item.url) {
+        setSelectedVideoUrl('');
+        setSelectedVideoTitle('');
+        setIsInlinePreviewOpen(false);
+      }
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : 'Could not delete the uploaded video.');
+    } finally {
+      setDeletingUploadKey(null);
+    }
   };
 
   // Submit and optionally auto-start
@@ -551,7 +578,18 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                             <p className="text-[11px] text-slate-400 mt-0.5">Your Uploaded Clip &middot; {item.fileSizeMb} MB</p>
                             <p className="mt-1 text-[10px] font-semibold text-emerald-400">Ready to stream</p>
                           </div>
-                          <div className="mt-2 pt-2 border-t border-slate-800 flex justify-end">
+                          <div className="mt-2 pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={(event) => handleDeleteUploadedVideo(event, item)}
+                              disabled={Boolean(deletingUploadKey)}
+                              title={`Delete ${item.fileName || 'video'}`}
+                              aria-label={`Delete ${item.fileName || 'video'}`}
+                              className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-semibold text-red-400 transition-colors hover:bg-red-500/10 hover:text-red-300 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>{deletingUploadKey === item.key ? 'Deleting...' : 'Delete'}</span>
+                            </button>
                             {isSelected ? (
                               <span className="text-[11px] font-bold text-red-400 flex items-center space-x-1">
                                 <Check className="w-3.5 h-3.5" />

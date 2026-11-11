@@ -1054,6 +1054,44 @@ app.get('/api/uploads', requireStreamAuthentication, async (req, res, next) => {
   }
 });
 
+// Remove a confirmed, owner-scoped upload from R2 and the local catalog. A
+// video referenced by a saved stream remains protected so existing broadcasts
+// cannot lose their source media.
+app.delete('/api/uploads', requireStreamAuthentication, async (req, res, next) => {
+  try {
+    const user = req.streamUser;
+    const key = typeof req.body?.key === 'string' ? req.body.key.trim() : '';
+    if (!key || !key.startsWith('media/') || key.split('/').includes('..')) {
+      return res.status(400).json({ success: false, error: 'A valid uploaded video key is required.' });
+    }
+
+    const assets = readUploadedAssets();
+    const assetIndex = assets.findIndex((asset) => (
+      asset.key === key && asset.ownerUserId === user.id && asset.status === 'confirmed'
+    ));
+    if (assetIndex < 0) {
+      return res.status(404).json({ success: false, error: 'Uploaded video not found for this user.' });
+    }
+
+    const asset = assets[assetIndex];
+    const isUsedByStream = readStreams().some((stream) => stream.video_url === asset.url);
+    if (isUsedByStream) {
+      return res.status(409).json({ success: false, error: 'This video is used by an existing stream and cannot be deleted.' });
+    }
+
+    const { bucket } = getR2Configuration();
+    const client = await getR2Client();
+    const { DeleteObjectCommand } = await import('@aws-sdk/client-s3');
+    await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: asset.key }));
+
+    assets.splice(assetIndex, 1);
+    writeJsonFile(UPLOADED_ASSETS_FILE, assets);
+    return res.status(200).json({ success: true, key: asset.key, deleted: true });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 app.post('/api/storage/preview-url', requireStreamAuthentication, async (req, res, next) => {
   try {
     const user = req.streamUser;

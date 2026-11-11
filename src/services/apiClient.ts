@@ -1086,6 +1086,19 @@ export const apiClient = {
     return data.assets || [];
   },
 
+  async deleteUpload(key: string): Promise<void> {
+    const res = await fetch('/api/uploads', {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ key }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) throw new Error(AUTH_REQUIRED_MESSAGE);
+    if (!res.ok || !data.success) {
+      throw new Error(data.error || 'Could not delete the uploaded video.');
+    }
+  },
+
   async getR2PreviewUrl(videoUrl: string): Promise<string | null> {
     const res = await fetch('/api/storage/preview-url', {
       method: 'POST',
