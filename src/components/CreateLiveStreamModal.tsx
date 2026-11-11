@@ -24,7 +24,6 @@ import {
   Plus,
   Smartphone,
   Monitor,
-  Image as ImageIcon,
   Globe,
   Lock,
   Users,
@@ -166,10 +165,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
   const [orientation, setOrientation] = useState<'horizontal' | 'vertical'>('horizontal');
   const [category, setCategory] = useState<string>('Entertainment');
   const [audience, setAudience] = useState<StreamAudience>('not_for_kids');
-  const [thumbnailUrl, setThumbnailUrl] = useState<string>('');
-  const [thumbnailMode, setThumbnailMode] = useState<'url' | 'upload'>('url');
-  const [isUploadingThumb, setIsUploadingThumb] = useState(false);
-  const [thumbUploadError, setThumbUploadError] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<StreamVisibility>('public');
   const [scheduledFor, setScheduledFor] = useState<string>('');
   const [isLooping, setIsLooping] = useState<boolean>(true);
@@ -181,7 +176,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const thumbInputRef = useRef<HTMLInputElement>(null);
 
   // Initialize or prefill state
   useEffect(() => {
@@ -196,12 +190,10 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       setOrientation(editingStream.orientation === 'vertical' ? 'vertical' : 'horizontal');
       setCategory(editingStream.category || 'Entertainment');
       setAudience(editingStream.audience || 'not_for_kids');
-      setThumbnailUrl(editingStream.thumbnail_url || '');
       setVisibility(editingStream.visibility || 'public');
       setScheduledFor(editingStream.scheduled_for ? editingStream.scheduled_for.slice(0, 16) : '');
       setTitleTouched(false);
       setSubmitError(null);
-      setThumbUploadError(null);
 
       if (editingStream.rtmp_server_url?.includes('youtube')) {
         setPlatform('youtube');
@@ -220,10 +212,8 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       setOrientation('horizontal');
       setCategory('Entertainment');
       setAudience('not_for_kids');
-      setThumbnailUrl('');
       setVisibility('public');
       setScheduledFor('');
-      setThumbUploadError(null);
       if (!selectedVideoUrl && CURATED_LIBRARY.length > 0) {
         setSelectedVideoUrl(CURATED_LIBRARY[0].url);
         setSelectedVideoTitle(CURATED_LIBRARY[0].title);
@@ -320,26 +310,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
     }
   };
 
-  // Thumbnail upload handler
-  const handleThumbnailUpload = async (file: File) => {
-    if (!file.name.match(/\.(jpg|jpeg|png|webp)$/i)) {
-      setThumbUploadError('Please select a valid image file (JPG, PNG, or WebP).');
-      return;
-    }
-    setThumbUploadError(null);
-    setIsUploadingThumb(true);
-    try {
-      const asset = await apiClient.uploadVideo(file);
-      if (asset?.url) {
-        setThumbnailUrl(asset.url);
-      }
-    } catch (err: any) {
-      setThumbUploadError(err.message || 'Image upload failed. You can also paste an image URL directly.');
-    } finally {
-      setIsUploadingThumb(false);
-    }
-  };
-
   // Safe connection test action
   const handleTestConnection = async () => {
     if (!streamKey.trim()) {
@@ -430,7 +400,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
           title: titleToUse,
           description: descriptionToUse,
           videoUrl: selectedVideoUrl,
-          thumbnailUrl: thumbnailUrl.trim() || undefined,
           streamKey: streamKey.trim(),
           rtmpServerUrl: streamUrl.trim(),
           isLooping,
@@ -446,7 +415,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
           title: titleToUse,
           description: descriptionToUse,
           videoUrl: selectedVideoUrl,
-          thumbnailUrl: thumbnailUrl.trim() || undefined,
           streamKey: streamKey.trim(),
           rtmpServerUrl: streamUrl.trim(),
           isLooping,
@@ -1317,8 +1285,8 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                   </div>
                 </div>
 
-                {/* Summary Row 2: Category, Audience, Visibility, Thumbnail */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs pt-1 border-t border-slate-800/80">
+                {/* Summary Row 2: Category, Audience, Visibility */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs pt-1 border-t border-slate-800/80">
                   <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800/80">
                     <span className="text-[10px] text-slate-500 block uppercase font-medium">Category</span>
                     <span className="text-white font-bold block mt-0.5 truncate">
@@ -1346,12 +1314,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                     </span>
                   </div>
 
-                  <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800/80">
-                    <span className="text-[10px] text-slate-500 block uppercase font-medium">Thumbnail</span>
-                    <span className="text-white font-bold block mt-0.5 truncate">
-                      {thumbnailUrl ? 'Custom Image' : 'Auto Frame'}
-                    </span>
-                  </div>
                 </div>
 
                 {secondaryDestinations.length > 0 && (
@@ -1484,145 +1446,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                   <span className="font-mono text-slate-400">
                     {orientation === 'vertical' ? 'scale=1080:1920 (pad)' : 'scale=1920:1080 (copy)'}
                   </span>
-                </div>
-              </div>
-
-              {/* ================================================================ */}
-              {/* Custom Thumbnail Configuration (Upload or Image URL)            */}
-              {/* ================================================================ */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-slate-950 border border-slate-800 space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <label className="text-xs font-bold text-white flex items-center space-x-1.5">
-                      <ImageIcon className="w-4 h-4 text-red-500" />
-                      <span>Custom Broadcast Thumbnail</span>
-                      <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
-                    </label>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      Upload or specify a custom high-resolution cover image to attract viewers on live feeds.
-                    </p>
-                  </div>
-                  <div className="flex items-center space-x-1 bg-slate-900 p-1 rounded-xl border border-slate-800 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setThumbnailMode('url')}
-                      className={`px-2.5 py-1 rounded-lg font-medium transition-all duration-300 ease-in-out hover:scale-105 active:scale-95 cursor-pointer ${
-                        thumbnailMode === 'url' ? 'bg-red-600 text-white font-bold shadow-sm' : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      Image URL
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setThumbnailMode('upload')}
-                      className={`px-2.5 py-1 rounded-lg font-medium transition-all duration-300 ease-in-out hover:scale-105 active:scale-95 cursor-pointer ${
-                        thumbnailMode === 'upload' ? 'bg-red-600 text-white font-bold shadow-sm' : 'text-slate-400 hover:text-white'
-                      }`}
-                    >
-                      Upload File
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-3">
-                  {thumbnailMode === 'url' ? (
-                    <div className="space-y-1.5">
-                      <div className="relative">
-                        <input
-                          type="url"
-                          value={thumbnailUrl}
-                          onChange={(e) => {
-                            setThumbnailUrl(e.target.value);
-                            setThumbUploadError(null);
-                          }}
-                          placeholder="https://example.com/stream-thumbnail.jpg"
-                          className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs focus:border-red-500 focus:outline-none transition-colors"
-                        />
-                        {thumbnailUrl && (
-                          <button
-                            type="button"
-                            onClick={() => setThumbnailUrl('')}
-                            className="absolute right-3 top-2.5 text-xs text-slate-400 hover:text-white"
-                          >
-                            Clear
-                          </button>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-slate-400">
-                        Paste a public HTTPS link to a 1280×720 (16:9) or 1080×1920 (9:16) image.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <input
-                        ref={thumbInputRef}
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        className="hidden"
-                        onChange={(e) => {
-                          if (e.target.files && e.target.files[0]) {
-                            handleThumbnailUpload(e.target.files[0]);
-                          }
-                        }}
-                      />
-                      <div
-                        onClick={() => thumbInputRef.current?.click()}
-                        className="p-5 border-2 border-dashed border-slate-800 hover:border-red-500 rounded-2xl bg-slate-900/50 flex flex-col items-center justify-center cursor-pointer transition-colors group"
-                      >
-                        {isUploadingThumb ? (
-                          <div className="flex items-center space-x-2 text-xs text-slate-300">
-                            <Loader2 className="w-4 h-4 animate-spin text-red-500" />
-                            <span>Uploading thumbnail image...</span>
-                          </div>
-                        ) : (
-                          <>
-                            <Upload className="w-6 h-6 text-slate-400 group-hover:text-red-500 mb-1 transition-colors" />
-                            <span className="text-xs font-semibold text-slate-200">
-                              Click to upload custom thumbnail
-                            </span>
-                            <span className="text-[10px] text-slate-500 mt-0.5">
-                              JPG, PNG, or WebP &middot; Recommended 1920×1080 or 1080×1920
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {thumbUploadError && (
-                    <p className="text-xs text-red-400 bg-red-950/60 p-2.5 rounded-xl border border-red-800">
-                      {thumbUploadError}
-                    </p>
-                  )}
-
-                  {/* Thumbnail Preview if provided */}
-                  {Boolean(thumbnailUrl && thumbnailUrl.trim()) && (
-                    <div className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex items-center space-x-3">
-                      <div className="w-20 h-14 rounded-lg bg-black overflow-hidden border border-slate-700 shrink-0">
-                        <img
-                          src={thumbnailUrl.trim()}
-                          alt="Thumbnail preview"
-                          className="w-full h-full object-cover"
-                          onError={() => setThumbUploadError('Image failed to load. Please verify the URL.')}
-                        />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <span className="text-[11px] font-bold text-emerald-400 flex items-center space-x-1">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Custom Thumbnail Set</span>
-                        </span>
-                        <p className="text-[10px] text-slate-400 truncate mt-0.5">{thumbnailUrl}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setThumbnailUrl('')}
-                        className="text-xs text-slate-400 hover:text-red-400 p-1.5 cursor-pointer"
-                        title="Remove custom thumbnail"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  )}
                 </div>
               </div>
 
