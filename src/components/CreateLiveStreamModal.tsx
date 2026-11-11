@@ -131,6 +131,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [userUploads, setUserUploads] = useState<any[]>([]);
   const [deletingUploadKey, setDeletingUploadKey] = useState<string | null>(null);
+  const [pendingDeleteUpload, setPendingDeleteUpload] = useState<any | null>(null);
   const [isInlinePreviewOpen, setIsInlinePreviewOpen] = useState(false);
   const [inlinePreviewUrl, setInlinePreviewUrl] = useState<string>('');
   const [inlinePreviewError, setInlinePreviewError] = useState<string | null>(null);
@@ -285,13 +286,18 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleDeleteUploadedVideo = async (event: React.MouseEvent<HTMLButtonElement>, item: any) => {
+  const handleDeleteUploadedVideo = (event: React.MouseEvent<HTMLButtonElement>, item: any) => {
     event.stopPropagation();
     if (!item.key || deletingUploadKey) {
       if (!item.key) setUploadError('This uploaded video cannot be deleted because its storage key is unavailable.');
       return;
     }
-    if (!window.confirm(`Delete \"${item.fileName || 'this video'}\" from your library? This cannot be undone.`)) return;
+    setPendingDeleteUpload(item);
+  };
+
+  const confirmDeleteUploadedVideo = async () => {
+    const item = pendingDeleteUpload;
+    if (!item?.key || deletingUploadKey) return;
 
     setDeletingUploadKey(item.key);
     setUploadError(null);
@@ -307,6 +313,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       setUploadError(error instanceof Error ? error.message : 'Could not delete the uploaded video.');
     } finally {
       setDeletingUploadKey(null);
+      setPendingDeleteUpload(null);
     }
   };
 
@@ -1292,6 +1299,56 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
             )}
           </div>
         </div>
+
+        {pendingDeleteUpload && (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+            role="presentation"
+            onClick={() => {
+              if (!deletingUploadKey) setPendingDeleteUpload(null);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="delete-video-confirmation-title"
+              className="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl shadow-black/60"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-red-500/30 bg-red-500/10 text-red-400">
+                  <Trash2 className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 id="delete-video-confirmation-title" className="text-sm font-bold text-white">Delete video?</h3>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                    <span className="font-semibold text-slate-200">{pendingDeleteUpload.fileName || 'This video'}</span> will be permanently removed from your library. This cannot be undone.
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-5 flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteUpload(null)}
+                  disabled={Boolean(deletingUploadKey)}
+                  className="rounded-xl bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Keep video
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmDeleteUploadedVideo}
+                  disabled={Boolean(deletingUploadKey)}
+                  className="flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {deletingUploadKey ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                  <span>{deletingUploadKey ? 'Deleting...' : 'Delete video'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
