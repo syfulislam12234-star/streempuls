@@ -256,8 +256,16 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
         setUploadProgress(null);
       }, 600);
     } catch (err: any) {
-      if (err?.name !== 'AbortError') {
-        setUploadError(err.message || 'Video upload failed. Please try again.');
+      const errorMessage = err instanceof Error ? err.message : String(err ?? '');
+      const wasCancelled = uploadController.signal.aborted
+        || err?.name === 'AbortError'
+        || /\b(abort(?:ed|ing)?|cancel(?:led|ed)?)\b/i.test(errorMessage);
+      if (wasCancelled) {
+        setUploadError(null);
+        setIsUploading(false);
+        setUploadProgress(null);
+      } else {
+        setUploadError(errorMessage || 'Video upload failed. Please try again.');
         setIsUploading(false);
         setUploadProgress(null);
       }
