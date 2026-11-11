@@ -3437,7 +3437,7 @@ app.get('/api/streams', async (_req, res) => {
   }
 });
 
-// 3. POST /api/streams (Create Stream Record with Multi-Casting Support, Orientation, Category, Audience, Thumbnail & Visibility)
+// 3. POST /api/streams (Create Stream Record with Multi-Casting Support, Orientation, Category, Audience & Visibility)
 app.post('/api/streams', async (req, res) => {
   try {
     const {
@@ -3457,8 +3457,8 @@ app.post('/api/streams', async (req, res) => {
       scheduledFor,
     } = req.body;
 
-    if (!title || !videoUrl || !streamKey) {
-      return res.status(400).json({ success: false, error: 'Title, videoUrl, and streamKey are required' });
+    if (!videoUrl || !streamKey) {
+      return res.status(400).json({ success: false, error: 'videoUrl and streamKey are required' });
     }
     try {
       validateStreamConfiguration({
@@ -3517,10 +3517,16 @@ app.post('/api/streams', async (req, res) => {
     const streamCategory = category ? String(category).trim().slice(0, 50) : 'Entertainment';
     const streamAudience = audience === 'made_for_kids' ? 'made_for_kids' : 'not_for_kids';
     const streamVisibility = ['public', 'unlisted', 'private', 'scheduled'].includes(visibility) ? visibility : 'public';
+    const videoFileName = path.basename(String(videoUrl).split(/[?#]/, 1)[0])
+      .replace(/\.[a-z\d]{2,5}$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .trim();
+    const streamTitle = (typeof title === 'string' && title.trim() ? title.trim() : videoFileName || 'Live Stream')
+      .slice(0, 100);
 
     const newStream = {
       id: crypto.randomUUID(),
-      title: String(title).slice(0, 100),
+      title: streamTitle,
       description: finalDescription,
       video_url: videoUrl,
       thumbnail_url: thumbnailUrl ? String(thumbnailUrl).trim() : null,

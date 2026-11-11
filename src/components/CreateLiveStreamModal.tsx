@@ -17,7 +17,6 @@ import {
   HelpCircle,
   Video,
   Loader2,
-  AlertCircle,
   Layers,
   Tv,
   Trash2,
@@ -44,7 +43,6 @@ import {
   StreamVisibility,
   StreamCategory,
   getSubscriptionTier,
-  hasActiveSubscription,
 } from '../services/apiClient';
 
 interface CuratedVideo {
@@ -155,10 +153,8 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
   // Multi-Platform Multi-Casting (Restreaming) state:
   // Pro: up to 2 destinations, Business: up to 4 destinations, Free & Basic: 1 destination
   const subscriptionTier = getSubscriptionTier(currentUser);
-  const hasActivePaidPlan = hasActiveSubscription(currentUser) && subscriptionTier !== 'free';
   const maxAllowedDestinations = subscriptionTier === 'business' ? 4 :
                                  subscriptionTier === 'pro' ? 2 : 1;
-  const hasWatermark = !hasActivePaidPlan && (subscriptionTier === 'free' || Boolean(currentUser?.has_watermark));
   const [secondaryDestinations, setSecondaryDestinations] = useState<StreamDestination[]>([]);
 
   // Step 3: Review & Options
@@ -169,9 +165,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
   const [scheduledFor, setScheduledFor] = useState<string>('');
   const [isLooping, setIsLooping] = useState<boolean>(true);
   const [qualityOption, setQualityOption] = useState<'original' | '1080p' | '720p'>('original');
-  const [streamTitle, setStreamTitle] = useState<string>('');
-  const [streamDescription, setStreamDescription] = useState<string>('');
-  const [titleTouched, setTitleTouched] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
@@ -182,8 +175,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
     if (editingStream) {
       setSelectedVideoUrl(editingStream.video_url);
       setSelectedVideoTitle(editingStream.title);
-      setStreamTitle(editingStream.title);
-      setStreamDescription(editingStream.description || '');
       setStreamKey(editingStream.stream_key);
       setStreamUrl(editingStream.rtmp_server_url || 'rtmp://a.rtmp.youtube.com/live2');
       setIsLooping(editingStream.is_looping ?? true);
@@ -192,7 +183,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       setAudience(editingStream.audience || 'not_for_kids');
       setVisibility(editingStream.visibility || 'public');
       setScheduledFor(editingStream.scheduled_for ? editingStream.scheduled_for.slice(0, 16) : '');
-      setTitleTouched(false);
       setSubmitError(null);
 
       if (editingStream.rtmp_server_url?.includes('youtube')) {
@@ -217,7 +207,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       if (!selectedVideoUrl && CURATED_LIBRARY.length > 0) {
         setSelectedVideoUrl(CURATED_LIBRARY[0].url);
         setSelectedVideoTitle(CURATED_LIBRARY[0].title);
-        setStreamTitle(CURATED_LIBRARY[0].title);
         setCategory('Music');
       }
       setSubmitError(null);
@@ -295,9 +284,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       setUserUploads((uploads) => [asset, ...uploads.filter((item) => item.url !== asset.url)]);
       const cleanName = asset.titleSuggestion || file.name.replace(/\.[^/.]+$/, '');
       setSelectedVideoTitle(cleanName);
-      if (!titleTouched || !streamTitle.trim()) {
-        setStreamTitle(cleanName);
-      }
       setUploadProgress(100);
       setTimeout(() => {
         setIsUploading(false);
@@ -377,17 +363,9 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       setStep(2);
       return;
     }
-    if (!streamTitle.trim()) {
-      setTitleTouched(true);
-      setSubmitError('Stream title is required. Please enter a title for your live broadcast.');
-      return;
-    }
-
     setIsSubmitting(true);
     setSubmitError(null);
 
-    const titleToUse = streamTitle.trim().slice(0, 100);
-    const descriptionToUse = streamDescription.trim().slice(0, 500);
     const validDestinations = secondaryDestinations
       .filter((d) => d.isEnabled && d.streamKey?.trim())
       .slice(0, Math.max(0, maxAllowedDestinations - 1));
@@ -397,8 +375,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       const scheduledIso = scheduledFor ? new Date(scheduledFor).toISOString() : undefined;
       if (editingStream) {
         resultStream = await apiClient.updateStream(editingStream.id, {
-          title: titleToUse,
-          description: descriptionToUse,
           videoUrl: selectedVideoUrl,
           streamKey: streamKey.trim(),
           rtmpServerUrl: streamUrl.trim(),
@@ -412,8 +388,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
         });
       } else {
         resultStream = await apiClient.createStream({
-          title: titleToUse,
-          description: descriptionToUse,
           videoUrl: selectedVideoUrl,
           streamKey: streamKey.trim(),
           rtmpServerUrl: streamUrl.trim(),
@@ -583,9 +557,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                           onClick={() => {
                             setSelectedVideoUrl(item.url);
                             setSelectedVideoTitle(item.title);
-                            if (!titleTouched || !streamTitle.trim()) {
-                              setStreamTitle(item.title);
-                            }
                             if (item.category.includes('Music')) setCategory('Music');
                             else if (item.category.includes('Gaming')) setCategory('Gaming');
                             else if (item.category.includes('Zen') || item.category.includes('Nature')) setCategory('Travel & Events');
@@ -645,9 +616,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                             setSelectedVideoUrl(item.url);
                             const clean = item.fileName || 'Uploaded Video';
                             setSelectedVideoTitle(clean);
-                            if (!titleTouched || !streamTitle.trim()) {
-                              setStreamTitle(clean);
-                            }
                           }}
                           className={`p-3 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
                             isSelected
@@ -1122,99 +1090,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
           {/* ================================================================ */}
           {step === 3 && (
             <div className="space-y-5">
-              {/* 1. Required Stream Title Field */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-300 flex items-center space-x-1">
-                    <span>Stream Title</span>
-                    <span className="text-red-400 font-bold">*</span>
-                  </label>
-                  <span
-                    className={`text-[11px] font-mono ${
-                      streamTitle.length >= 95
-                        ? 'text-red-400 font-bold'
-                        : streamTitle.length >= 80
-                        ? 'text-amber-400'
-                        : 'text-slate-400'
-                    }`}
-                  >
-                    {streamTitle.length}/100
-                  </span>
-                </div>
-                <input
-                  type="text"
-                  maxLength={100}
-                  value={streamTitle}
-                  onChange={(e) => {
-                    setStreamTitle(e.target.value);
-                    setTitleTouched(true);
-                    if (submitError) setSubmitError(null);
-                  }}
-                  onBlur={() => setTitleTouched(true)}
-                  placeholder="e.g. 24/7 Lofi Radio Chill Station"
-                  className={`w-full px-4 py-3 rounded-xl bg-slate-950 border text-white text-xs focus:outline-none transition-colors ${
-                    titleTouched && !streamTitle.trim()
-                      ? 'border-red-500 focus:border-red-500 ring-1 ring-red-500/40'
-                      : 'border-slate-800 focus:border-red-500'
-                  }`}
-                />
-                {titleTouched && !streamTitle.trim() ? (
-                  <p className="text-[11px] text-red-400 flex items-center space-x-1 pt-0.5">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>Stream title is required. Please enter a title (up to 100 characters).</span>
-                  </p>
-                ) : (
-                  <p className="text-[11px] text-slate-400">
-                    Pre-filled with your video name &mdash; edit anytime to give your broadcast a custom title.
-                  </p>
-                )}
-              </div>
-
-              {/* 2. Optional Description Multiline Text Area */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-slate-300 flex items-center space-x-1.5">
-                    <span>Description</span>
-                    <span className="text-[10px] font-normal text-slate-400">(Optional)</span>
-                  </label>
-                  <span
-                    className={`text-[11px] font-mono ${
-                      streamDescription.length >= 480
-                        ? 'text-red-400 font-bold'
-                        : streamDescription.length >= 400
-                        ? 'text-amber-400'
-                        : 'text-slate-400'
-                    }`}
-                  >
-                    {streamDescription.length}/500
-                  </span>
-                </div>
-                <textarea
-                  rows={3}
-                  maxLength={500}
-                  value={streamDescription}
-                  onChange={(e) => setStreamDescription(e.target.value)}
-                  placeholder="Add a friendly description, video credits, social links, or schedule notes for your broadcast..."
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs focus:border-red-500 focus:outline-none transition-colors resize-none placeholder:text-slate-500 leading-relaxed"
-                />
-                <p className="text-[11px] text-slate-400">
-                  Optional notes displayed on your broadcast card. Up to 500 characters.
-                </p>
-
-                {hasWatermark ? (
-                  <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-[11px] text-slate-300 flex items-center space-x-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
-                    <span>Free Plan: Standard stream footer will be appended. Upgrade to a paid tier for watermark-free broadcasts.</span>
-                  </div>
-                ) : (
-                  <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-[11px] text-slate-300 flex items-center space-x-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                    <span>{currentUser?.subscription_tier?.toUpperCase() || 'PAID'} Plan: Clean broadcast &middot; No watermarks or promotional footers.</span>
-                  </div>
-                )}
-              </div>
-
-              {/* 3. Stream Category Dropdown */}
+              {/* Stream Category Dropdown */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-300 flex items-center space-x-1.5">
@@ -1222,9 +1098,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                     <span>Stream Category</span>
                     <span className="text-red-400 font-bold">*</span>
                   </label>
-                  <span className="text-[11px] text-slate-400">
-                    YouTube Live Taxonomy
-                  </span>
                 </div>
                 <div className="relative">
                   <select
@@ -1242,9 +1115,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                     <ChevronDown className="w-4 h-4" />
                   </div>
                 </div>
-                <p className="text-[11px] text-slate-400">
-                  Select the category that best matches your broadcast for YouTube search algorithms and feed recommendations.
-                </p>
               </div>
 
               {/* Review Summary Card */}
@@ -1328,19 +1198,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                   </div>
                 )}
 
-                {streamTitle && (
-                  <div className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800/60 text-xs">
-                    <span className="text-[10px] text-slate-500 uppercase font-medium block">Broadcast Title:</span>
-                    <span className="text-slate-200 font-semibold block truncate mt-0.5">{streamTitle}</span>
-                  </div>
-                )}
-
-                {streamDescription.trim() && (
-                  <div className="p-2.5 rounded-xl bg-slate-900/60 border border-slate-800/60 text-xs">
-                    <span className="text-[10px] text-slate-500 uppercase font-medium block">Description Note:</span>
-                    <span className="text-slate-300 block line-clamp-2 mt-0.5">{streamDescription}</span>
-                  </div>
-                )}
               </div>
 
               {/* ================================================================ */}
