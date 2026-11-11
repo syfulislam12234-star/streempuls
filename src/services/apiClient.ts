@@ -130,6 +130,9 @@ export interface PlatformSettings {
   facebook_url: string;
   telegram_url: string;
   whatsapp_number: string;
+  terms_notice?: string;
+  aup_notice?: string;
+  privacy_notice?: string;
   is_active?: boolean;
   updated_at?: string;
 }
@@ -1828,6 +1831,9 @@ export const apiClient = {
       facebook_url: typeof settings.facebook_url === 'string' ? settings.facebook_url.trim() : '',
       telegram_url: typeof settings.telegram_url === 'string' ? settings.telegram_url.trim() : '',
       whatsapp_number: typeof settings.whatsapp_number === 'string' ? settings.whatsapp_number.trim() : '',
+      terms_notice: typeof settings.terms_notice === 'string' ? settings.terms_notice : undefined,
+      aup_notice: typeof settings.aup_notice === 'string' ? settings.aup_notice : undefined,
+      privacy_notice: typeof settings.privacy_notice === 'string' ? settings.privacy_notice : undefined,
       is_active: settings.is_active === true,
       updated_at: typeof settings.updated_at === 'string' ? settings.updated_at : undefined,
     };

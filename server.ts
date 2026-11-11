@@ -172,7 +172,7 @@ wss.on('connection', (ws: WebSocket) => {
   void Promise.all([
     readPaymentGatewaySettings(),
     readAdminSetting('site_content', readSiteContent()),
-    readActivePlatformSettings().catch(() => null),
+    readPlatformSettings().catch(() => null),
   ]).then(([paymentSettings, siteContent, platformSettings]) => {
     if (ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({
@@ -2062,11 +2062,14 @@ async function readPaymentGatewaySettings(): Promise<any> {
     : fallback;
 }
 
-async function readActivePlatformSettings(): Promise<{
+async function readPlatformSettings(): Promise<{
   youtube_url: string;
   facebook_url: string;
   telegram_url: string;
   whatsapp_number: string;
+  terms_notice?: string;
+  aup_notice?: string;
+  privacy_notice?: string;
   is_active: boolean;
   updated_at?: string;
 } | null> {
@@ -2076,9 +2079,8 @@ async function readActivePlatformSettings(): Promise<{
 
   const { data, error } = await supabase
     .from('platform_settings')
-    .select('youtube_url,facebook_url,telegram_url,whatsapp_number,is_active,updated_at')
+    .select('youtube_url,facebook_url,telegram_url,whatsapp_number,terms_notice,aup_notice,privacy_notice,is_active,updated_at')
     .eq('key', 'primary')
-    .eq('is_active', true)
     .maybeSingle();
   if (error) throw error;
   if (!data) return null;
@@ -2088,6 +2090,9 @@ async function readActivePlatformSettings(): Promise<{
     facebook_url: typeof data.facebook_url === 'string' ? data.facebook_url.trim() : '',
     telegram_url: typeof data.telegram_url === 'string' ? data.telegram_url.trim() : '',
     whatsapp_number: typeof data.whatsapp_number === 'string' ? data.whatsapp_number.trim() : '',
+    terms_notice: typeof data.terms_notice === 'string' ? data.terms_notice : undefined,
+    aup_notice: typeof data.aup_notice === 'string' ? data.aup_notice : undefined,
+    privacy_notice: typeof data.privacy_notice === 'string' ? data.privacy_notice : undefined,
     is_active: data.is_active === true,
     updated_at: data.updated_at,
   };
@@ -4854,15 +4859,15 @@ app.get('/api/payment-settings', async (_req, res) => {
   }
 });
 
-// Public social channels and support contact details. Values come only from
-// public.platform_settings and have no application-level fallback.
+// Public social channels, support contact details, and legal notices. Values
+// come only from public.platform_settings and have no application-level fallback.
 app.get('/api/settings/platform', async (_req, res) => {
   try {
-    const settings = await readActivePlatformSettings();
+    const settings = await readPlatformSettings();
     if (!settings) {
       return res.status(503).json({
         success: false,
-        error: 'Platform contact settings are not currently active.',
+        error: 'Platform settings are not currently available.',
       });
     }
     return res.status(200).json({ success: true, settings });
@@ -4943,7 +4948,7 @@ app.get('/api/site-content', async (_req, res) => {
   try {
     const [content, platformSettings] = await Promise.all([
       readAdminSetting('site_content', readSiteContent()),
-      readActivePlatformSettings().catch(() => null),
+      readPlatformSettings().catch(() => null),
     ]);
     return res.status(200).json({
       success: true,

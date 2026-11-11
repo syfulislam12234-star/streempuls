@@ -755,10 +755,19 @@ CREATE TABLE IF NOT EXISTS public.platform_settings (
   facebook_url TEXT NOT NULL DEFAULT '',
   telegram_url TEXT NOT NULL DEFAULT '',
   whatsapp_number TEXT NOT NULL DEFAULT '',
+  terms_notice TEXT,
+  aup_notice TEXT,
+  privacy_notice TEXT,
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_by TEXT REFERENCES public.profiles(id) ON DELETE SET NULL
 );
+
+-- Keep existing deployments compatible when this schema is re-applied.
+ALTER TABLE public.platform_settings
+  ADD COLUMN IF NOT EXISTS terms_notice TEXT,
+  ADD COLUMN IF NOT EXISTS aup_notice TEXT,
+  ADD COLUMN IF NOT EXISTS privacy_notice TEXT;
 
 INSERT INTO public.platform_settings (key)
 VALUES ('primary')

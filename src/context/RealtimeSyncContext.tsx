@@ -51,6 +51,9 @@ const EMPTY_PLATFORM_SETTINGS: PlatformSettings = {
   facebook_url: '',
   telegram_url: '',
   whatsapp_number: '',
+  terms_notice: undefined,
+  aup_notice: undefined,
+  privacy_notice: undefined,
   is_active: false,
 };
 
@@ -62,6 +65,10 @@ const normalizePlatformSettings = (settings: Partial<PlatformSettings> | null | 
     facebook_url: isActive && typeof settings?.facebook_url === 'string' ? settings.facebook_url.trim() : '',
     telegram_url: isActive && typeof settings?.telegram_url === 'string' ? settings.telegram_url.trim() : '',
     whatsapp_number: isActive && typeof settings?.whatsapp_number === 'string' ? settings.whatsapp_number.trim() : '',
+    // Legal notices intentionally remain available even if social/contact links are disabled.
+    terms_notice: typeof settings?.terms_notice === 'string' ? settings.terms_notice : undefined,
+    aup_notice: typeof settings?.aup_notice === 'string' ? settings.aup_notice : undefined,
+    privacy_notice: typeof settings?.privacy_notice === 'string' ? settings.privacy_notice : undefined,
     is_active: isActive,
     updated_at: typeof settings?.updated_at === 'string' ? settings.updated_at : undefined,
   };

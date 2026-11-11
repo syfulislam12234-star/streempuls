@@ -45,6 +45,13 @@ export const LegalTermsModal: React.FC<LegalTermsModalProps> = ({
   const { siteContent: realtimeSiteContent, platformSettings } = useRealtimeSync();
   useConfigInvalidation(isOpen, 'content');
   const siteContent = realtimeSiteContent;
+  const getNotice = (platformNotice?: string, fallbackNotice?: string) =>
+    typeof platformNotice === 'string' && platformNotice.trim()
+      ? platformNotice
+      : fallbackNotice;
+  const termsNotice = getNotice(platformSettings.terms_notice, siteContent?.terms_of_service);
+  const aupNotice = getNotice(platformSettings.aup_notice, siteContent?.acceptable_use_policy);
+  const privacyNotice = getNotice(platformSettings.privacy_notice, siteContent?.privacy_policy);
   const whatsappDigits = platformSettings.whatsapp_number.replace(/[^0-9]/g, '');
   const whatsappUrl = whatsappDigits ? `https://wa.me/${whatsappDigits}` : null;
 
@@ -237,14 +244,14 @@ export const LegalTermsModal: React.FC<LegalTermsModalProps> = ({
                   immediately discontinue use of the platform.
                 </p>
 
-                {siteContent?.terms_of_service && (
+                {termsNotice && (
                   <div className="p-4 rounded-2xl bg-slate-950/90 border border-red-500/30 text-xs text-slate-300 space-y-2">
                     <div className="flex items-center space-x-1.5 text-red-400 font-bold">
                       <ShieldCheck className="w-4 h-4" />
                       <span>Live Admin Terms &amp; Conditions Notice</span>
                     </div>
                     <div className="whitespace-pre-line leading-relaxed text-slate-200">
-                      {siteContent.terms_of_service}
+                      {termsNotice}
                     </div>
                   </div>
                 )}
@@ -266,9 +273,9 @@ export const LegalTermsModal: React.FC<LegalTermsModalProps> = ({
                   </div>
                 </div>
 
-                {siteContent?.acceptable_use_policy && (
+                {aupNotice && (
                   <div className="p-4 rounded-2xl bg-red-950/40 border border-red-700/50 text-xs text-slate-200 whitespace-pre-line leading-relaxed">
-                    {siteContent.acceptable_use_policy}
+                    {aupNotice}
                   </div>
                 )}
 
@@ -541,14 +548,14 @@ export const LegalTermsModal: React.FC<LegalTermsModalProps> = ({
                   rights regarding your data.
                 </p>
 
-                {siteContent?.privacy_policy && (
+                {privacyNotice && (
                   <div className="p-4 rounded-2xl bg-slate-950/90 border border-emerald-500/30 text-xs text-slate-300 space-y-2">
                     <div className="flex items-center space-x-1.5 text-emerald-400 font-bold">
                       <ShieldCheck className="w-4 h-4" />
                       <span>Live Admin Privacy &amp; Data Security Directive</span>
                     </div>
                     <div className="whitespace-pre-line leading-relaxed text-slate-200">
-                      {siteContent.privacy_policy}
+                      {privacyNotice}
                     </div>
                   </div>
                 )}
