@@ -1847,9 +1847,12 @@ app.post('/api/subscription/manual-payment', requireSupabaseUser, async (req, re
         basePrice,
       });
       if (!couponResult.ok) {
-        return res.status(couponResult.status).json({ success: false, error: couponResult.error });
+        return res.status(couponResult.status ?? 400).json({
+          success: false,
+          error: couponResult.error ?? 'Invalid or unavailable coupon code.',
+        });
       }
-      calculatedDiscountBdt = planTier === 'business' ? 0 : Math.min(basePrice, couponResult.discountBdt);
+      calculatedDiscountBdt = planTier === 'business' ? 0 : Math.min(basePrice, couponResult.discountBdt ?? 0);
       normalizedCouponCode = couponResult.code;
     }
     const finalAmount = Math.max(0, basePrice - calculatedDiscountBdt);
@@ -2478,7 +2481,12 @@ app.post('/api/v1/promocodes/apply', async (req, res) => {
       buyerUserId: buyerUserId || null,
       basePrice: tierConfig.price_bdt,
     });
-    if (!result.ok) return res.status(result.status).json({ success: false, error: result.error });
+    if (!result.ok) {
+      return res.status(result.status ?? 400).json({
+        success: false,
+        error: result.error ?? 'Invalid or unavailable coupon code.',
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -2487,7 +2495,7 @@ app.post('/api/v1/promocodes/apply', async (req, res) => {
       discountPercent: result.discountPercent,
       discountBdt: result.discountBdt,
       originalPriceBdt: tierConfig.price_bdt,
-      finalPriceBdt: Math.max(0, tierConfig.price_bdt - result.discountBdt),
+      finalPriceBdt: Math.max(0, tierConfig.price_bdt - (result.discountBdt ?? 0)),
       creatorId: result.creatorId,
       creatorName: result.creatorName,
       commissionPercentage: result.commissionPercentage,

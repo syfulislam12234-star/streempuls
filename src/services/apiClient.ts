@@ -633,12 +633,17 @@ export function getAuthHeaders(extraHeaders?: Record<string, string>): Record<st
   return headers;
 }
 
-const R2_MULTIPART_PART_SIZE = 5 * 1024 * 1024;
+// Keep parts comfortably above R2's 5 MiB minimum to reduce signing round
+// trips, while keeping only a small bounded number in flight in the browser.
+const R2_MULTIPART_PART_SIZE = 10 * 1024 * 1024;
 const R2_MULTIPART_MIN_PART_SIZE = 5 * 1024 * 1024;
 const R2_MULTIPART_MAX_PART_SIZE = 5 * 1024 * 1024 * 1024;
 const R2_MULTIPART_MAX_PARTS = 10_000;
 const R2_MULTIPART_MAX_OBJECT_SIZE = 5 * 1024 * 1024 * 1024 * 1024;
-const R2_MULTIPART_CONCURRENCY = 1;
+// Parts go directly from the browser to R2, not through the API server. Three
+// concurrent requests hide signing/connection latency without overwhelming a
+// user's connection or browser memory.
+const R2_MULTIPART_CONCURRENCY = 3;
 const R2_MULTIPART_MAX_ATTEMPTS = 5;
 
 function createAbortError(): Error {

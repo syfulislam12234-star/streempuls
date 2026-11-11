@@ -31,7 +31,6 @@ import {
   Tag,
   BookOpen,
   CreditCard,
-  Cpu,
   Cloud,
   Server,
 } from 'lucide-react';
@@ -39,7 +38,6 @@ import { CreateLiveStreamModal } from './CreateLiveStreamModal';
 import { VideoPreviewModal } from './VideoPreviewModal';
 import { StreamTelemetryModal } from './StreamTelemetryModal';
 import { apiClient, getSubscriptionTier, hasActiveSubscription, SUBSCRIPTION_TIER_LIMITS, StreamRecord, UserProfile } from '../services/apiClient';
-import { TIER_RESOURCE_PROFILES } from '../services/clusterManager';
 
 // Fallback curated video thumbnails for friendly preview display
 const THUMBNAIL_MAP: Record<string, string> = {
@@ -123,7 +121,6 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 }) => {
   const subscriptionTier = getSubscriptionTier(currentUser);
   const tierLimits = SUBSCRIPTION_TIER_LIMITS[subscriptionTier];
-  const tierResources = TIER_RESOURCE_PROFILES[subscriptionTier];
   const isBrandFree = Boolean(currentUser?.is_brand_free)
     || (hasActiveSubscription(currentUser) && subscriptionTier !== 'free');
   const [streams, setStreams] = useState<StreamRecord[]>([]);
@@ -392,13 +389,6 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                 <span className="flex items-center space-x-1">
                   <span className="text-slate-200 font-semibold">{tierLimits.video_limit}</span>
                   <span>Videos</span>
-                </span>
-                <span>&middot;</span>
-                <span className="flex items-center space-x-1.5 text-emerald-400 font-mono text-[11px] bg-emerald-950/40 px-2 py-0.5 rounded-md border border-emerald-800/40">
-                  <Cpu className="w-3 h-3 text-emerald-400" />
-                  <span>
-                    Cluster: {tierResources.cpuLimit} &middot; {tierResources.memoryLimitDisplay}
-                  </span>
                 </span>
                 <span>&middot;</span>
                 <span className="flex items-center space-x-1.5 text-sky-400 font-mono text-[11px] bg-sky-950/40 px-2 py-0.5 rounded-md border border-sky-800/40">
