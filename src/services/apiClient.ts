@@ -468,6 +468,10 @@ export interface UploadedAssetResponse {
   resolution: string;
   codec: string;
   titleSuggestion: string;
+  normalized?: boolean;
+  normalization_status?: 'queued' | 'processing' | 'ready' | 'failed' | 'required' | string;
+  normalized_object_key?: string | null;
+  normalization_error?: string | null;
 }
 
 // External Admin Application Backend Configuration
@@ -1684,7 +1688,7 @@ export const apiClient = {
     const promoCodes: UserPromoCode[] = rawPromoCodes.map((promo: any) => {
       const discountPercent = Number(promo.discount_percent ?? promo.discount_percentage ?? promo.discountPercent ?? 15);
       const commissionPercentage = Number(
-        promo.commission_percentage ?? promo.commission_amount ?? promo.reward_bdt_per_use ?? promo.commission_bdt ?? 8.33,
+        promo.commission_percentage ?? promo.reward_bdt_per_use ?? promo.commission_amount ?? promo.commission_bdt ?? 8.33,
       );
       return {
         ...promo,

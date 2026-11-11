@@ -46,6 +46,7 @@ interface CuratedVideo {
   description: string;
   category: string;
   thumbnail: string;
+  streamCopyReady?: boolean;
 }
 
 const CURATED_LIBRARY: CuratedVideo[] = [
@@ -56,6 +57,7 @@ const CURATED_LIBRARY: CuratedVideo[] = [
     description: 'Relaxing ambient beats for studying, focus, and chillout streams.',
     category: 'Music & Lofi',
     thumbnail: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop&q=80',
+    streamCopyReady: true,
   },
   {
     title: 'Peaceful Mountain Forest & River',
@@ -189,12 +191,19 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
-    apiClient.getUploads().then((items) => {
+    const refreshUploads = () => apiClient.getUploads().then((items) => {
       if (active && Array.isArray(items)) setUserUploads(items);
     }).catch((error) => {
       if (active) setUploadError(error instanceof Error ? error.message : 'Could not load your private video library.');
     });
-    return () => { active = false; };
+    void refreshUploads();
+    // Preparation happens outside this browser request. Poll only while the
+    // picker is visible so an item becomes selectable as soon as it is ready.
+    const refreshTimer = window.setInterval(() => { void refreshUploads(); }, 5000);
+    return () => {
+      active = false;
+      window.clearInterval(refreshTimer);
+    };
   }, [isOpen]);
 
   useEffect(() => {
@@ -247,7 +256,11 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       const asset = await apiClient.uploadDirectToR2(file, (percent) => {
         setUploadProgress(percent);
       }, uploadController.signal);
-      setSelectedVideoUrl(asset.url);
+      // The backend prepares each upload once before it can be live copied.
+      // Keep the asset in the library immediately, but do not imply that it
+      // can be started before its preparation status becomes "ready".
+      if (asset.normalized) setSelectedVideoUrl(asset.url);
+      else setSelectedVideoUrl('');
       setUserUploads((uploads) => [asset, ...uploads.filter((item) => item.url !== asset.url)]);
       const cleanName = asset.titleSuggestion || file.name.replace(/\.[^/.]+$/, '');
       setSelectedVideoTitle(cleanName);
@@ -517,6 +530,10 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                         <div
                           key={item.url}
                           onClick={() => {
+                            if (!item.streamCopyReady) {
+                              setUploadError('This library clip must be uploaded and prepared before it can be used for stream-copy playback.');
+                              return;
+                            }
                             setSelectedVideoUrl(item.url);
                             setSelectedVideoTitle(item.title);
                             if (item.category.includes('Music')) setCategory('Music');
@@ -554,14 +571,16 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                             <p className="text-[11px] text-slate-400 line-clamp-1 mt-0.5">{item.description}</p>
                           </div>
                           <div className="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between">
-                            <span className="text-[11px] text-slate-400">Continuous 24/7 Loop</span>
+                            <span className={`text-[11px] ${item.streamCopyReady ? 'text-slate-400' : 'text-amber-400'}`}>
+                              {item.streamCopyReady ? 'Continuous 24/7 Loop' : 'Upload to prepare'}
+                            </span>
                             {isSelected ? (
                               <span className="flex items-center space-x-1 text-[11px] font-bold text-red-400">
                                 <Check className="w-3.5 h-3.5" />
                                 <span>Selected</span>
                               </span>
                             ) : (
-                              <span className="text-[11px] text-slate-500">Click to Select</span>
+                              <span className="text-[11px] text-slate-500">{item.streamCopyReady ? 'Click to Select' : 'Not prepared'}</span>
                             )}
                           </div>
                         </div>
@@ -575,6 +594,12 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                         <div
                           key={item.url}
                           onClick={() => {
+                            if (!item.normalized) {
+                              setUploadError(item.normalization_status === 'failed'
+                                ? 'This video could not be prepared. Upload a supported file and try again.'
+                                : 'This video is still being prepared for stream-copy playback.');
+                              return;
+                            }
                             setSelectedVideoUrl(item.url);
                             const clean = item.fileName || 'Uploaded Video';
                             setSelectedVideoTitle(clean);
@@ -591,7 +616,13 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                           <div>
                             <h5 className="text-xs font-bold text-white line-clamp-1">{item.fileName}</h5>
                             <p className="text-[11px] text-slate-400 mt-0.5">Your Uploaded Clip &middot; {item.fileSizeMb} MB</p>
-                            <p className="mt-1 text-[10px] font-semibold text-emerald-400">Ready to stream</p>
+                            <p className={`mt-1 text-[10px] font-semibold ${item.normalized ? 'text-emerald-400' : item.normalization_status === 'failed' ? 'text-red-400' : 'text-amber-400'}`}>
+                              {item.normalized
+                                ? 'Ready to stream'
+                                : item.normalization_status === 'failed'
+                                  ? 'Preparation failed'
+                                  : 'Preparing for stream copy…'}
+                            </p>
                           </div>
                           <div className="mt-2 pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
                             <button
@@ -1255,7 +1286,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                     return;
                   }
                   if (step === 2 && !streamKey.trim()) {
-                    setSubmitError('Please enter your YouTube stream key before continuing to Step 3.');
+                    setSubmitError('Please enter your stream key before continuing to Step 3.');
                     return;
                   }
                   setStep((step + 1) as any);

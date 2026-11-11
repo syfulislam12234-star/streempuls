@@ -13,6 +13,7 @@
 
 import { createClient } from '@supabase/supabase-js';
 import dotenv from 'dotenv';
+import fs from 'node:fs';
 
 dotenv.config();
 
@@ -80,6 +81,25 @@ export class SupabaseStorageAdapter {
       key: data?.path || cleanPath,
       publicUrl: this.getPublicUrl(cleanPath),
     };
+  }
+
+  async uploadFile(fileName, filePath, contentType = 'video/mp4') {
+    const cleanPath = fileName.replace(/^\/+/, '');
+    const { data, error } = await this.client.storage
+      .from(this.bucket)
+      .upload(cleanPath, fs.createReadStream(filePath), {
+        contentType,
+        upsert: true,
+        duplex: 'half',
+      });
+    if (error) throw error;
+    return { key: data?.path || cleanPath, publicUrl: this.getPublicUrl(cleanPath) };
+  }
+
+  async deleteObject(fileName) {
+    const cleanPath = fileName.replace(/^\/+/, '');
+    const { error } = await this.client.storage.from(this.bucket).remove([cleanPath]);
+    if (error) throw error;
   }
 
   async listFiles(prefix = 'media', limit = 50) {
@@ -220,6 +240,30 @@ export class CloudflareR2StorageAdapter {
       key: cleanPath,
       publicUrl: this.getPublicUrl(cleanPath),
     };
+  }
+
+  async uploadFile(fileName, filePath, contentType = 'video/mp4') {
+    await this.ensureInitialized();
+    const cleanPath = fileName.replace(/^\/+/, '');
+    if (!this.s3Client) {
+      throw new Error('Cloudflare R2 S3 client credentials not configured.');
+    }
+    const { PutObjectCommand } = await import('@aws-sdk/client-s3');
+    await this.s3Client.send(new PutObjectCommand({
+      Bucket: this.bucket,
+      Key: cleanPath,
+      Body: fs.createReadStream(filePath),
+      ContentType: contentType,
+    }));
+    return { key: cleanPath, publicUrl: this.getPublicUrl(cleanPath) };
+  }
+
+  async deleteObject(fileName) {
+    await this.ensureInitialized();
+    const cleanPath = fileName.replace(/^\/+/, '');
+    if (!this.s3Client) throw new Error('Cloudflare R2 S3 client credentials not configured.');
+    const { DeleteObjectCommand } = await import('@aws-sdk/client-s3');
+    await this.s3Client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: cleanPath }));
   }
 
   async listFiles(prefix = 'media', limit = 50) {

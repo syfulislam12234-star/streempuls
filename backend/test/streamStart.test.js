@@ -115,6 +115,13 @@ function startRequestOptions({
   markStarting = async (value) => { value.status = 'starting'; },
   ensureStreamRecord = async () => {},
 }) {
+  const preparedStream = {
+    normalized: true,
+    normalization_status: 'ready',
+    normalized_object_key: `processed/${stream.id}.mp4`,
+    preprocess_profile: 'youtube-stream-copy-v1',
+    ...stream,
+  };
   return {
     redis,
     queue,
@@ -123,8 +130,8 @@ function startRequestOptions({
     planMaxStreams,
     maxHeight,
     maxBitrateKbps,
-    streamId: stream.id,
-    getStream: async () => stream,
+    streamId: preparedStream.id,
+    getStream: async () => preparedStream,
     getSubscriptionTier: async () => 'free',
     markStarting,
     authorizeStream: async () => true,
@@ -132,12 +139,29 @@ function startRequestOptions({
   };
 }
 
+test('refuses to enqueue an upload until its preprocessing profile is ready', async () => {
+  const redis = new FakeRedis();
+  const queue = new FakeQueue();
+  const stream = {
+    id: 'not-ready', status: 'idle', video_url: '/uploads/clip.mp4', stream_key: 'key-value',
+    normalized: false, normalization_status: 'processing', normalized_object_key: null,
+  };
+
+  const result = await enqueueStreamStart(startRequestOptions({ redis, queue, stream }));
+  assert.deepEqual(result, { kind: 'video-not-ready', normalizationStatus: 'processing' });
+  assert.equal(queue.addCount, 0);
+});
+
 test('enqueues server-selected plan limits and ignores request-body-shaped values', async () => {
   const redis = new FakeRedis();
   const queue = new FakeQueue();
   const stream = {
     id: 'plan-limited', status: 'idle', video_url: '/uploads/clip.mp4', stream_key: 'key-value',
     maxHeight: 9999, maxBitrateKbps: 99999,
+    normalized: true,
+    normalization_status: 'ready',
+    normalized_object_key: 'processed/clip.mp4',
+    preprocess_profile: 'youtube-stream-copy-v1',
   };
 
   const options = startRequestOptions({
@@ -151,6 +175,10 @@ test('enqueues server-selected plan limits and ignores request-body-shaped value
   const job = queue.jobs.get(result.jobId);
   assert.equal(job.data.maxHeight, 720);
   assert.equal(job.data.maxBitrateKbps, 4000);
+  assert.equal(job.data.normalized, true);
+  assert.equal(job.data.normalizationStatus, 'ready');
+  assert.equal(job.data.normalizedObjectKey, 'processed/clip.mp4');
+  assert.equal(job.data.preprocessProfile, 'youtube-stream-copy-v1');
 });
 
 test('clears terminal (failed/stopped) records for the user before starting', async () => {

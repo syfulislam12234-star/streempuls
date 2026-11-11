@@ -36,6 +36,9 @@ redisClient.on('error', (err) => {
 
 // BullMQ Queue for 24/7 stream lifecycle management
 export const QUEUE_NAME = process.env.QUEUE_NAME || 'streaming-queue';
+// Preprocessing is intentionally isolated from the long-lived live-stream
+// queue. A video has one deterministic job, while a stream can run forever.
+export const VIDEO_PREPROCESS_QUEUE_NAME = process.env.VIDEO_PREPROCESS_QUEUE_NAME || 'video-preprocess-queue';
 
 export const streamQueue = new Queue(QUEUE_NAME, {
   connection: redisConfig,
@@ -55,4 +58,17 @@ export const streamQueue = new Queue(QUEUE_NAME, {
   },
 });
 
+export const videoPreprocessQueue = new Queue(VIDEO_PREPROCESS_QUEUE_NAME, {
+  connection: redisConfig,
+  defaultJobOptions: {
+    // A source is encoded at most once. A failed pass requires a fresh
+    // upload, while a post-upload catalog recovery skips FFmpeg by detecting
+    // the deterministic processed object.
+    attempts: 1,
+    removeOnComplete: { count: 100, age: 24 * 3600 },
+    removeOnFail: { count: 200, age: 7 * 24 * 3600 },
+  },
+});
+
 console.log(`[BullMQ] Initialized Queue: "${QUEUE_NAME}"`);
+console.log(`[BullMQ] Initialized Queue: "${VIDEO_PREPROCESS_QUEUE_NAME}"`);

@@ -461,6 +461,10 @@ test('updates changed source fields for the same owner without changing stream o
     stream_key: 'updated-private-key',
     rtmp_server_url: 'rtmps://a.rtmp.youtube.com/live2',
     destinations: [],
+    normalized: true,
+    normalization_status: 'ready',
+    normalized_object_key: 'processed/updated-video.mp4',
+    preprocess_profile: 'youtube-stream-copy-v1',
   });
   database.profiles.push({ id: stream.user_id, email: 'creator@example.test' });
   const previous = buildStreamInsertPayload(sampleStream({ destinations: [] }));

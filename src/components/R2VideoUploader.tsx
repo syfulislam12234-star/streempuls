@@ -4,6 +4,7 @@ import { apiClient } from '../services/apiClient';
 
 export interface StorageUploadedAsset {
   url: string;
+  key?: string;
   fileName: string;
   fileSizeMb: number;
   sizeBytes?: number;
@@ -14,6 +15,9 @@ export interface StorageUploadedAsset {
   previewUrl: string;
   titleSuggestion: string;
   storageProvider?: string;
+  normalized?: boolean;
+  normalization_status?: string;
+  normalization_error?: string | null;
 }
 
 // Backward-compatibility alias
@@ -103,6 +107,7 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
       }
 
       const mapped: StorageUploadedAsset[] = list.map((item) => ({
+        key: item.key,
         fileName: item.fileName,
         url: item.url,
         fileSizeMb: item.fileSizeMb,
@@ -114,6 +119,9 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
         previewUrl: item.previewUrl || item.url,
         titleSuggestion: item.titleSuggestion,
         storageProvider: item.storageProvider || 'Supabase Storage (stream-assets)',
+        normalized: item.normalized,
+        normalization_status: item.normalization_status,
+        normalization_error: item.normalization_error,
       }));
       setServerAssets(mapped);
     } catch (e) {
@@ -166,9 +174,12 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
       }, uploadController.signal);
 
       setUploadProgress(100);
-      setUploadStage(`Asset stored directly in ${response.storageProvider}! (Zero backend bandwidth consumed)`);
+      setUploadStage(response.normalized
+        ? `Asset prepared in ${response.storageProvider} and ready for stream copy.`
+        : `Asset stored in ${response.storageProvider}; preparing it once for stream-copy playback…`);
 
       const asset: StorageUploadedAsset = {
+        key: response.key,
         fileName: response.fileName,
         url: response.url,
         fileSizeMb: response.fileSizeMb || sizeInMb,
@@ -176,10 +187,13 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
         contentType: response.contentType || contentType,
         durationSeconds: 120,
         resolution: response.resolution || '1920x1080 (60fps source)',
-        codec: response.codec || 'H.264 / AAC (Direct Copy Ready)',
+        codec: response.codec || 'H.264 / AAC (Preparing for Direct Copy)',
         previewUrl: localBlobUrl,
         titleSuggestion: response.titleSuggestion || `${cleanTitle} 24/7 Live Stream`,
         storageProvider: response.storageProvider,
+        normalized: response.normalized,
+        normalization_status: response.normalization_status,
+        normalization_error: response.normalization_error,
       };
 
       setUploadedAsset(asset);
@@ -207,6 +221,12 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
   };
 
   const handleSelectAsset = (asset: StorageUploadedAsset) => {
+    if (asset.normalization_status && asset.normalized !== true) {
+      setUploadError(asset.normalization_status === 'failed'
+        ? 'This video could not be prepared. Upload a supported file and try again.'
+        : 'This video is still being prepared for stream-copy playback.');
+      return;
+    }
     onVideoReady(asset);
   };
 
@@ -353,10 +373,10 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
             ) : (
               /* Uploaded Asset Preview & Auto-Populate Confirmation */
               <div className="space-y-4">
-                <div className="p-4 rounded-2xl bg-emerald-950/30 border border-emerald-800/50 flex items-center justify-between">
-                  <div className="flex items-center space-x-2 text-xs font-semibold text-emerald-300">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    <span>Upload Confirmed &mdash; Private R2 Object</span>
+                <div className={`p-4 rounded-2xl border flex items-center justify-between ${uploadedAsset.normalized ? 'bg-emerald-950/30 border-emerald-800/50' : 'bg-amber-950/30 border-amber-800/50'}`}>
+                  <div className={`flex items-center space-x-2 text-xs font-semibold ${uploadedAsset.normalized ? 'text-emerald-300' : 'text-amber-200'}`}>
+                    <CheckCircle2 className={`w-4 h-4 ${uploadedAsset.normalized ? 'text-emerald-400' : 'text-amber-400'}`} />
+                    <span>{uploadedAsset.normalized ? 'Prepared for Stream Copy' : 'Upload Confirmed — Preparing for Stream Copy'}</span>
                   </div>
                   <span className="text-[11px] font-mono text-emerald-400">Bucket: stream-assets</span>
                 </div>
@@ -419,9 +439,10 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
                   </button>
                   <button
                     onClick={() => handleSelectAsset(uploadedAsset)}
-                    className="flex items-center space-x-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-semibold text-xs shadow-md shadow-red-950/60 cursor-pointer"
+                    disabled={Boolean(uploadedAsset.normalization_status) && uploadedAsset.normalized !== true}
+                    className="flex items-center space-x-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-semibold text-xs shadow-md shadow-red-950/60 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <span>Use this Video for Stream &rarr;</span>
+                    <span>{uploadedAsset.normalized ? 'Use this Video for Stream →' : 'Preparing Video…'}</span>
                   </button>
                 </div>
               </div>
@@ -471,15 +492,24 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
                         <span className="text-slate-400">{item.codec}</span>
                         <span>&bull;</span>
                         <span className="text-teal-400">{item.storageProvider || 'Supabase Storage'}</span>
+                        {item.normalization_status && (
+                          <>
+                            <span>&bull;</span>
+                            <span className={item.normalized ? 'text-emerald-400' : item.normalization_status === 'failed' ? 'text-red-400' : 'text-amber-400'}>
+                              {item.normalized ? 'Ready' : item.normalization_status === 'failed' ? 'Preparation failed' : 'Preparing'}
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
 
                   <button
                     onClick={() => handleSelectAsset(item)}
-                    className="flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer shrink-0 self-end sm:self-center"
+                    disabled={Boolean(item.normalization_status) && item.normalized !== true}
+                    className="flex items-center space-x-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer shrink-0 self-end sm:self-center disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <span>Select Asset</span>
+                    <span>{item.normalization_status && item.normalized !== true ? 'Preparing…' : 'Select Asset'}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </div>

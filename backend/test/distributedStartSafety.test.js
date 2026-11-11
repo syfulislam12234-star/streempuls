@@ -70,6 +70,14 @@ class FakeQueue {
 }
 
 function startRequestOptions({ redis, queue, stream, markStarting = async (value) => { value.status = 'starting'; } }) {
+  if (stream.normalized === undefined) {
+    Object.assign(stream, {
+      normalized: true,
+      normalization_status: 'ready',
+      normalized_object_key: `processed/${stream.id}.mp4`,
+      preprocess_profile: 'youtube-stream-copy-v1',
+    });
+  }
   return {
     redis,
     queue,

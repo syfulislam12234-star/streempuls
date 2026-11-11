@@ -1,6 +1,7 @@
 import { withRedisLease } from './redisLease.js';
 import { reconcileUserStreamsForStart } from './streamOwnership.js';
 import { countActiveStreams } from './streamQuota.js';
+import { UPLOAD_PREPROCESS_PROFILE } from './videoPreprocess.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,6 +98,12 @@ if (stream && stream.status === 'starting') {
       }
     }
     if (!stream.video_url || !stream.stream_key) return { kind: 'invalid-stream' };
+    if (stream.normalized !== true
+      || stream.normalization_status !== 'ready'
+      || !stream.normalized_object_key
+      || stream.preprocess_profile !== UPLOAD_PREPROCESS_PROFILE) {
+      return { kind: 'video-not-ready', normalizationStatus: stream.normalization_status || 'required' };
+    }
 
     if (ACTIVE_STREAM_STATUSES.has(String(stream.status).toLowerCase())) {
       return { kind: 'already-running', status: stream.status };
@@ -165,6 +172,10 @@ if (stream && stream.status === 'starting') {
     const job = await queue.add('start-stream', {
       streamId: stream.id,
       videoUrl: stream.video_url,
+      normalized: stream.normalized === true,
+      normalizationStatus: stream.normalization_status,
+      normalizedObjectKey: stream.normalized_object_key || null,
+      preprocessProfile: stream.preprocess_profile || null,
       streamKey: stream.stream_key,
       rtmpServerUrl: stream.rtmp_server_url,
       destinations: stream.destinations,

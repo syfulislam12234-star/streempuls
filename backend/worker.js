@@ -154,8 +154,16 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
 async function launchFfmpegStream(job, lease, abortSignal) {
   const {
     streamId, videoUrl, streamKey, rtmpServerUrl, destinations, subscriptionTier, orientation,
-    maxHeight, maxBitrateKbps,
+    maxHeight, maxBitrateKbps, normalized, normalizationStatus, normalizedObjectKey, preprocessProfile,
   } = job.data;
+
+  // Defense in depth: the API only queues normalized uploads, and the live
+  // worker refuses to become an accidental real-time encoder for any other
+  // source. The FFmpeg invocation below remains pure stream copy.
+  if (normalized !== true || normalizationStatus !== 'ready' || !normalizedObjectKey
+    || preprocessProfile !== 'youtube-stream-copy-v1') {
+    throw new Error('Live streaming requires a completed upload preprocessing pass.');
+  }
 
   // Container Overload Load-Balancing & Failover (Auto-Shift):
   // When a worker container reaches 10 active streams, route new stream requests dynamically

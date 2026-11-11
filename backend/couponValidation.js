@@ -122,7 +122,6 @@ export async function validateCouponForPurchase({ code, planTier, buyerUserId, b
     code: coupon.code,
     discountType: 'fixed_bdt',
     discountValue: discountBdt,
-    discountPercent: Math.round((discountBdt / Number(basePrice)) * 100),
     commissionPercentage: 0,
     commissionBdt: 0,
     isCreatorPromo: false,

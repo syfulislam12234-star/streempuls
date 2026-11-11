@@ -15,7 +15,9 @@ export async function resolveManualPaymentPricing({ planTier, couponCode, buyerU
 
   let discountBdt = 0;
   let normalizedCode = null;
-  if (couponCode !== undefined) {
+  // Business pricing deliberately does not accept coupons. Avoid even
+  // looking one up so a supplied code cannot affect the checkout outcome.
+  if (couponCode !== undefined && planTier !== 'business') {
     const coupon = await validateCoupon({
       code: couponCode,
       planTier,

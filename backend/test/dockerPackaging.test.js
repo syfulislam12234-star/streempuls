@@ -28,6 +28,9 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
 
   assert.match(rootApi, /COPY backend\/ \.\/backend\//, 'root API image copies the complete backend tree');
   assertCopied(rootWorker, [
+    'backend/videoPreprocessor.js',
+    'backend/videoPreprocess.js',
+    'backend/videoAssetCatalog.js',
     'backend/r2ObjectUrl.js',
     'backend/streamDestinations.js',
     'backend/redisLease.js',
@@ -54,8 +57,13 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
     'couponRateLimit.js',
     'manualPaymentPricing.js',
     'paymentScreenshotStorage.js',
+    'videoPreprocess.js',
+    'videoAssetCatalog.js',
   ]);
   assertCopied(backendWorker, [
+    'videoPreprocessor.js',
+    'videoPreprocess.js',
+    'videoAssetCatalog.js',
     'r2ObjectUrl.js',
     'streamDestinations.js',
     'redisLease.js',
@@ -76,6 +84,10 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
   assert.match(backendCompose, /video-cache:\/app\/video-cache/);
   assert.match(rootCompose, /VIDEO_CACHE_DOWNLOAD_CONCURRENCY=2/);
   assert.match(backendCompose, /VIDEO_CACHE_DOWNLOAD_CONCURRENCY=2/);
+  assert.match(rootCompose, /video-preprocessor:/);
+  assert.match(backendCompose, /video-preprocessor:/);
+  assert.match(rootCompose, /VIDEO_PREPROCESS_CONCURRENCY=1/);
+  assert.match(backendCompose, /VIDEO_PREPROCESS_CONCURRENCY=1/);
   assert.match(rootCompose, /stop_grace_period:\s*30s/);
   assert.match(backendCompose, /stop_grace_period:\s*30s/);
   assert.match(backendCompose, /\.\.\/uploads\/sample_lofi_broadcast_1080p60\.mp4:\/app\/uploads\/sample_lofi_broadcast_1080p60\.mp4:ro/);

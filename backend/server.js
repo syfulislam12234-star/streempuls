@@ -14,7 +14,7 @@ import { validateStreamConfiguration } from './streamDestinations.js';
 import { ensureStreamRecord, StreamPersistenceError } from './streamPersistence.js';
 import { createStreamAuthMiddleware, getAccessibleStreams, getAuthorizedStream, isStreamAdmin, upsertUserToSupabase } from './streamAccess.js';
 import { enqueueStreamStart } from './streamStart.js';
-import { redisClient, streamQueue } from './queue.js';
+import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
 import { validateCouponForPurchase } from './couponValidation.js';
@@ -22,6 +22,28 @@ import { createCouponRateLimiter } from './couponRateLimit.js';
 import { getManualPaymentPricingColumns, resolveManualPaymentPricing } from './manualPaymentPricing.js';
 import { registerCouponValidationRoute } from './couponRoute.js';
 import { isPaymentScreenshotPublicUrl, uploadPaymentScreenshot } from './paymentScreenshotStorage.js';
+import { getVideoPreprocessJobId, UPLOAD_PREPROCESS_PROFILE } from './videoPreprocess.js';
+import {
+  confirmVideoUpload,
+  markVideoUploadDeleting,
+  removeDeletingVideoUpload,
+  restoreVideoUploadDeleting,
+} from './videoAssetCatalog.js';
+
+const PREPROCESS_QUEUE_ENQUEUE_TIMEOUT_MS = Math.max(
+  250,
+  Number.parseInt(process.env.VIDEO_PREPROCESS_ENQUEUE_TIMEOUT_MS || '3000', 10) || 3000,
+);
+const MAX_PREPROCESS_SOURCE_BYTES = Math.max(
+  1,
+  Number.parseInt(process.env.VIDEO_PREPROCESS_MAX_FILE_BYTES || '5000000000', 10) || 5_000_000_000,
+);
+// This file is packaged with every API and live-worker image and is verified
+// as part of the deployment fixture. Every other source must pass through the
+// upload-time preparation worker before it can be copied to RTMP.
+const TRUSTED_PACKAGED_STREAM_SOURCES = new Set([
+  '/uploads/sample_lofi_broadcast_1080p60.mp4',
+]);
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
@@ -389,19 +411,94 @@ function readUploadedAssets() {
   return Array.isArray(assets) ? assets : [];
 }
 
-/**
- * Uploaded originals are immediately available as stream sources; no
- * background video processing or normalized copy is required.
- */
-function uploadedVideoReadyFields(videoUrl) {
+async function enqueueVideoPreprocessing(asset) {
+  if (asset.normalized === true && asset.normalization_status === 'ready') return null;
+  if (asset.normalization_status === 'failed') {
+    throw new Error('This upload has already used its single preprocessing pass. Upload a new video to try again.');
+  }
+  const sourceKey = asset.source_object_key || asset.key;
+  const jobId = getVideoPreprocessJobId(sourceKey);
+  const timeout = new Promise((_, reject) => {
+    setTimeout(() => reject(new Error('Timed out while contacting the video preparation queue.')), PREPROCESS_QUEUE_ENQUEUE_TIMEOUT_MS).unref?.();
+  });
+  const queueOperation = (async () => {
+    const existing = await videoPreprocessQueue.getJob(jobId);
+    if (existing) {
+      const state = await existing.getState();
+      if (['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized'].includes(state)) {
+        return existing.id;
+      }
+      // A failed or unexpectedly completed job can be safely replaced. The
+      // preprocessor checks for its deterministic output before encoding.
+      await existing.remove();
+    }
+    try {
+      const job = await videoPreprocessQueue.add('preprocess-upload', {
+        sourceKey,
+        ownerUserId: asset.ownerUserId,
+      }, { jobId });
+      return job.id;
+    } catch (error) {
+      // Two browser confirmation retries can both observe no job. BullMQ then
+      // accepts one deterministic ID; treat the winning job as success rather
+      // than reporting a misleading queue outage to the second browser.
+      const concurrentJob = await videoPreprocessQueue.getJob(jobId).catch(() => null);
+      if (concurrentJob) return concurrentJob.id;
+      throw error;
+    }
+  })();
+  return Promise.race([queueOperation, timeout]);
+}
+
+/** Resolve an owner-scoped source URL to its only permitted live-copy state. */
+function resolveUploadedVideoForStream(videoUrl, ownerUserId) {
+  if (TRUSTED_PACKAGED_STREAM_SOURCES.has(videoUrl)) {
+    return {
+      videoUrl,
+      readiness: {
+        normalized: true,
+        normalization_status: 'ready',
+        normalized_object_key: videoUrl,
+        normalization_error: null,
+        preprocess_profile: UPLOAD_PREPROCESS_PROFILE,
+      },
+    };
+  }
   const assets = readUploadedAssets();
-  const asset = assets.find((a) => a.url === videoUrl || a.publicUrl === videoUrl);
-  if (!asset) return {};
+  const asset = assets.find((a) => (
+    a.status === 'confirmed'
+    && a.ownerUserId === ownerUserId
+    && (a.url === videoUrl || a.source_url === videoUrl || a.publicUrl === videoUrl)
+  ));
+  if (!asset) {
+    return {
+      videoUrl,
+      readiness: {
+        normalized: false,
+        normalization_status: 'required',
+        normalized_object_key: null,
+        normalization_error: 'Video must be prepared before live streaming.',
+        preprocess_profile: null,
+      },
+    };
+  }
   return {
-    normalized: true,
-    normalization_status: 'ready',
-    normalized_object_key: asset.key || null,
-    normalization_error: null,
+    // Browsers that selected a source URL before preparation completed must
+    // still be routed to the processed object after a catalog refresh.
+    videoUrl: asset.normalized === true
+      && asset.normalization_status === 'ready'
+      && asset.preprocess_profile === UPLOAD_PREPROCESS_PROFILE
+      ? asset.url
+      : videoUrl,
+    readiness: {
+      normalized: asset.normalized === true
+        && asset.normalization_status === 'ready'
+        && asset.preprocess_profile === UPLOAD_PREPROCESS_PROFILE,
+      normalization_status: asset.normalization_status || 'queued',
+      normalized_object_key: asset.normalized_object_key || null,
+      normalization_error: asset.normalization_error || null,
+      preprocess_profile: asset.preprocess_profile || null,
+    },
   };
 }
 
@@ -567,6 +664,14 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
     if (!pricing.ok) {
       return res.status(pricing.status).json({ success: false, error: pricing.error });
     }
+    const { readiness: videoReadiness } = resolveUploadedVideoForStream(payload.video_url.trim(), req.streamUser.id);
+    if (videoReadiness.normalization_status === 'required') {
+      return res.status(422).json({
+        success: false,
+        error: 'Select a prepared upload before creating a live stream.',
+      });
+    }
+
     const now = new Date().toISOString();
     const transactionId = typeof trxId === 'string' && trxId.trim()
       ? trxId.trim().toUpperCase()
@@ -769,6 +874,12 @@ app.post('/api/storage/multipart/initiate', requireStreamAuthentication, async (
     const maxObjectSize = 5 * 1024 * 1024 * 1024 * 1024;
     if (!Number.isSafeInteger(size) || size <= 0 || size > maxObjectSize) {
       return res.status(400).json({ success: false, error: 'fileSizeBytes must be between 1 byte and 5 TiB.' });
+    }
+    if (size > MAX_PREPROCESS_SOURCE_BYTES) {
+      return res.status(400).json({
+        success: false,
+        error: `This video exceeds the ${Math.floor(MAX_PREPROCESS_SOURCE_BYTES / (1024 * 1024))} MiB upload preparation limit.`,
+      });
     }
     if (!Number.isSafeInteger(partSize) || partSize < minPartSize || partSize > maxPartSize) {
       return res.status(400).json({ success: false, error: 'partSizeBytes must be between 5 MiB and 5 GiB.' });
@@ -974,42 +1085,90 @@ app.post('/api/storage/confirm-upload', requireStreamAuthentication, async (req,
       return res.status(404).json({ success: false, error: 'Upload not found for this user.' });
     }
 
+    const existingAsset = assets[assetIndex];
+    if (existingAsset.status === 'deleting') {
+      return res.status(409).json({ success: false, error: 'This upload is being deleted.' });
+    }
+    // A client may retry its confirmation after the worker published the
+    // processed object. Do not require the source object to be read again.
+    if (existingAsset.status === 'confirmed'
+      && existingAsset.normalized === true
+      && existingAsset.normalization_status === 'ready'
+      && existingAsset.preprocess_profile === UPLOAD_PREPROCESS_PROFILE) {
+      const { ownerUserId: _ownerUserId, status: _status, ...clientAsset } = existingAsset;
+      return res.status(200).json({
+        success: true,
+        asset: {
+          ...clientAsset,
+          previewUrl: await createR2PreviewUrl(existingAsset.normalized_object_key || key),
+        },
+        message: 'Video upload is already prepared for stream-copy playback.',
+      });
+    }
+    if (existingAsset.status === 'confirmed' && existingAsset.normalization_status === 'failed') {
+      return res.status(409).json({
+        success: false,
+        error: 'This upload could not be prepared. Upload a new video to try again.',
+      });
+    }
+
     const { bucket } = getR2Configuration();
     const client = await getR2Client();
     const { HeadObjectCommand } = await import('@aws-sdk/client-s3');
     const object = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
     const contentLength = Number(object.ContentLength);
     const contentType = String(object.ContentType || '').split(';', 1)[0].trim().toLowerCase();
-    if (!Number.isSafeInteger(contentLength) || contentLength <= 0 || contentLength > 5 * 1024 * 1024 * 1024 * 1024) {
+    if (!Number.isSafeInteger(contentLength) || contentLength <= 0 || contentLength > MAX_PREPROCESS_SOURCE_BYTES) {
       return res.status(422).json({ success: false, error: 'R2 object size is missing or outside the supported upload limit.' });
     }
     if (!/^video\/[a-z0-9.+-]+$/i.test(contentType)) {
       return res.status(422).json({ success: false, error: 'R2 object does not have a supported video Content-Type.' });
     }
-    if (contentType !== assets[assetIndex].contentType.toLowerCase()) {
+    if (contentType !== existingAsset.contentType.toLowerCase()) {
       return res.status(422).json({ success: false, error: 'R2 object Content-Type does not match the presigned upload.' });
     }
+    if (Number.isSafeInteger(existingAsset.expectedSizeBytes) && contentLength !== existingAsset.expectedSizeBytes) {
+      return res.status(422).json({ success: false, error: 'R2 object size does not match the multipart upload request.' });
+    }
 
-    const cleanTitle = assets[assetIndex].fileName.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
-    const asset = {
-      ...assets[assetIndex],
-      status: 'confirmed',
+    const confirmation = await confirmVideoUpload(DATA_DIR, {
+      sourceKey: key,
+      ownerUserId: user.id,
       sizeBytes: contentLength,
-      fileSizeMb: +(contentLength / (1024 * 1024)).toFixed(1),
       contentType,
-      url: getR2PublicObjectUrl(key),
+      sourceUrl: getR2PublicObjectUrl(key),
       storageProvider: 'Cloudflare R2 (Private)',
-      normalized: true,
-      normalization_status: 'ready',
-      normalized_object_key: key,
-      normalization_error: null,
-      resolution: 'Not analyzed',
-      codec: 'Not analyzed',
-      titleSuggestion: cleanTitle || assets[assetIndex].fileName,
-      updatedAt: new Date().toISOString(),
-    };
-    assets[assetIndex] = asset;
-    writeJsonFile(UPLOADED_ASSETS_FILE, assets);
+    });
+    if (confirmation.kind === 'missing') {
+      return res.status(404).json({ success: false, error: 'Upload not found for this user.' });
+    }
+    if (confirmation.kind === 'deleting') {
+      return res.status(409).json({ success: false, error: 'This upload is being deleted.' });
+    }
+    if (confirmation.kind === 'failed') {
+      return res.status(409).json({ success: false, error: 'This upload could not be prepared. Upload a new video to try again.' });
+    }
+    if (confirmation.kind === 'ready') {
+      const { ownerUserId: _ownerUserId, status: _status, ...clientAsset } = confirmation.asset;
+      return res.status(200).json({
+        success: true,
+        asset: { ...clientAsset, previewUrl: await createR2PreviewUrl(confirmation.asset.normalized_object_key || key) },
+        message: 'Video upload is already prepared for stream-copy playback.',
+      });
+    }
+    const asset = confirmation.asset;
+
+    let preprocessJobId = null;
+    let preprocessingQueued = true;
+    try {
+      preprocessJobId = await enqueueVideoPreprocessing(asset);
+    } catch (queueError) {
+      console.error('[Video Preprocess] Could not enqueue upload:', queueError?.message || queueError);
+      // The durable catalog stays queued. The dedicated worker re-enqueues
+      // queued assets after Redis/service recovery, so a completed browser
+      // upload never needs to be repeated solely because the queue was down.
+      preprocessingQueued = false;
+    }
 
     const {
       ownerUserId: _ownerUserId,
@@ -1019,7 +1178,11 @@ app.post('/api/storage/confirm-upload', requireStreamAuthentication, async (req,
     return res.status(200).json({
       success: true,
       asset: { ...clientAsset, previewUrl: await createR2PreviewUrl(key) },
-      message: 'Video upload confirmed and registered in the media catalog.',
+      preprocessingJobId: preprocessJobId,
+      preprocessingQueued,
+      message: preprocessingQueued
+        ? 'Video upload confirmed. It is being prepared for stream-copy playback.'
+        : 'Video upload confirmed. Preparation will start automatically when the processing service reconnects.',
     });
   } catch (error) {
     if (error?.name === 'NotFound' || error?.$metadata?.httpStatusCode === 404) {
@@ -1043,16 +1206,18 @@ app.get('/api/uploads', requireStreamAuthentication, async (req, res, next) => {
       fileSizeMb: asset.fileSizeMb,
       contentType: asset.contentType,
       url: asset.url,
-      previewUrl: await createR2PreviewUrl(asset.key),
+      previewUrl: await createR2PreviewUrl(asset.normalized_object_key || asset.key),
       storageProvider: asset.storageProvider,
       resolution: asset.resolution,
       codec: asset.codec,
       titleSuggestion: asset.titleSuggestion,
       createdAt: asset.createdAt,
-      normalization_status: 'ready',
-      normalized: true,
-      normalized_object_key: asset.key,
-      normalization_error: null,
+      normalization_status: asset.normalization_status || 'queued',
+      normalized: asset.normalized === true
+        && asset.normalization_status === 'ready'
+        && asset.preprocess_profile === UPLOAD_PREPROCESS_PROFILE,
+      normalized_object_key: asset.normalized_object_key || null,
+      normalization_error: asset.normalization_error || null,
     })));
     return res.status(200).json({ success: true, assets: responseAssets });
   } catch (error) {
@@ -1080,18 +1245,41 @@ app.delete('/api/uploads', requireStreamAuthentication, async (req, res, next) =
     }
 
     const asset = assets[assetIndex];
-    const isUsedByStream = readStreams().some((stream) => stream.video_url === asset.url);
+    const isUsedByStream = readStreams().some((stream) => (
+      stream.video_url === asset.url
+      || stream.video_url === asset.source_url
+      || stream.normalized_object_key === asset.normalized_object_key
+    ));
     if (isUsedByStream) {
       return res.status(409).json({ success: false, error: 'This video is used by an existing stream and cannot be deleted.' });
     }
 
-    const { bucket } = getR2Configuration();
-    const client = await getR2Client();
-    const { DeleteObjectCommand } = await import('@aws-sdk/client-s3');
-    await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: asset.key }));
-
-    assets.splice(assetIndex, 1);
-    writeJsonFile(UPLOADED_ASSETS_FILE, assets);
+    // Hide the asset from the processor before deleting remote objects. A
+    // running FFmpeg pass will then discard, rather than publish, its output.
+    const deletingAsset = await markVideoUploadDeleting(DATA_DIR, asset.key, user.id);
+    if (!deletingAsset) {
+      return res.status(404).json({ success: false, error: 'Uploaded video not found for this user.' });
+    }
+    const streamAppearedDuringDelete = readStreams().some((stream) => (
+      stream.video_url === deletingAsset.url
+      || stream.video_url === deletingAsset.source_url
+      || stream.normalized_object_key === deletingAsset.normalized_object_key
+    ));
+    if (streamAppearedDuringDelete) {
+      await restoreVideoUploadDeleting(DATA_DIR, asset.key, user.id);
+      return res.status(409).json({ success: false, error: 'This video is used by an existing stream and cannot be deleted.' });
+    }
+    try {
+      const { bucket } = getR2Configuration();
+      const client = await getR2Client();
+      const { DeleteObjectCommand } = await import('@aws-sdk/client-s3');
+      const objectKeys = [...new Set([deletingAsset.key, deletingAsset.normalized_object_key].filter(Boolean))];
+      await Promise.all(objectKeys.map((objectKey) => client.send(new DeleteObjectCommand({ Bucket: bucket, Key: objectKey }))));
+    } catch (error) {
+      await restoreVideoUploadDeleting(DATA_DIR, asset.key, user.id).catch(() => {});
+      throw error;
+    }
+    await removeDeletingVideoUpload(DATA_DIR, asset.key, user.id);
     return res.status(200).json({ success: true, key: asset.key, deleted: true });
   } catch (error) {
     return next(error);
@@ -1106,13 +1294,14 @@ app.post('/api/storage/preview-url', requireStreamAuthentication, async (req, re
     if (!videoUrl) return res.status(400).json({ success: false, error: 'videoUrl is required.' });
 
     const asset = readUploadedAssets().find(
-      (item) => item.status === 'confirmed' && item.ownerUserId === user.id && item.url === videoUrl,
+      (item) => item.status === 'confirmed' && item.ownerUserId === user.id
+        && (item.url === videoUrl || item.source_url === videoUrl),
     );
     if (!asset) return res.status(404).json({ success: false, error: 'Uploaded video not found for this user.' });
 
     return res.status(200).json({
       success: true,
-      previewUrl: await createR2PreviewUrl(asset.key),
+      previewUrl: await createR2PreviewUrl(asset.normalized_object_key || asset.key),
       expiresInSeconds: 600,
     });
   } catch (error) {
@@ -1696,17 +1885,25 @@ app.post('/api/streams', async (req, res, next) => {
       return res.status(400).json({ success: false, error: error.message });
     }
 
+    const resolvedVideo = resolveUploadedVideoForStream(payload.video_url.trim(), userId);
+    if (resolvedVideo.readiness.normalization_status === 'required') {
+      return res.status(422).json({
+        success: false,
+        error: 'Select an upload from your media library before creating a live stream.',
+      });
+    }
+
     const now = new Date().toISOString();
     const stream = {
       id: randomUUID(),
       ...payload,
       title: payload.title.trim().slice(0, 100),
       description: typeof payload.description === 'string' ? payload.description.slice(0, 500) : '',
-      video_url: payload.video_url.trim(),
+      video_url: resolvedVideo.videoUrl,
       // Stream exclusively from the normalized object. Live is stream-copy
       // (-c copy) only: un-normalized videos cannot go live and show
       // "Processing" until upload-time normalization finishes.
-      ...uploadedVideoReadyFields(payload.video_url.trim()),
+      ...resolvedVideo.readiness,
       stream_key: payload.stream_key.trim(),
       destinations: payload.destinations.slice(0, destinationLimit),
       user_id: userId || user?.id || null,
@@ -1750,6 +1947,17 @@ app.put('/api/streams/:id', async (req, res, next) => {
       return res.status(403).json({ success: false, error: 'Your plan destination limit was exceeded.' });
     }
 
+    const requestedVideoUrl = patch.video_url;
+    const resolvedVideo = (req.body?.videoUrl !== undefined || req.body?.video_url !== undefined)
+      ? resolveUploadedVideoForStream(String(requestedVideoUrl || '').trim(), req.streamUser.id)
+      : null;
+    if (resolvedVideo?.readiness.normalization_status === 'required') {
+      return res.status(422).json({
+        success: false,
+        error: 'Select a prepared upload before changing the stream video.',
+      });
+    }
+
     const updated = {
       ...streams[index],
       ...patch,
@@ -1757,6 +1965,10 @@ app.put('/api/streams/:id', async (req, res, next) => {
       user_id: streams[index].user_id,
       title: String(patch.title || '').trim().slice(0, 100),
       description: typeof patch.description === 'string' ? patch.description.slice(0, 500) : '',
+      ...(resolvedVideo ? {
+        video_url: resolvedVideo.videoUrl,
+        ...resolvedVideo.readiness,
+      } : {}),
       updated_at: new Date().toISOString(),
     };
     streams[index] = updated;
@@ -1815,7 +2027,45 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
         ? 'free'
         : tier === 'starter' ? 'free' : tier;
     };
-    const initialStream = readStreams().find((stream) => stream.id === req.params.id);
+    let initialStream = readStreams().find((stream) => stream.id === req.params.id);
+    if (initialStream && getAuthorizedStream(req.streamUser, [initialStream], initialStream.id)) {
+      // Recover the narrow window between publishing the normalized catalog
+      // object and updating a previously saved stream record.
+      const resolvedVideo = resolveUploadedVideoForStream(initialStream.video_url, initialStream.user_id);
+      const needsReadinessRepair = initialStream.video_url !== resolvedVideo.videoUrl
+        || initialStream.normalized !== resolvedVideo.readiness.normalized
+        || initialStream.normalization_status !== resolvedVideo.readiness.normalization_status
+        || initialStream.normalized_object_key !== resolvedVideo.readiness.normalized_object_key
+        || initialStream.preprocess_profile !== resolvedVideo.readiness.preprocess_profile;
+      if (needsReadinessRepair) {
+        const streams = readStreams();
+        const index = streams.findIndex((stream) => stream.id === initialStream.id);
+        if (index !== -1) {
+          streams[index] = {
+            ...streams[index],
+            video_url: resolvedVideo.videoUrl,
+            ...resolvedVideo.readiness,
+            updated_at: new Date().toISOString(),
+          };
+          writeStreams(streams);
+          initialStream = streams[index];
+        }
+      }
+    }
+    if (initialStream && getAuthorizedStream(req.streamUser, [initialStream], initialStream.id)
+      && (initialStream.normalized !== true
+        || initialStream.normalization_status !== 'ready'
+        || !initialStream.normalized_object_key
+        || initialStream.preprocess_profile !== UPLOAD_PREPROCESS_PROFILE)) {
+      const detail = initialStream.normalization_status === 'failed'
+        ? 'Video preparation failed. Upload a supported video and try again.'
+        : 'Video is still being prepared for stream-copy playback. Try again when preparation is complete.';
+      return res.status(409).json({
+        success: false,
+        error: detail,
+        normalizationStatus: initialStream.normalization_status || 'required',
+      });
+    }
     const ownerProfile = initialStream ? await loadStreamOwnerProfile(initialStream) : null;
     const ownerTier = effectiveOwnerTier(ownerProfile);
     const {
@@ -1896,6 +2146,15 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
     if (result.kind === 'not-found') return res.status(404).json({ success: false, error: 'Stream not found' });
     if (result.kind === 'invalid-stream') {
       return res.status(400).json({ success: false, error: 'Stream video URL and stream key are required before starting.' });
+    }
+    if (result.kind === 'video-not-ready') {
+      return res.status(409).json({
+        success: false,
+        error: result.normalizationStatus === 'failed'
+          ? 'Video preparation failed. Upload a supported video and try again.'
+          : 'Video is still being prepared for stream-copy playback. Try again when preparation is complete.',
+        normalizationStatus: result.normalizationStatus,
+      });
     }
     if (result.kind === 'already-running') {
       return res.status(409).json({ success: false, error: `Stream is already ${result.status}.` });
