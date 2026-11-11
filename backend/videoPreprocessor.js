@@ -30,7 +30,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.DATA_DIR || path.resolve(__dirname, '../data');
 const WORK_DIR = process.env.VIDEO_PREPROCESS_DIR || path.join(os.tmpdir(), 'streempulse-video-preprocess');
 const MAX_SOURCE_BYTES = Number(process.env.VIDEO_PREPROCESS_MAX_FILE_BYTES) || 5_000_000_000;
-const CONCURRENCY = Math.max(1, Number.parseInt(process.env.VIDEO_PREPROCESS_CONCURRENCY || '1', 10) || 1);
+const CONCURRENCY = Math.max(1, Number.parseInt(process.env.VIDEO_PREPROCESS_CONCURRENCY || '5', 10) || 1);
 
 export function processedObjectKeyFor(sourceKey) {
   const digest = createHash('sha256').update(String(sourceKey)).digest('hex');

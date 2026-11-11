@@ -86,8 +86,8 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
   assert.match(backendCompose, /VIDEO_CACHE_DOWNLOAD_CONCURRENCY=2/);
   assert.match(rootCompose, /video-preprocessor:/);
   assert.match(backendCompose, /video-preprocessor:/);
-  assert.match(rootCompose, /VIDEO_PREPROCESS_CONCURRENCY=1/);
-  assert.match(backendCompose, /VIDEO_PREPROCESS_CONCURRENCY=1/);
+  assert.match(rootCompose, /VIDEO_PREPROCESS_CONCURRENCY=5/);
+  assert.match(backendCompose, /VIDEO_PREPROCESS_CONCURRENCY=5/);
   assert.match(rootCompose, /stop_grace_period:\s*30s/);
   assert.match(backendCompose, /stop_grace_period:\s*30s/);
   assert.match(backendCompose, /\.\.\/uploads\/sample_lofi_broadcast_1080p60\.mp4:\/app\/uploads\/sample_lofi_broadcast_1080p60\.mp4:ro/);
