@@ -54,6 +54,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const [copiedNumber, setCopiedNumber] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [uploadErrorToast, setUploadErrorToast] = useState<string | null>(null);
   const [submittedPayment, setSubmittedPayment] = useState<PaymentRequest | null>(null);
   const [activatedUser, setActivatedUser] = useState<UserProfile | null>(null);
   const [countdownSeconds, setCountdownSeconds] = useState<number>(3600); // 60-minute countdown
@@ -66,6 +67,8 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const [promoSuccessMsg, setPromoSuccessMsg] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const MAX_SCREENSHOT_FILE_BYTES = 20 * 1024 * 1024;
+  const ACCEPTED_SCREENSHOT_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
   const basePriceBdt = priceBdt ?? DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier)?.price_bdt ?? 0;
   const discountBdt = appliedPromo && planTier !== 'business'
@@ -231,8 +234,12 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
 
   const handleFileSelect = (file: File) => {
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setErrorMessage('Please select an image file (PNG, JPG, JPEG, WebP)');
+    if (!ACCEPTED_SCREENSHOT_TYPES.has(file.type)) {
+      setErrorMessage('Please select a PNG, JPG, JPEG, WebP, or GIF payment receipt image.');
+      return;
+    }
+    if (file.size === 0 || file.size > MAX_SCREENSHOT_FILE_BYTES) {
+      setErrorMessage('Your payment receipt image must be between 1 byte and 20 MB.');
       return;
     }
     setScreenshotFile(file);
@@ -242,6 +249,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
     };
     reader.readAsDataURL(file);
     setErrorMessage(null);
+    setUploadErrorToast(null);
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -254,25 +262,31 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setUploadErrorToast(null);
 
     if (!currentAccountNumber) {
       setErrorMessage('The current payment destination is unavailable. Refresh the page or contact support.');
       return;
     }
 
-    // Streamlined verification: receipt screenshot is primary, sender mobile is optional/companion
-    if (!screenshotFile && !screenshotPreview && !senderPhone.trim()) {
-      setErrorMessage('Please upload your payment receipt screenshot or enter your sender mobile number for verification.');
+    if (!screenshotFile) {
+      setErrorMessage('A valid payment receipt screenshot is required before you can submit this payment.');
       return;
     }
 
     setIsSubmitting(true);
     try {
-      let uploadedScreenshotUrl: string | undefined;
-      if (screenshotFile) {
+      let uploadedScreenshotUrl: string;
+      try {
         uploadedScreenshotUrl = await apiClient.uploadPaymentScreenshot(screenshotFile);
-      } else if (screenshotPreview) {
-        throw new Error('Please re-select and upload your payment screenshot before submitting.');
+      } catch (error) {
+        const detail = error instanceof Error && error.message
+          ? error.message
+          : 'Unable to upload the receipt image.';
+        const message = `Receipt upload failed: ${detail} No payment request was created.`;
+        setErrorMessage(message);
+        setUploadErrorToast(message);
+        return;
       }
 
       const res: any = await apiClient.submitManualPayment({
@@ -468,7 +482,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
           /* ==================================================================== */
           /* FORM VIEW: INSTRUCTIONS, ACCOUNTS, TRXID & SCREENSHOT                */
           /* ==================================================================== */
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form noValidate onSubmit={handleSubmit} className="space-y-5">
             {/* 1. Price Summary & Promo Code Application */}
             <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 space-y-3 text-xs">
               <div className="flex justify-between items-center">
@@ -774,7 +788,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                     <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
                     <span>Payment Receipt Screenshot</span>
                     <span className="text-emerald-400 font-bold text-[10px] bg-emerald-500/10 px-1.5 py-0.5 rounded border border-emerald-500/30">
-                      Primary Verification
+                      Required
                     </span>
                   </label>
                   {screenshotPreview && (
@@ -783,6 +797,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                       onClick={() => {
                         setScreenshotFile(null);
                         setScreenshotPreview(null);
+                        if (fileInputRef.current) fileInputRef.current.value = '';
                       }}
                       className="text-[10px] text-red-400 hover:text-red-300 flex items-center space-x-1 cursor-pointer transition-colors"
                     >
@@ -837,14 +852,15 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                       </span>
                     </div>
                     <span className="text-[10px] text-emerald-400 font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20">
-                      PNG, JPG, JPEG, WebP up to 10MB
+                      PNG, JPG, JPEG, WebP, or GIF up to 20MB
                     </span>
                   </div>
                 )}
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  required
                   className="hidden"
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
@@ -883,6 +899,24 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
               <div className="p-3 rounded-xl bg-red-950/40 border border-red-800/60 text-xs text-red-200 flex items-start space-x-2">
                 <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                 <span>{errorMessage}</span>
+              </div>
+            )}
+
+            {uploadErrorToast && (
+              <div
+                role="alert"
+                className="fixed bottom-6 right-6 z-[90] flex max-w-sm items-start gap-2 rounded-2xl border border-red-500/60 bg-slate-950/95 px-4 py-3 text-xs text-red-100 shadow-2xl backdrop-blur-md"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                <span>{uploadErrorToast}</span>
+                <button
+                  type="button"
+                  onClick={() => setUploadErrorToast(null)}
+                  className="ml-1 shrink-0 text-red-300 transition-colors hover:text-white"
+                  aria-label="Dismiss receipt upload error"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
             )}
 

@@ -551,11 +551,12 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
     if (!validReceiverNumbers.includes(accountNumber.trim())) {
       return res.status(409).json({ success: false, error: 'The payment destination was updated. Refresh the payment screen and use the current number.' });
     }
-    if (!senderPhone && !trxId && !screenshotUrl) {
-      return res.status(400).json({ success: false, error: 'Provide a transaction ID, sender phone, or payment receipt.' });
+    const verifiedScreenshotUrl = typeof screenshotUrl === 'string' ? screenshotUrl.trim() : '';
+    if (!verifiedScreenshotUrl) {
+      return res.status(400).json({ success: false, error: 'A payment receipt screenshot is required before submitting payment.' });
     }
-    if (screenshotUrl && !isPaymentScreenshotPublicUrl(screenshotUrl)) {
-      return res.status(400).json({ success: false, error: 'The payment screenshot must be uploaded to the configured public payment storage.' });
+    if (!isPaymentScreenshotPublicUrl(verifiedScreenshotUrl)) {
+      return res.status(400).json({ success: false, error: 'The payment screenshot upload could not be verified. Please upload the receipt again.' });
     }
 
     const pricing = await resolveManualPaymentPricing({
@@ -593,7 +594,7 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
       account_number: accountNumber.trim(),
       sender_phone: typeof senderPhone === 'string' && senderPhone.trim() ? senderPhone.trim() : null,
       trx_id: transactionId,
-      screenshot_url: typeof screenshotUrl === 'string' && screenshotUrl.trim() ? screenshotUrl.trim() : null,
+      screenshot_url: verifiedScreenshotUrl,
       status: 'pending',
       created_at: now,
       updated_at: now,

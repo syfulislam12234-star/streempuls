@@ -100,9 +100,14 @@ export async function uploadPaymentScreenshot(file, {
     throw new Error('Payment screenshot could not be uploaded to secure storage. Please try again.');
   }
 
+  const publicUrl = `${settings.publicBase}/${objectKey}`;
+  if (!isPaymentScreenshotPublicUrl(publicUrl, env)) {
+    throw new Error('Payment screenshot URL could not be verified after upload. Please try again.');
+  }
+
   return {
     objectKey,
-    publicUrl: `${settings.publicBase}/${objectKey}`,
+    publicUrl,
   };
 }
 

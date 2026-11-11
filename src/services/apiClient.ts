@@ -315,7 +315,7 @@ export interface ManualPaymentSubmission {
   accountNumber?: string;
   senderPhone?: string;
   trxId?: string;
-  screenshotUrl?: string;
+  screenshotUrl: string;
   couponCode?: string;
   discountBdt?: number;
 }
@@ -1656,7 +1656,13 @@ export const apiClient = {
     });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Failed to upload screenshot');
-    return data.url;
+    const url = typeof data.url === 'string' ? data.url.trim() : '';
+    try {
+      if (!url || new URL(url).protocol !== 'https:') throw new Error('invalid URL');
+    } catch {
+      throw new Error('The receipt upload did not return a valid secure URL. No payment request was submitted.');
+    }
+    return url;
   },
 
   // 27. Promocodes & Creator Referral System

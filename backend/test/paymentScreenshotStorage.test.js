@@ -64,6 +64,7 @@ test('uploads payment screenshots to an R2 payments key and returns the full pub
   assert.equal(clientOptions.bucket, 'payment-evidence');
   assert.match(result.objectKey, /^payments\/12345-unique-id-receipt_image\.png$/);
   assert.equal(result.publicUrl, `https://pub.example.r2.dev/${result.objectKey}`);
+  assert.equal(isPaymentScreenshotPublicUrl(result.publicUrl, env), true);
   assert.ok(command instanceof PutObjectCommand);
   assert.deepEqual(command.input, {
     Bucket: 'payment-evidence',
