@@ -36,6 +36,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [localShowLegal, setLocalShowLegal] = useState(false);
   const [localInitialTab, setLocalInitialTab] = useState<'terms' | 'privacy'>('terms');
   const [localInitialSection, setLocalInitialSection] = useState<string | undefined>(undefined);
@@ -61,9 +62,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     setIsLoading(true);
     setErrorMsg(null);
+    setNoticeMsg(null);
 
     try {
-      let user: UserProfile;
+      let user: UserProfile | null;
       if (mode === 'register') {
         user = await apiClient.registerUser({
           email: email.trim(),
@@ -75,6 +77,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           email: email.trim(),
           password,
         });
+      }
+
+      if (!user) {
+        setMode('login');
+        setPassword('');
+        setNoticeMsg('Your account was created. Check your inbox to confirm your email, then sign in.');
+        return;
       }
 
       onAuthSuccess(user);
@@ -117,6 +126,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <div className="p-3 rounded-xl bg-red-950/80 border border-red-800 text-red-200 text-xs flex items-center justify-between">
             <span>{errorMsg}</span>
             <button onClick={() => setErrorMsg(null)} className="text-red-400 font-bold ml-2">✕</button>
+          </div>
+        )}
+
+        {noticeMsg && (
+          <div className="p-3 rounded-xl bg-emerald-950/70 border border-emerald-800 text-emerald-100 text-xs flex items-start space-x-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{noticeMsg}</span>
           </div>
         )}
 
@@ -236,6 +252,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             onClick={() => {
               setMode(mode === 'register' ? 'login' : 'register');
               setErrorMsg(null);
+              setNoticeMsg(null);
             }}
             className="text-xs text-slate-400 hover:text-white underline transition-all duration-300 ease-in-out cursor-pointer"
           >

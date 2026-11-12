@@ -202,8 +202,8 @@ function MainApp() {
   const isPlanActive = hasActiveSubscription(currentUser);
 
   // Logout handler
-  const handleLogout = () => {
-    apiClient.logoutUser();
+  const handleLogout = async () => {
+    await apiClient.logoutUser();
     setCurrentUser(null);
     setIsPlanModalOpen(false);
     setIsMobileSidebarOpen(false);

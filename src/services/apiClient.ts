@@ -500,18 +500,24 @@ function getStoredAuthToken(): string | null {
 
 let supabaseSessionClient: SupabaseClient | null = null;
 
-async function refreshStoredAuthToken(): Promise<string | null> {
-  if (typeof window === 'undefined') return getStoredAuthToken();
+function getSupabaseSessionClient(): SupabaseClient {
   const supabaseUrl = (import.meta as any).env?.VITE_SUPABASE_URL?.trim() || '';
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
     || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim()
     || '';
+
   if (!supabaseUrl || !supabaseAnonKey || /placeholder|your[_ -]/i.test(`${supabaseUrl} ${supabaseAnonKey}`)) {
-    return getStoredAuthToken();
+    throw new Error('Supabase authentication is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
   }
+
+  supabaseSessionClient ||= createClient(supabaseUrl, supabaseAnonKey);
+  return supabaseSessionClient;
+}
+
+async function refreshStoredAuthToken(): Promise<string | null> {
+  if (typeof window === 'undefined') return getStoredAuthToken();
   try {
-    supabaseSessionClient ||= createClient(supabaseUrl, supabaseAnonKey);
-    const { data } = await supabaseSessionClient.auth.getSession();
+    const { data } = await getSupabaseSessionClient().auth.getSession();
     const token = data.session?.access_token?.trim() || null;
     if (token) localStorage.setItem('streempulse_auth_token', token);
     return token || getStoredAuthToken();
@@ -539,21 +545,57 @@ function normalizeUserProfile(user: any): UserProfile {
   };
 }
 
-function saveAuthSession(data: any): UserProfile {
-  const token = typeof data?.accessToken === 'string' ? data.accessToken.trim()
-    : typeof data?.token === 'string' ? data.token.trim()
-    : '';
-  if (!token || !data?.user?.id) {
-    throw new Error('The server did not return a complete sign-in session. Please try signing in again.');
+function createProfileFromAuthUser(user: any): UserProfile {
+  const now = new Date().toISOString();
+  const email = typeof user?.email === 'string' ? user.email : '';
+  const fullName = typeof user?.user_metadata?.full_name === 'string' && user.user_metadata.full_name.trim()
+    ? user.user_metadata.full_name.trim()
+    : email.split('@')[0] || 'StreamPulse user';
+
+  return normalizeUserProfile({
+    id: user?.id || '',
+    email,
+    full_name: fullName,
+    role: 'user',
+    plan_tier: 'free',
+    subscription_tier: 'free',
+    subscription_status: 'unpaid',
+    ...SUBSCRIPTION_TIER_LIMITS.free,
+    price_bdt: 0,
+    created_at: user?.created_at || now,
+    updated_at: user?.updated_at || now,
+  });
+}
+
+function saveSupabaseSession(session: any, user: any): void {
+  const token = typeof session?.access_token === 'string' ? session.access_token.trim() : '';
+  if (!token || !user?.id) {
+    throw new Error('Supabase did not return a complete sign-in session. Please try signing in again.');
   }
 
   try {
     localStorage.setItem('streempulse_auth_token', token);
-    localStorage.setItem('streempulse_user_id', data.user.id);
+    localStorage.setItem('streempulse_user_id', user.id);
   } catch {
     throw new Error('Your browser could not save the sign-in session. Enable site storage and sign in again.');
   }
-  return normalizeUserProfile(data.user);
+}
+
+async function getSupabaseUserProfile(user: any): Promise<UserProfile> {
+  const fallbackProfile = createProfileFromAuthUser(user);
+  const { data: profile, error } = await getSupabaseSessionClient()
+    .from('profiles')
+    .select('*')
+    .eq('id', user.id)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(`Unable to load your Supabase profile: ${error.message}`);
+  }
+
+  // The on_auth_user_created trigger creates this row. Falling back keeps the
+  // completed Supabase session usable if a deployment is briefly catching up.
+  return normalizeUserProfile({ ...fallbackProfile, ...(profile || {}) });
 }
 
 function resolveApiUrl(input: RequestInfo | URL): RequestInfo | URL {
@@ -1368,53 +1410,67 @@ export const apiClient = {
     } catch {}
   },
 
-  // 14. Register a new user (defaults to subscription_status: 'unpaid')
-  async registerUser(payload: { email: string; password: string; full_name: string }): Promise<UserProfile> {
-    const res = await fetch('/api/auth/register', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+  // 14. Register directly with Supabase Auth. The database trigger creates the
+  // matching public.profiles row using the supplied full_name metadata.
+  // A null result means Supabase requires the user to confirm their email first.
+  async registerUser(payload: { email: string; password: string; full_name: string }): Promise<UserProfile | null> {
+    const supabase = getSupabaseSessionClient();
+    const { data, error } = await supabase.auth.signUp({
+      email: payload.email,
+      password: payload.password,
+      options: {
+        data: { full_name: payload.full_name },
+      },
     });
-    const data = await res.json();
-    if (!res.ok || !data.success) throw new Error(data.error || 'Failed to register account');
-    return saveAuthSession(data);
+
+    if (error) throw new Error(error.message);
+    if (!data.user) throw new Error('Supabase did not create an account. Please try again.');
+    if (!data.session) return null;
+
+    saveSupabaseSession(data.session, data.user);
+    return getSupabaseUserProfile(data.user);
   },
 
-  // 15. Sign in
+  // 15. Sign in directly with Supabase Auth.
   async loginUser(payload: { email: string; password: string }): Promise<UserProfile> {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+    const supabase = getSupabaseSessionClient();
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: payload.email,
+      password: payload.password,
     });
-    const data = await res.json();
-    if (!res.ok || !data.success) throw new Error(data.error || 'Failed to sign in');
-    return saveAuthSession(data);
+
+    if (error) throw new Error(error.message);
+    if (!data.session || !data.user) {
+      throw new Error('Supabase did not return a complete sign-in session. Please try again.');
+    }
+
+    saveSupabaseSession(data.session, data.user);
+    return getSupabaseUserProfile(data.user);
   },
 
   // 15b. Sign out
-  logoutUser() {
+  async logoutUser() {
     this.setStoredUserId(null);
     try {
       localStorage.removeItem('streempulse_auth_token');
       localStorage.removeItem('auth_token');
     } catch {}
+    try {
+      await getSupabaseSessionClient().auth.signOut();
+    } catch {
+      // Clearing local session state above still signs the browser out locally.
+    }
   },
 
   // 16. Get current authenticated user profile
-  async getCurrentUser(userId?: string): Promise<UserProfile | null> {
+  async getCurrentUser(_userId?: string): Promise<UserProfile | null> {
     try {
-      // The server resolves identity from the verified bearer token, not a user ID.
-      void userId;
-      const headers = getAuthHeaders();
-      const res = await fetch('/api/auth/me', { headers, cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.user?.id) {
-          this.setStoredUserId(data.user.id);
-          return normalizeUserProfile(data.user);
-        }
-      }
+      const { data, error } = await getSupabaseSessionClient().auth.getSession();
+      if (error) throw error;
+      if (!data.session?.user) return null;
+
+      saveSupabaseSession(data.session, data.session.user);
+      return await getSupabaseUserProfile(data.session.user);
     } catch (e) {}
     return null;
   },
