@@ -87,7 +87,7 @@ export async function upsertUserToSupabase(user, database = supabase) {
   }
 }
 
-/** Resolve a Bearer token against Supabase user data. */
+/** Resolve a legacy Bearer token against locally persisted user data. */
 export function authenticateBearerToken(authorization, users) {
   const match = typeof authorization === 'string'
     ? authorization.match(/^Bearer\s+([^\s]+)$/i)
@@ -100,6 +100,33 @@ export function authenticateBearerToken(authorization, users) {
     return timingSafeEqual(presentedHash, Buffer.from(user.auth_token_hash, 'hex'));
   }) || null;
 };
+
+function extractBearerToken(authorization) {
+  const match = typeof authorization === 'string'
+    ? authorization.match(/^Bearer\s+([^\s]+)$/i)
+    : null;
+  return match?.[1] || null;
+}
+
+/**
+ * Resolve a browser Supabase access token to its authoritative profile.
+ * The Auth user ID, rather than a request-body user ID, is the ownership key.
+ */
+export async function fetchSupabaseProfileForBearerToken(authorization, client = supabase) {
+  const accessToken = extractBearerToken(authorization);
+  if (!accessToken) return null;
+
+  const { data: authData, error: authError } = await client.auth.getUser(accessToken);
+  if (authError || !authData.user?.id) return null;
+
+  const { data: profile, error: profileError } = await client
+    .from('profiles')
+    .select('*')
+    .eq('id', authData.user.id)
+    .maybeSingle();
+  if (profileError) throw profileError;
+  return profile || null;
+}
 
 /** Check if a user has admin role. */
 export function isStreamAdmin(user) {
@@ -120,9 +147,16 @@ export function getAccessibleStreams(user, streams) {
   return (Array.isArray(streams) ? streams : []).filter((stream) => canAccessStream(user, stream));
 };
 
-/** Express middleware factory, injectable for tests without starting the API listener. */
-export function createStreamAuthMiddleware(getUsers = fetchUsersFromSupabase) {
-  return (req, res, next) => {
+/**
+ * Express middleware factory, injectable for tests without starting the API
+ * listener. Configured deployments authenticate browser sessions through
+ * Supabase Auth; the legacy store remains available only without Supabase.
+ */
+export function createStreamAuthMiddleware(getUsers = fetchUsersFromSupabase, {
+  useSupabaseAuth = SUPABASE_ADMIN_CONFIGURED,
+  getSupabaseProfile = fetchSupabaseProfileForBearerToken,
+} = {}) {
+  return async (req, res, next) => {
     const authenticate = (users) => {
       const user = authenticateBearerToken(req.get('authorization'), users);
       if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
@@ -131,6 +165,12 @@ export function createStreamAuthMiddleware(getUsers = fetchUsersFromSupabase) {
     };
 
     try {
+      if (useSupabaseAuth) {
+        const user = await getSupabaseProfile(req.get('authorization'));
+        if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
+        req.streamUser = user;
+        return next();
+      }
       const users = getUsers();
       return users && typeof users.then === 'function'
         ? users.then(authenticate).catch(next)

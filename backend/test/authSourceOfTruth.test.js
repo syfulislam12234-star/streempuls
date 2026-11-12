@@ -36,6 +36,8 @@ test('subscription mutations require authentication and do not write users.json'
   const selectPlan = serverSource.slice(serverSource.indexOf("app.post('/api/subscription/select-plan'"), serverSource.indexOf("app.post('/api/subscription/checkout'"));
   const checkout = serverSource.slice(serverSource.indexOf("app.post('/api/subscription/checkout'"), serverSource.indexOf("// Every stream route"));
   assert.match(selectPlan, /requireStreamAuthentication/);
+  assert.match(selectPlan, /const profile = req\.streamUser/);
+  assert.doesNotMatch(selectPlan, /userId && userId !== req\.streamUser\.id/);
   assert.match(checkout, /requireStreamAuthentication/);
   assert.doesNotMatch(selectPlan, /readUsers\(|writeUsers\(/);
   assert.doesNotMatch(checkout, /readUsers\(|writeUsers\(/);
@@ -75,4 +77,19 @@ test('stream auth middleware rejects missing tokens and resolves verified profil
   const response = { status() { return this; }, json() {} };
   await new Promise((resolve, reject) => middleware(request, response, (error) => error ? reject(error) : resolve()));
   assert.equal(request.streamUser, user);
+});
+
+test('stream auth middleware resolves a configured Supabase Auth session to its profile', async () => {
+  const profile = { id: 'supabase-user-id', email: 'profile@example.test', role: 'user' };
+  const middleware = createStreamAuthMiddleware(
+    () => assert.fail('legacy user lookup must not run for a Supabase session'),
+    {
+      useSupabaseAuth: true,
+      getSupabaseProfile: async (authorization) => authorization === 'Bearer supabase-jwt' ? profile : null,
+    },
+  );
+  const request = { get: (name) => name === 'authorization' ? 'Bearer supabase-jwt' : undefined };
+  const response = { status() { return this; }, json() {} };
+  await new Promise((resolve, reject) => middleware(request, response, (error) => error ? reject(error) : resolve()));
+  assert.equal(request.streamUser, profile);
 });

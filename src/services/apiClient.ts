@@ -62,17 +62,32 @@ export const SUBSCRIPTION_TIER_LIMITS: Record<SubscriptionTier, {
   starter: { channel_limit: 1, video_limit: 1, hour_limit: 3, has_watermark: true, is_brand_free: false },
 };
 
+function normalizeSubscriptionTier(value: unknown): SubscriptionTier | null {
+  const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return VALID_SUBSCRIPTION_TIERS.includes(normalized as SubscriptionTier)
+    ? normalized as SubscriptionTier
+    : null;
+}
+
+function getActivePaidPlan(user: Partial<UserProfile> | null | undefined): { tier: SubscriptionTier; expiresAt: number } | null {
+  const tier = normalizeSubscriptionTier((user as any)?.paid_plan_tier);
+  const expiresAt = typeof (user as any)?.paid_plan_expires_at === 'string'
+    ? Date.parse((user as any).paid_plan_expires_at)
+    : NaN;
+  return tier && PAID_SUBSCRIPTION_TIERS.includes(tier) && Number.isFinite(expiresAt) && expiresAt > Date.now()
+    ? { tier, expiresAt }
+    : null;
+}
+
 export function getSubscriptionTier(user: Partial<UserProfile> | null | undefined): SubscriptionTier {
-  const normalize = (value: unknown) => {
-    const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
-    return VALID_SUBSCRIPTION_TIERS.includes(normalized as SubscriptionTier)
-      ? normalized as SubscriptionTier
-      : null;
-  };
-  return normalize((user as any)?.plan_tier) || normalize(user?.subscription_tier) || 'free';
+  return getActivePaidPlan(user)?.tier
+    || normalizeSubscriptionTier((user as any)?.plan_tier)
+    || normalizeSubscriptionTier(user?.subscription_tier)
+    || 'free';
 }
 
 export function hasActiveSubscription(user: Partial<UserProfile> | null | undefined): boolean {
+  if (getActivePaidPlan(user)) return true;
   const status = typeof user?.subscription_status === 'string'
     ? user.subscription_status.trim().toLowerCase()
     : '';
@@ -99,6 +114,8 @@ export interface UserProfile {
   is_brand_free: boolean;
   price_bdt: number;
   expires_at?: string;
+  paid_plan_tier?: Exclude<SubscriptionTier, 'free' | 'starter'>;
+  paid_plan_expires_at?: string;
   referral_code?: string;
   referred_by_code?: string;
   reward_credits_bdt?: number;
@@ -527,15 +544,20 @@ async function refreshStoredAuthToken(): Promise<string | null> {
 }
 
 function normalizeUserProfile(user: any): UserProfile {
-  const normalizedTier = getSubscriptionTier(user);
-  const normalizedStatus = typeof user?.subscription_status === 'string'
+  const paidPlan = getActivePaidPlan(user);
+  const normalizedTier = paidPlan?.tier || getSubscriptionTier(user);
+  const normalizedStatus = paidPlan
+    ? 'active'
+    : typeof user?.subscription_status === 'string'
     ? user.subscription_status.trim().toLowerCase() as SubscriptionStatus
     : 'unpaid';
-  const hasActivePaidPlan = ['active', 'paid'].includes(normalizedStatus) && normalizedTier !== 'free';
+  const hasActivePaidPlan = paidPlan || (['active', 'paid'].includes(normalizedStatus) && normalizedTier !== 'free');
   return {
     ...user,
+    plan_tier: normalizedTier,
     subscription_tier: normalizedTier,
     subscription_status: normalizedStatus,
+    ...(paidPlan ? { expires_at: new Date(paidPlan.expiresAt).toISOString() } : {}),
     ...SUBSCRIPTION_TIER_LIMITS[normalizedTier],
     ...(hasActivePaidPlan ? {
       hour_limit: null,
@@ -1476,11 +1498,16 @@ export const apiClient = {
   },
 
   // 17. Select Plan / Activate Free Trial
-  async selectPlan(payload: { userId: string; planTier: SubscriptionTier }): Promise<UserProfile> {
+  async selectPlan(payload: { planTier: SubscriptionTier }): Promise<UserProfile> {
+    // Ownership comes exclusively from the current Supabase Auth session. Do
+    // not send a mutable user ID that can get out of sync with that session.
+    const headers = getAuthHeaders();
+    const accessToken = await refreshStoredAuthToken();
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
     const res = await fetch('/api/subscription/select-plan', {
       method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify(payload),
+      headers,
+      body: JSON.stringify({ planTier: payload.planTier }),
     });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Failed to activate plan');
@@ -1503,9 +1530,12 @@ export const apiClient = {
     couponApplied: string | null;
     message: string;
   }> {
+    const headers = getAuthHeaders();
+    const accessToken = await refreshStoredAuthToken();
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
     const res = await fetch('/api/subscription/checkout', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     });
     const data = await res.json();

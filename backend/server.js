@@ -1814,24 +1814,23 @@ app.post('/api/auth/login', authRateLimit, async (req, res) => {
 
 app.post('/api/subscription/select-plan', requireStreamAuthentication, async (req, res, next) => {
   try {
-    const { userId, planTier: requestedPlanTier } = req.body || {};
-    if (userId && userId !== req.streamUser.id) {
-      return res.status(403).json({ success: false, error: 'You can only select a plan for your own account.' });
-    }
+    const { planTier: requestedPlanTier } = req.body || {};
+    // The authenticated Supabase profile is the only source of the target
+    // account. Never trust a browser-supplied user ID for plan ownership.
+    const profile = req.streamUser;
     const requestedTier = typeof requestedPlanTier === 'string' ? requestedPlanTier.trim().toLowerCase() : '';
     if (!['free', 'starter', 'basic', 'pro', 'business'].includes(requestedTier)) {
-      return res.status(400).json({ success: false, error: 'A valid userId and planTier are required' });
+      return res.status(400).json({ success: false, error: 'A valid planTier is required' });
     }
     const planTier = requestedTier === 'starter' ? 'free' : requestedTier;
     const tierConfig = getTierConfig(planTier);
     if (!tierConfig) {
-      return res.status(400).json({ success: false, error: 'A valid userId and planTier are required' });
+      return res.status(400).json({ success: false, error: 'A valid planTier is required' });
     }
     if (!isStreamAdmin(req.streamUser) && requestedTier !== 'free') {
       return res.status(403).json({ success: false, error: 'Paid plans are activated after payment verification.' });
     }
 
-    const profile = req.streamUser;
     const paidPlanLock = getActivePaidPlanLock(profile);
     if (paidPlanLock) {
       const restoredUser = await restorePaidPlanLock(profile);

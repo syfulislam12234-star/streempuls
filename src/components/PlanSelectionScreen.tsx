@@ -145,7 +145,6 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
     setErrorMsg(null);
     try {
       const updated = await apiClient.selectPlan({
-        userId: currentUser.id,
         planTier: 'free',
       });
       onPlanActivated(updated);
