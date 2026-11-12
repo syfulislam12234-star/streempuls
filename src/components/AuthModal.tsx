@@ -55,8 +55,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim()) {
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedFullName = fullName.trim();
+    if (!normalizedEmail) {
       setErrorMsg('Please enter an email address.');
+      return;
+    }
+    if (!password) {
+      setErrorMsg('Please enter a password.');
+      return;
+    }
+    if (mode === 'register' && !normalizedFullName) {
+      setErrorMsg('Please enter your full name.');
       return;
     }
 
@@ -68,13 +78,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       let user: UserProfile | null;
       if (mode === 'register') {
         user = await apiClient.registerUser({
-          email: email.trim(),
+          email: normalizedEmail,
           password,
-          full_name: fullName.trim(),
+          full_name: normalizedFullName,
         });
       } else {
         user = await apiClient.loginUser({
-          email: email.trim(),
+          email: normalizedEmail,
           password,
         });
       }

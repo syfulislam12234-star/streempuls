@@ -517,6 +517,22 @@ function getStoredAuthToken(): string | null {
 
 let supabaseSessionClient: SupabaseClient | null = null;
 
+function normalizeAuthEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+function getSupabaseAuthErrorMessage(error: any, action: 'sign in' | 'sign up'): string {
+  const code = typeof error?.code === 'string' ? error.code : '';
+  const message = typeof error?.message === 'string' ? error.message.trim() : '';
+  if (code === 'email_not_confirmed' || /email not confirmed/i.test(message)) {
+    return 'Confirm your email address before signing in.';
+  }
+  if (code === 'invalid_credentials' || /^invalid login credentials$/i.test(message)) {
+    return 'The email or password is incorrect.';
+  }
+  return message || `Unable to ${action}. Please try again.`;
+}
+
 function getSupabaseSessionClient(): SupabaseClient {
   const supabaseUrl = (import.meta as any).env?.VITE_SUPABASE_URL?.trim() || '';
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim()
@@ -1436,16 +1452,21 @@ export const apiClient = {
   // matching public.profiles row using the supplied full_name metadata.
   // A null result means Supabase requires the user to confirm their email first.
   async registerUser(payload: { email: string; password: string; full_name: string }): Promise<UserProfile | null> {
+    const email = normalizeAuthEmail(payload.email);
+    const fullName = payload.full_name.trim();
+    if (!email) throw new Error('Please enter an email address.');
+    if (!payload.password) throw new Error('Please enter a password.');
+
     const supabase = getSupabaseSessionClient();
     const { data, error } = await supabase.auth.signUp({
-      email: payload.email,
+      email,
       password: payload.password,
       options: {
-        data: { full_name: payload.full_name },
+        data: { full_name: fullName },
       },
     });
 
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(getSupabaseAuthErrorMessage(error, 'sign up'));
     if (!data.user) throw new Error('Supabase did not create an account. Please try again.');
     if (!data.session) return null;
 
@@ -1455,13 +1476,17 @@ export const apiClient = {
 
   // 15. Sign in directly with Supabase Auth.
   async loginUser(payload: { email: string; password: string }): Promise<UserProfile> {
+    const email = normalizeAuthEmail(payload.email);
+    if (!email) throw new Error('Please enter an email address.');
+    if (!payload.password) throw new Error('Please enter a password.');
+
     const supabase = getSupabaseSessionClient();
     const { data, error } = await supabase.auth.signInWithPassword({
-      email: payload.email,
+      email,
       password: payload.password,
     });
 
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(getSupabaseAuthErrorMessage(error, 'sign in'));
     if (!data.session || !data.user) {
       throw new Error('Supabase did not return a complete sign-in session. Please try again.');
     }
