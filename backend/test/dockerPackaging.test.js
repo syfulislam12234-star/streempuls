@@ -27,6 +27,17 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
   const backendDockerIgnore = readProjectFile('backend/.dockerignore');
 
   assert.match(rootApi, /COPY backend\/ \.\/backend\//, 'root API image copies the complete backend tree');
+  const workerSource = readProjectFile('backend/worker.js');
+  assert.match(
+    workerSource,
+    /ffmpegArgs\.push\('-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100'\)/,
+    'the isolated worker must copy video and encode audio as RTMP-compatible AAC',
+  );
+  assert.doesNotMatch(
+    workerSource,
+    /ffmpegArgs\.push\('-c:v', 'copy', '-c:a', 'copy'\)/,
+    'the isolated worker must not pass through an incompatible source audio codec',
+  );
   assertCopied(rootWorker, [
     'backend/videoPreprocessor.js',
     'backend/videoPreprocess.js',
@@ -80,6 +91,10 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
   ]);
   assert.match(rootCompose, /UPLOADS_DIR=\/app\/uploads/);
   assert.match(backendCompose, /UPLOADS_DIR=\/app\/uploads/);
+  assert.match(rootCompose, /stream-worker-node:[\s\S]*?no_cache:\s*true/);
+  assert.match(backendCompose, /stream-worker-node:[\s\S]*?no_cache:\s*true/);
+  assert.match(rootCompose, /stream-worker-node:[\s\S]*?pull_policy:\s*build/);
+  assert.match(backendCompose, /stream-worker-node:[\s\S]*?pull_policy:\s*build/);
   assert.match(rootCompose, /video-cache:\/app\/video-cache/);
   assert.match(backendCompose, /video-cache:\/app\/video-cache/);
   assert.match(rootCompose, /VIDEO_CACHE_DOWNLOAD_CONCURRENCY=2/);

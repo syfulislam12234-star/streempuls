@@ -113,6 +113,12 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.worker
+      # A worker deployment must execute every Dockerfile layer so a live
+      # stream can never run code left in a local build cache.
+      no_cache: true
+    # Build from the checked-out source on every Compose deployment instead of
+    # reusing a previously tagged local worker image.
+    pull_policy: build
     restart: on-failure
     stop_grace_period: 30s
     healthcheck:

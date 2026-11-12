@@ -710,8 +710,9 @@ async function launchFfmpegStream(job, lease, abortSignal) {
 
       console.log("[FFmpeg Spawn] Starting 24/7 stream: " + streamId + " (Attempt " + (reconnectAttempts + 1) + "/" + (MAX_RESTART_RETRIES + 1) + ")");
 
-      // Read the fully downloaded local file at realtime speed, then copy both
-      // encoded streams without buffering/transcoding or network-input flags.
+      // Read the fully downloaded local file at realtime speed. Keep the video
+      // bitstream intact, but encode audio as AAC because FLV/RTMP ingest
+      // endpoints commonly reject copied source codecs (for example Opus).
       const ffmpegArgs = [
         '-re',
         '-stream_loop', '-1',
@@ -728,7 +729,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         return;
       }
 
-      ffmpegArgs.push('-c:v', 'copy', '-c:a', 'copy');
+      ffmpegArgs.push('-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100');
 
       const attemptDestinations = selectStreamDestinationsForAttempt(destinationPlan, {
         useYoutubeBackup: youtubeBackupActive,

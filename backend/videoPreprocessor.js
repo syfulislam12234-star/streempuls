@@ -3,7 +3,7 @@
  *
  * This is intentionally a separate process and queue from worker.js. It is
  * the only runtime that may encode video; worker.js is reserved for live
- * `-c:v copy -c:a copy` delivery.
+ * video-copy and AAC-audio delivery: `-c:v copy -c:a aac`.
  */
 import { Worker } from 'bullmq';
 import fs from 'node:fs/promises';

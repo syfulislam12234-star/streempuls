@@ -47,7 +47,19 @@ ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS password_hash TEXT,
   ADD COLUMN IF NOT EXISTS password_salt TEXT,
   ADD COLUMN IF NOT EXISTS auth_token_hash TEXT,
-  ADD COLUMN IF NOT EXISTS plan_tier TEXT;
+  ADD COLUMN IF NOT EXISTS plan_tier TEXT,
+  ADD COLUMN IF NOT EXISTS paid_plan_tier VARCHAR(20),
+  ADD COLUMN IF NOT EXISTS paid_plan_expires_at TIMESTAMPTZ;
+
+-- Keep the paid entitlement apart from the currently selected tier. A free
+-- fallback or stale client must not replace a purchased plan before expiry.
+UPDATE public.profiles
+SET paid_plan_tier = subscription_tier,
+    paid_plan_expires_at = expires_at
+WHERE paid_plan_tier IS NULL
+  AND subscription_tier IN ('basic', 'pro', 'business')
+  AND subscription_status IN ('active', 'paid')
+  AND expires_at IS NOT NULL;
 
 -- Payment plans use the same public tier labels (basic/pro/business). Older
 -- installs may still have the legacy plan_tier_enum (starter/pro/enterprise),
@@ -564,12 +576,19 @@ DECLARE
   tier_is_brand_free BOOLEAN;
   tier_price_bdt NUMERIC(10, 2);
   expires_on TIMESTAMPTZ := NOW() + INTERVAL '30 days';
-  existing_subscription_tier TEXT;
-  existing_subscription_status TEXT;
-  existing_expiry TIMESTAMPTZ;
+  existing_paid_plan_tier TEXT;
+  existing_paid_plan_expiry TIMESTAMPTZ;
   profile_values JSONB;
   typed_profile public.profiles;
 BEGIN
+  -- A payment can move through approved -> completed -> active. Activate the
+  -- entitlement only on its first successful transition.
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.status IN ('approved', 'completed', 'active') THEN
+      RETURN NEW;
+    END IF;
+  END IF;
+
   IF NEW.status NOT IN ('approved', 'completed', 'active') THEN
     RETURN NEW;
   END IF;
@@ -590,16 +609,10 @@ BEGIN
     RAISE EXCEPTION 'Cannot activate payment %: matching profile was not found', NEW.id;
   END IF;
 
-  SELECT subscription_tier::TEXT, subscription_status::TEXT, expires_at
-  INTO existing_subscription_tier, existing_subscription_status, existing_expiry
+  SELECT paid_plan_tier, paid_plan_expires_at
+  INTO existing_paid_plan_tier, existing_paid_plan_expiry
   FROM public.profiles
   WHERE id = target_profile_id;
-
-  IF existing_subscription_status = 'active'
-     AND existing_subscription_tier = NEW.plan_tier
-     AND existing_expiry IS NOT NULL THEN
-    expires_on := existing_expiry;
-  END IF;
 
   CASE NEW.plan_tier
     WHEN 'free' THEN
@@ -642,6 +655,15 @@ BEGIN
       RAISE EXCEPTION 'Cannot activate payment %: unsupported plan tier %', NEW.id, NEW.plan_tier;
   END CASE;
 
+  -- A renewal extends the identical paid tier. A verified purchase of a new
+  -- tier begins immediately and becomes the new retained entitlement.
+  IF existing_paid_plan_tier = NEW.plan_tier
+     AND existing_paid_plan_expiry > NOW() THEN
+    expires_on := existing_paid_plan_expiry + (tier_duration_days || ' days')::INTERVAL;
+  ELSE
+    expires_on := NOW() + (tier_duration_days || ' days')::INTERVAL;
+  END IF;
+
   profile_values := jsonb_build_object(
     'plan_tier', legacy_tier,
     'subscription_tier', NEW.plan_tier,
@@ -654,6 +676,8 @@ BEGIN
     'is_brand_free', tier_is_brand_free,
     'price_bdt', tier_price_bdt,
     'expires_at', expires_on,
+    'paid_plan_tier', NEW.plan_tier,
+    'paid_plan_expires_at', expires_on,
     'updated_at', NOW()
   );
 
@@ -673,6 +697,8 @@ BEGIN
       is_brand_free = typed_profile.is_brand_free,
       price_bdt = typed_profile.price_bdt,
       expires_at = typed_profile.expires_at,
+      paid_plan_tier = typed_profile.paid_plan_tier,
+      paid_plan_expires_at = typed_profile.paid_plan_expires_at,
       updated_at = NOW()
   WHERE id = target_profile_id;
 

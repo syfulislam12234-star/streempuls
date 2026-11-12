@@ -15,7 +15,8 @@ export function getVideoPreprocessJobId(sourceKey) {
 
 /**
  * Build the only FFmpeg command permitted to encode uploaded source media.
- * Live workers must never use this command: they use -c:v copy -c:a copy.
+ * Live workers must never use this command: they copy video and encode audio
+ * to AAC for RTMP/FLV compatibility.
  */
 export function buildUploadPreprocessArgs(inputPath, outputPath) {
   return [

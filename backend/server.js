@@ -17,6 +17,7 @@ import { enqueueStreamStart } from './streamStart.js';
 import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
+import { getActivePaidPlanLock, isPaidPlanTier } from './subscriptionPlanLock.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
 import { getManualPaymentPricingColumns, resolveManualPaymentPricing } from './manualPaymentPricing.js';
@@ -373,18 +374,26 @@ function normalizeSubscriptionTier(tier) {
 }
 
 function getProfileTier(profile) {
+  const paidPlanLock = getActivePaidPlanLock(profile);
+  if (paidPlanLock) return paidPlanLock.tier;
   const currentTier = typeof profile?.subscription_tier === 'string'
     ? profile.subscription_tier.trim().toLowerCase()
     : '';
-  if (['free', 'starter', 'basic', 'pro', 'business'].includes(currentTier)) return currentTier;
   const legacyTier = typeof profile?.plan_tier === 'string'
     ? profile.plan_tier.trim().toLowerCase()
     : '';
-  return ['free', 'starter', 'basic', 'pro', 'business'].includes(legacyTier) ? legacyTier : 'free';
+  const tier = ['free', 'starter', 'basic', 'pro', 'business'].includes(currentTier)
+    ? currentTier
+    : ['free', 'starter', 'basic', 'pro', 'business'].includes(legacyTier) ? legacyTier : 'free';
+  if (isPaidPlanTier(tier)) {
+    const expiresAt = profile?.expires_at ? Date.parse(profile.expires_at) : NaN;
+    return Number.isFinite(expiresAt) && expiresAt > Date.now() ? tier : 'free';
+  }
+  return tier;
 }
 
 function getStreamLimits(user) {
-  const tier = normalizeSubscriptionTier(user?.plan_tier || user?.subscription_tier);
+  const tier = getProfileTier(user);
   const tierConfig = getTierConfig(tier);
   return {
     channelLimit: tierConfig.channel_limit,
@@ -392,11 +401,70 @@ function getStreamLimits(user) {
   };
 }
 
-function safeUser(user) {
-  const { password, password_hash, password_salt, auth_token_hash, ...profile } = user;
+function paidPlanProfileFields(tier, expiresAt, now = new Date()) {
+  const tierConfig = getTierConfig(tier);
+  const expiresAtIso = new Date(expiresAt).toISOString();
+  return {
+    plan_tier: tier,
+    subscription_tier: tier,
+    subscription_status: 'active',
+    expires_at: expiresAtIso,
+    paid_plan_tier: tier,
+    paid_plan_expires_at: expiresAtIso,
+    ...tierConfig,
+    duration_days: tierConfig.duration_days,
+    updated_at: now.toISOString(),
+  };
+}
+
+function profileAppliesPaidPlanLock(profile, paidPlanLock) {
+  if (!paidPlanLock) return true;
+  const tierConfig = getTierConfig(paidPlanLock.tier);
+  const expectedExpiry = paidPlanLock.expiresAt;
+  const sameExpiry = (value) => typeof value === 'string' && Date.parse(value) === expectedExpiry;
+  return normalizeSubscriptionTier(profile?.plan_tier) === paidPlanLock.tier
+    && normalizeSubscriptionTier(profile?.subscription_tier) === paidPlanLock.tier
+    && String(profile?.subscription_status || '').trim().toLowerCase() === 'active'
+    && sameExpiry(profile?.expires_at)
+    && sameExpiry(profile?.paid_plan_expires_at)
+    && profile?.paid_plan_tier === paidPlanLock.tier
+    && Object.entries(tierConfig).every(([field, value]) => profile?.[field] === value);
+}
+
+function applyPaidPlanLock(profile) {
+  const paidPlanLock = getActivePaidPlanLock(profile);
+  if (!paidPlanLock) return profile;
   return {
     ...profile,
-    subscription_tier: getProfileTier(profile),
+    ...paidPlanProfileFields(paidPlanLock.tier, paidPlanLock.expiresAt),
+    // This is a read projection, so do not fabricate a more recent profile timestamp.
+    updated_at: profile?.updated_at,
+  };
+}
+
+async function restorePaidPlanLock(profile) {
+  const paidPlanLock = getActivePaidPlanLock(profile);
+  if (!paidPlanLock || profileAppliesPaidPlanLock(profile, paidPlanLock)) {
+    return applyPaidPlanLock(profile);
+  }
+  const { data, error } = await supabase
+    .from('profiles')
+    .update(paidPlanProfileFields(paidPlanLock.tier, paidPlanLock.expiresAt))
+    .eq('id', profile.id)
+    .select('*')
+    .single();
+  if (error) throw error;
+  return data;
+}
+
+function safeUser(user) {
+  const lockedProfile = applyPaidPlanLock(user);
+  const { password, password_hash, password_salt, auth_token_hash, ...profile } = lockedProfile;
+  const tier = getProfileTier(profile);
+  return {
+    ...profile,
+    plan_tier: tier,
+    subscription_tier: tier,
     ...(typeof profile.subscription_status === 'string'
       ? { subscription_status: profile.subscription_status.trim().toLowerCase() }
       : {}),
@@ -1561,11 +1629,11 @@ registerCouponValidationRoute(app, {
   },
 });
 
-app.get('/api/auth/me', requireStreamAuthentication, (req, res) => {
+app.get('/api/auth/me', requireStreamAuthentication, async (req, res) => {
   try {
     const user = req.streamUser;
     if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
-    return res.json({ success: true, user: safeUser(user) });
+    return res.json({ success: true, user: safeUser(await restorePaidPlanLock(user)) });
   } catch (error) {
     console.error('[Auth] Profile response failed:', error);
     return res.status(500).json({ success: false, error: 'Unable to load the authenticated profile.' });
@@ -1768,6 +1836,30 @@ app.post('/api/subscription/select-plan', requireStreamAuthentication, async (re
     }
 
     const profile = req.streamUser;
+    const paidPlanLock = getActivePaidPlanLock(profile);
+    if (paidPlanLock) {
+      const restoredUser = await restorePaidPlanLock(profile);
+      if (planTier !== paidPlanLock.tier) {
+        if (planTier === 'free') {
+          return res.status(200).json({
+            success: true,
+            user: safeUser(restoredUser),
+            message: `Your ${paidPlanLock.tier.toUpperCase()} plan remains active until ${new Date(paidPlanLock.expiresAt).toISOString()}.`,
+          });
+        }
+        return res.status(409).json({
+          success: false,
+          user: safeUser(restoredUser),
+          error: `Your ${paidPlanLock.tier.toUpperCase()} plan is active until ${new Date(paidPlanLock.expiresAt).toISOString()}. A verified new purchase is required to change it.`,
+        });
+      }
+      return res.status(200).json({
+        success: true,
+        user: safeUser(restoredUser),
+        message: `${paidPlanLock.tier.toUpperCase()} plan remains active until ${new Date(paidPlanLock.expiresAt).toISOString()}.`,
+      });
+    }
+
     const existingTier = normalizeSubscriptionTier(profile.plan_tier || profile.subscription_tier);
     const existingExpiry = profile.expires_at ? Date.parse(profile.expires_at) : NaN;
     if (planTier === 'free' && existingTier === 'free'
@@ -1776,15 +1868,18 @@ app.post('/api/subscription/select-plan', requireStreamAuthentication, async (re
     }
 
     const now = new Date();
-    const updatedFields = {
-      plan_tier: planTier,
-      subscription_tier: planTier,
-      subscription_status: 'active',
-      expires_at: new Date(now.getTime() + tierConfig.duration_days * 86400000).toISOString(),
-      ...tierConfig,
-      duration_days: tierConfig.duration_days,
-      updated_at: now.toISOString(),
-    };
+    const expiresAt = now.getTime() + tierConfig.duration_days * 86400000;
+    const updatedFields = isPaidPlanTier(planTier)
+      ? paidPlanProfileFields(planTier, expiresAt, now)
+      : {
+        plan_tier: planTier,
+        subscription_tier: planTier,
+        subscription_status: 'active',
+        expires_at: new Date(expiresAt).toISOString(),
+        ...tierConfig,
+        duration_days: tierConfig.duration_days,
+        updated_at: now.toISOString(),
+      };
     const { data: updatedUser, error } = await supabase
       .from('profiles')
       .update(updatedFields)
@@ -1828,17 +1923,14 @@ app.post('/api/subscription/checkout', requireStreamAuthentication, async (req, 
     if (profileError) throw profileError;
     if (!profile) return res.status(404).json({ success: false, error: 'User profile not found' });
 
-    const existingExpiry = profile.expires_at ? Date.parse(profile.expires_at) : NaN;
+    const paidPlanLock = getActivePaidPlanLock(profile);
+    const existingExpiry = paidPlanLock?.expiresAt
+      ?? (profile.expires_at ? Date.parse(profile.expires_at) : NaN);
     const baseTime = Number.isFinite(existingExpiry) ? Math.max(existingExpiry, Date.now()) : Date.now();
-    const updatedFields = {
-      plan_tier: planTier,
-      subscription_tier: planTier,
-      subscription_status: 'active',
-      expires_at: new Date(baseTime + tierConfig.duration_days * 86400000).toISOString(),
-      ...tierConfig,
-      duration_days: tierConfig.duration_days,
-      updated_at: new Date().toISOString(),
-    };
+    const updatedFields = paidPlanProfileFields(
+      planTier,
+      baseTime + tierConfig.duration_days * 86400000,
+    );
     const { data: updatedUser, error } = await supabase
       .from('profiles')
       .update(updatedFields)
@@ -2060,6 +2152,8 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
       return streamOwnerProfile;
     };
     const effectiveOwnerTier = (profile) => {
+      const paidPlanLock = getActivePaidPlanLock(profile);
+      if (paidPlanLock) return paidPlanLock.tier;
       const tier = normalizeSubscriptionTier(profile?.plan_tier || profile?.subscription_tier);
       const expiresAt = profile?.expires_at ? Date.parse(profile.expires_at) : NaN;
       return ['basic', 'pro', 'business'].includes(tier) && Number.isFinite(expiresAt) && expiresAt <= Date.now()

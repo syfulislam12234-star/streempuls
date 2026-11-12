@@ -78,12 +78,9 @@ export function hasActiveSubscription(user: Partial<UserProfile> | null | undefi
     : '';
   const normalizedTier = getSubscriptionTier(user);
   if (!['active', 'paid'].includes(status)) return false;
-  if (PAID_SUBSCRIPTION_TIERS.includes(normalizedTier)) return true;
-  if (normalizedTier === 'free' || normalizedTier === 'starter') {
-    const expiresAt = user?.expires_at ? Date.parse(user.expires_at) : NaN;
-    return Number.isFinite(expiresAt) && expiresAt > Date.now();
-  }
-  return false;
+  if (![...PAID_SUBSCRIPTION_TIERS, 'free', 'starter'].includes(normalizedTier)) return false;
+  const expiresAt = user?.expires_at ? Date.parse(user.expires_at) : NaN;
+  return Number.isFinite(expiresAt) && expiresAt > Date.now();
 }
 
 export interface UserProfile {
