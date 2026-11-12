@@ -34,6 +34,10 @@ export function buildUploadPreprocessArgs(inputPath, outputPath) {
     '-r', String(YOUTUBE_OUTPUT_FPS),
     '-g', String(YOUTUBE_GOP_FRAMES),
     '-keyint_min', String(YOUTUBE_GOP_FRAMES),
+    // Force a keyframe exactly every 2 seconds. This is time-based, so it
+    // holds regardless of the source frame rate. Scene-cut detection is
+    // disabled so the GOP stays locked at two seconds.
+    '-force_key_frames', 'expr:gte(t,n_forced*2)',
     '-sc_threshold', '0',
     '-c:a', 'aac',
     '-b:a', '128k',
@@ -83,7 +87,7 @@ export function validatePreprocessedVideo(metadata) {
   const fps = denominator ? numerator / denominator : Number(metadata.rFrameRate);
   if (!Number.isFinite(fps) || Math.abs(fps - YOUTUBE_OUTPUT_FPS) > 0.01) return 'frame-rate-not-60-fps';
   if (!Number.isFinite(metadata.keyframeIntervalSeconds)
-    || metadata.keyframeIntervalSeconds < 1.5 || metadata.keyframeIntervalSeconds > 2.5) {
+    || metadata.keyframeIntervalSeconds < 1.8 || metadata.keyframeIntervalSeconds > 2.2) {
     return 'keyframe-interval-not-two-seconds';
   }
   if (metadata.audioCodec !== 'aac') return 'audio-codec-not-aac';
