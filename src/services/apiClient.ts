@@ -302,7 +302,6 @@ export interface InAppNotification {
 }
 
 export interface ManualPaymentSubmission {
-  userId: string;
   planTier: 'basic' | 'pro' | 'business';
   amountBdt: number;
   originalPriceBdt?: number;
@@ -1626,7 +1625,7 @@ export const apiClient = {
   async submitManualPayment(payload: ManualPaymentSubmission): Promise<{ success: boolean; paymentRequest: PaymentRequest; message: string }> {
     const res = await fetch('/api/subscription/manual-payment', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders(),
       body: JSON.stringify(payload),
     });
     const data = await res.json();

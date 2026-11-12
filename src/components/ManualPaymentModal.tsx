@@ -290,7 +290,6 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
       }
 
       const res: any = await apiClient.submitManualPayment({
-        userId: currentUser.id,
         planTier: planTier as any,
         amountBdt: finalAmountToPay,
         originalPriceBdt: basePriceBdt,

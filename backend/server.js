@@ -720,7 +720,6 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
     }
     const profile = req.streamUser;
     const {
-      userId,
       planTier,
       paymentMethod,
       accountNumber,
@@ -730,9 +729,6 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
       couponCode,
     } = req.body || {};
 
-    if (userId && userId !== profile.id) {
-      return res.status(403).json({ success: false, error: 'You can only submit a payment for your own account.' });
-    }
     if (!['basic', 'pro', 'business'].includes(planTier)) {
       return res.status(400).json({ success: false, error: 'A valid paid plan tier is required.' });
     }
