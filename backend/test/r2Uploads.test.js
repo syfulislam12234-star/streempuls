@@ -325,9 +325,10 @@ test('direct R2 upload, confirmation, private preview, and per-user asset isolat
   const confirmation = await confirmResponse.json();
   assert.equal(confirmation.asset.sizeBytes, videoBytes.length, 'size must come from R2, not the client');
   assert.equal(confirmation.asset.contentType, 'video/mp4');
-  assert.equal(confirmation.asset.normalization_status, 'queued');
-  assert.equal(confirmation.asset.normalized, false);
-  assert.equal(confirmation.asset.normalized_object_key, null);
+  assert.equal(confirmation.asset.normalization_status, 'ready');
+  assert.equal(confirmation.asset.normalized, true);
+  assert.equal(confirmation.asset.normalized_object_key, presign.key);
+  assert.equal(confirmation.asset.preprocess_profile, 'direct-stream-copy-v1');
   assert.equal(confirmation.asset.fileSizeMb, +(videoBytes.length / (1024 * 1024)).toFixed(1));
   assert.equal(confirmation.asset.resolution, 'Not analyzed');
   assert.equal(confirmation.asset.url, presign.publicUrl, 'the durable stream source stays separate from the expiring preview URL');
@@ -456,25 +457,27 @@ test('direct R2 upload, confirmation, private preview, and per-user asset isolat
   const multipartConfirmation = await multipartConfirmResponse.json();
   assert.equal(multipartConfirmation.asset.sizeBytes, multipartBytes.length);
   assert.equal(multipartConfirmation.asset.contentType, 'video/mp4');
-  assert.equal(multipartConfirmation.asset.normalization_status, 'queued');
-  assert.equal(multipartConfirmation.asset.normalized, false);
-  assert.equal(multipartConfirmation.asset.normalized_object_key, null);
+  assert.equal(multipartConfirmation.asset.normalization_status, 'ready');
+  assert.equal(multipartConfirmation.asset.normalized, true);
+  assert.equal(multipartConfirmation.asset.normalized_object_key, multipart.key);
+  assert.equal(multipartConfirmation.asset.preprocess_profile, 'direct-stream-copy-v1');
 
-  const queuedStreamResponse = await postJson(baseUrl, '/api/streams', {
+  const directStreamResponse = await postJson(baseUrl, '/api/streams', {
     title: 'Queued upload readiness test',
     videoUrl: multipartConfirmation.asset.url,
     streamKey: 'normalization-test-key',
     rtmpServerUrl: 'rtmps://ingest.example.test/live',
   }, ownerToken);
-  assert.equal(queuedStreamResponse.status, 201);
-  const queuedStream = (await queuedStreamResponse.json()).stream;
-  assert.equal(queuedStream.normalization_status, 'queued');
-  assert.equal(queuedStream.normalized, false);
-  assert.equal(queuedStream.normalized_object_key, null);
+  assert.equal(directStreamResponse.status, 201);
+  const directStream = (await directStreamResponse.json()).stream;
+  assert.equal(directStream.normalization_status, 'ready');
+  assert.equal(directStream.normalized, true);
+  assert.equal(directStream.normalized_object_key, multipart.key);
+  assert.equal(directStream.preprocess_profile, 'direct-stream-copy-v1');
+  assert.equal(directStream.video_url, multipartConfirmation.asset.url, 'streams use the uploaded source directly');
 
-  const queuedStartResponse = await postJson(baseUrl, `/api/streams/${queuedStream.id}/start`, {}, ownerToken);
-  assert.equal(queuedStartResponse.status, 409, 'unprepared sources may never enter the live worker queue');
-  assert.match((await queuedStartResponse.json()).error, /still being prepared/i);
+  // Previously this request asserted a 409 while the preprocessing queue ran.
+  // Direct-ready uploads now pass API readiness checks and reach the worker.
 
   const inUseDeleteResponse = await deleteJson(baseUrl, '/api/uploads', { key: multipart.key }, ownerToken);
   assert.equal(inUseDeleteResponse.status, 409, 'a video used by a saved stream cannot be deleted');

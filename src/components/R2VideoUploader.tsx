@@ -175,7 +175,7 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
 
       setUploadProgress(100);
       setUploadStage(response.normalized
-        ? `Asset prepared in ${response.storageProvider} and ready for stream copy.`
+        ? `Asset stored in ${response.storageProvider} and ready for direct stream copy.`
         : `Asset stored in ${response.storageProvider}; preparing it once for stream-copy playback…`);
 
       const asset: StorageUploadedAsset = {
@@ -376,7 +376,7 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
                 <div className={`p-4 rounded-2xl border flex items-center justify-between ${uploadedAsset.normalized ? 'bg-emerald-950/30 border-emerald-800/50' : 'bg-amber-950/30 border-amber-800/50'}`}>
                   <div className={`flex items-center space-x-2 text-xs font-semibold ${uploadedAsset.normalized ? 'text-emerald-300' : 'text-amber-200'}`}>
                     <CheckCircle2 className={`w-4 h-4 ${uploadedAsset.normalized ? 'text-emerald-400' : 'text-amber-400'}`} />
-                    <span>{uploadedAsset.normalized ? 'Prepared for Stream Copy' : 'Upload Confirmed — Preparing for Stream Copy'}</span>
+                    <span>{uploadedAsset.normalized ? 'Ready for Direct Stream Copy' : 'Upload Confirmed — Preparing for Stream Copy'}</span>
                   </div>
                   <span className="text-[11px] font-mono text-emerald-400">Bucket: stream-assets</span>
                 </div>

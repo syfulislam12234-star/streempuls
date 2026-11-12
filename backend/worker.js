@@ -157,12 +157,12 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     maxHeight, maxBitrateKbps, normalized, normalizationStatus, normalizedObjectKey, preprocessProfile,
   } = job.data;
 
-  // Defense in depth: the API only queues normalized uploads, and the live
-  // worker refuses to become an accidental real-time encoder for any other
-  // source. The FFmpeg invocation below remains pure stream copy.
+  // Defense in depth: only ready processed or direct-source uploads enter
+  // this worker. It never becomes a real-time encoder; FFmpeg remains pure
+  // stream copy in either mode.
   if (normalized !== true || normalizationStatus !== 'ready' || !normalizedObjectKey
-    || preprocessProfile !== 'youtube-stream-copy-v1') {
-    throw new Error('Live streaming requires a completed upload preprocessing pass.');
+    || !['youtube-stream-copy-v1', 'direct-stream-copy-v1'].includes(preprocessProfile)) {
+    throw new Error('Live streaming requires a ready video source.');
   }
 
   // Container Overload Load-Balancing & Failover (Auto-Shift):

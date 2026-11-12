@@ -139,7 +139,7 @@ function startRequestOptions({
   };
 }
 
-test('refuses to enqueue an upload until its preprocessing profile is ready', async () => {
+test('refuses to enqueue an upload until its source is marked ready', async () => {
   const redis = new FakeRedis();
   const queue = new FakeQueue();
   const stream = {
@@ -150,6 +150,24 @@ test('refuses to enqueue an upload until its preprocessing profile is ready', as
   const result = await enqueueStreamStart(startRequestOptions({ redis, queue, stream }));
   assert.deepEqual(result, { kind: 'video-not-ready', normalizationStatus: 'processing' });
   assert.equal(queue.addCount, 0);
+});
+
+test('enqueues a direct-ready source without requiring upload preprocessing', async () => {
+  const redis = new FakeRedis();
+  const queue = new FakeQueue();
+  const stream = {
+    id: 'direct-ready', status: 'idle', video_url: 'https://storage.example/media/clip.mp4', stream_key: 'key-value',
+    normalized: true, normalization_status: 'ready', normalized_object_key: 'media/clip.mp4',
+    preprocess_profile: 'direct-stream-copy-v1',
+  };
+
+  const result = await enqueueStreamStart(startRequestOptions({ redis, queue, stream }));
+
+  assert.equal(result.kind, 'started');
+  const job = queue.jobs.get(result.jobId);
+  assert.equal(job.data.videoUrl, stream.video_url);
+  assert.equal(job.data.normalizedObjectKey, stream.normalized_object_key);
+  assert.equal(job.data.preprocessProfile, 'direct-stream-copy-v1');
 });
 
 test('enqueues server-selected plan limits and ignores request-body-shaped values', async () => {

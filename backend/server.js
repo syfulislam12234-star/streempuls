@@ -22,7 +22,7 @@ import { createCouponRateLimiter } from './couponRateLimit.js';
 import { getManualPaymentPricingColumns, resolveManualPaymentPricing } from './manualPaymentPricing.js';
 import { registerCouponValidationRoute } from './couponRoute.js';
 import { isPaymentScreenshotPublicUrl, uploadPaymentScreenshot } from './paymentScreenshotStorage.js';
-import { getVideoPreprocessJobId, UPLOAD_PREPROCESS_PROFILE } from './videoPreprocess.js';
+import { DIRECT_STREAM_COPY_PROFILE, getVideoPreprocessJobId, UPLOAD_PREPROCESS_PROFILE } from './videoPreprocess.js';
 import {
   confirmVideoUpload,
   markVideoUploadDeleting,
@@ -39,8 +39,8 @@ const MAX_PREPROCESS_SOURCE_BYTES = Math.max(
   Number.parseInt(process.env.VIDEO_PREPROCESS_MAX_FILE_BYTES || '5000000000', 10) || 5_000_000_000,
 );
 // This file is packaged with every API and live-worker image and is verified
-// as part of the deployment fixture. Every other source must pass through the
-// upload-time preparation worker before it can be copied to RTMP.
+// as part of the deployment fixture. User uploads temporarily use direct
+// stream-copy readiness while upload-time preprocessing is disabled.
 const TRUSTED_PACKAGED_STREAM_SOURCES = new Set([
   '/uploads/sample_lofi_broadcast_1080p60.mp4',
 ]);
@@ -482,22 +482,21 @@ function resolveUploadedVideoForStream(videoUrl, ownerUserId) {
       },
     };
   }
+  const hasPreparedObject = asset.normalized === true
+    && asset.normalization_status === 'ready'
+    && asset.preprocess_profile === UPLOAD_PREPROCESS_PROFILE
+    && Boolean(asset.normalized_object_key);
+  const sourceKey = asset.source_object_key || asset.key;
   return {
-    // Browsers that selected a source URL before preparation completed must
-    // still be routed to the processed object after a catalog refresh.
-    videoUrl: asset.normalized === true
-      && asset.normalization_status === 'ready'
-      && asset.preprocess_profile === UPLOAD_PREPROCESS_PROFILE
-      ? asset.url
-      : videoUrl,
+    // Keep using an existing prepared object when present; otherwise stream
+    // the original confirmed upload directly while preprocessing is disabled.
+    videoUrl: hasPreparedObject ? asset.url : (asset.source_url || asset.url || videoUrl),
     readiness: {
-      normalized: asset.normalized === true
-        && asset.normalization_status === 'ready'
-        && asset.preprocess_profile === UPLOAD_PREPROCESS_PROFILE,
-      normalization_status: asset.normalization_status || 'queued',
-      normalized_object_key: asset.normalized_object_key || null,
-      normalization_error: asset.normalization_error || null,
-      preprocess_profile: asset.preprocess_profile || null,
+      normalized: true,
+      normalization_status: 'ready',
+      normalized_object_key: hasPreparedObject ? asset.normalized_object_key : sourceKey,
+      normalization_error: null,
+      preprocess_profile: hasPreparedObject ? UPLOAD_PREPROCESS_PROFILE : DIRECT_STREAM_COPY_PROFILE,
     },
   };
 }
@@ -1094,7 +1093,7 @@ app.post('/api/storage/confirm-upload', requireStreamAuthentication, async (req,
     if (existingAsset.status === 'confirmed'
       && existingAsset.normalized === true
       && existingAsset.normalization_status === 'ready'
-      && existingAsset.preprocess_profile === UPLOAD_PREPROCESS_PROFILE) {
+      && [UPLOAD_PREPROCESS_PROFILE, DIRECT_STREAM_COPY_PROFILE].includes(existingAsset.preprocess_profile)) {
       const { ownerUserId: _ownerUserId, status: _status, ...clientAsset } = existingAsset;
       return res.status(200).json({
         success: true,
@@ -1102,16 +1101,16 @@ app.post('/api/storage/confirm-upload', requireStreamAuthentication, async (req,
           ...clientAsset,
           previewUrl: await createR2PreviewUrl(existingAsset.normalized_object_key || key),
         },
-        message: 'Video upload is already prepared for stream-copy playback.',
+        message: 'Video upload is ready for direct stream-copy playback.',
       });
     }
-    if (existingAsset.status === 'confirmed' && existingAsset.normalization_status === 'failed') {
-      return res.status(409).json({
-        success: false,
-        error: 'This upload could not be prepared. Upload a new video to try again.',
-      });
-    }
-
+    // Temporarily bypass the former terminal preprocessing-failure block:
+    // if (existingAsset.status === 'confirmed' && existingAsset.normalization_status === 'failed') {
+    //   return res.status(409).json({
+    //     success: false,
+    //     error: 'This upload could not be prepared. Upload a new video to try again.',
+    //   });
+    // }
     const { bucket } = getR2Configuration();
     const client = await getR2Client();
     const { HeadObjectCommand } = await import('@aws-sdk/client-s3');
@@ -1158,17 +1157,23 @@ app.post('/api/storage/confirm-upload', requireStreamAuthentication, async (req,
     }
     const asset = confirmation.asset;
 
-    let preprocessJobId = null;
-    let preprocessingQueued = true;
-    try {
-      preprocessJobId = await enqueueVideoPreprocessing(asset);
-    } catch (queueError) {
-      console.error('[Video Preprocess] Could not enqueue upload:', queueError?.message || queueError);
-      // The durable catalog stays queued. The dedicated worker re-enqueues
-      // queued assets after Redis/service recovery, so a completed browser
-      // upload never needs to be repeated solely because the queue was down.
-      preprocessingQueued = false;
-    }
+    // Temporarily bypass upload-time preprocessing; the original R2 object is
+    // ready for the live worker's existing -c:v copy -c:a copy path.
+    // To restore the old workflow, uncomment this queue block and restore the
+    // catalog's queued fields:
+    // let preprocessJobId = null;
+    // let preprocessingQueued = true;
+    // try {
+    //   preprocessJobId = await enqueueVideoPreprocessing(asset);
+    // } catch (queueError) {
+    //   console.error('[Video Preprocess] Could not enqueue upload:', queueError?.message || queueError);
+    //   // The durable catalog stays queued. The dedicated worker re-enqueues
+    //   // queued assets after Redis/service recovery, so a completed browser
+    //   // upload never needs to be repeated solely because the queue was down.
+    //   preprocessingQueued = false;
+    // }
+    const preprocessJobId = null;
+    const preprocessingQueued = false;
 
     const {
       ownerUserId: _ownerUserId,
@@ -1180,9 +1185,7 @@ app.post('/api/storage/confirm-upload', requireStreamAuthentication, async (req,
       asset: { ...clientAsset, previewUrl: await createR2PreviewUrl(key) },
       preprocessingJobId: preprocessJobId,
       preprocessingQueued,
-      message: preprocessingQueued
-        ? 'Video upload confirmed. It is being prepared for stream-copy playback.'
-        : 'Video upload confirmed. Preparation will start automatically when the processing service reconnects.',
+      message: 'Video upload confirmed and ready for direct stream-copy playback.',
     });
   } catch (error) {
     if (error?.name === 'NotFound' || error?.$metadata?.httpStatusCode === 404) {
@@ -1199,26 +1202,31 @@ app.get('/api/uploads', requireStreamAuthentication, async (req, res, next) => {
     const assets = readUploadedAssets().filter(
       (asset) => asset.status === 'confirmed' && asset.ownerUserId === user.id,
     );
-    const responseAssets = await Promise.all(assets.map(async (asset) => ({
-      fileName: asset.fileName,
-      key: asset.key,
-      sizeBytes: asset.sizeBytes,
-      fileSizeMb: asset.fileSizeMb,
-      contentType: asset.contentType,
-      url: asset.url,
-      previewUrl: await createR2PreviewUrl(asset.normalized_object_key || asset.key),
-      storageProvider: asset.storageProvider,
-      resolution: asset.resolution,
-      codec: asset.codec,
-      titleSuggestion: asset.titleSuggestion,
-      createdAt: asset.createdAt,
-      normalization_status: asset.normalization_status || 'queued',
-      normalized: asset.normalized === true
+    const responseAssets = await Promise.all(assets.map(async (asset) => {
+      const hasPreparedObject = asset.normalized === true
         && asset.normalization_status === 'ready'
-        && asset.preprocess_profile === UPLOAD_PREPROCESS_PROFILE,
-      normalized_object_key: asset.normalized_object_key || null,
-      normalization_error: asset.normalization_error || null,
-    })));
+        && asset.preprocess_profile === UPLOAD_PREPROCESS_PROFILE
+        && Boolean(asset.normalized_object_key);
+      const sourceKey = asset.source_object_key || asset.key;
+      return {
+        fileName: asset.fileName,
+        key: asset.key,
+        sizeBytes: asset.sizeBytes,
+        fileSizeMb: asset.fileSizeMb,
+        contentType: asset.contentType,
+        url: hasPreparedObject ? asset.url : (asset.source_url || asset.url),
+        previewUrl: await createR2PreviewUrl(hasPreparedObject ? asset.normalized_object_key : sourceKey),
+        storageProvider: asset.storageProvider,
+        resolution: asset.resolution,
+        codec: asset.codec,
+        titleSuggestion: asset.titleSuggestion,
+        createdAt: asset.createdAt,
+        normalization_status: 'ready',
+        normalized: true,
+        normalized_object_key: hasPreparedObject ? asset.normalized_object_key : sourceKey,
+        normalization_error: null,
+      };
+    }));
     return res.status(200).json({ success: true, assets: responseAssets });
   } catch (error) {
     return next(error);
@@ -1900,9 +1908,8 @@ app.post('/api/streams', async (req, res, next) => {
       title: payload.title.trim().slice(0, 100),
       description: typeof payload.description === 'string' ? payload.description.slice(0, 500) : '',
       video_url: resolvedVideo.videoUrl,
-      // Stream exclusively from the normalized object. Live is stream-copy
-      // (-c copy) only: un-normalized videos cannot go live and show
-      // "Processing" until upload-time normalization finishes.
+      // Stream from the uploaded source directly. Live delivery remains pure
+      // stream-copy (-c:v copy -c:a copy), with no upload-time encoding.
       ...resolvedVideo.readiness,
       stream_key: payload.stream_key.trim(),
       destinations: payload.destinations.slice(0, destinationLimit),
@@ -2056,7 +2063,7 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
       && (initialStream.normalized !== true
         || initialStream.normalization_status !== 'ready'
         || !initialStream.normalized_object_key
-        || initialStream.preprocess_profile !== UPLOAD_PREPROCESS_PROFILE)) {
+        || ![UPLOAD_PREPROCESS_PROFILE, DIRECT_STREAM_COPY_PROFILE].includes(initialStream.preprocess_profile))) {
       const detail = initialStream.normalization_status === 'failed'
         ? 'Video preparation failed. Upload a supported video and try again.'
         : 'Video is still being prepared for stream-copy playback. Try again when preparation is complete.';

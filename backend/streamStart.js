@@ -1,7 +1,7 @@
 import { withRedisLease } from './redisLease.js';
 import { reconcileUserStreamsForStart } from './streamOwnership.js';
 import { countActiveStreams } from './streamQuota.js';
-import { UPLOAD_PREPROCESS_PROFILE } from './videoPreprocess.js';
+import { DIRECT_STREAM_COPY_PROFILE, UPLOAD_PREPROCESS_PROFILE } from './videoPreprocess.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -101,7 +101,7 @@ if (stream && stream.status === 'starting') {
     if (stream.normalized !== true
       || stream.normalization_status !== 'ready'
       || !stream.normalized_object_key
-      || stream.preprocess_profile !== UPLOAD_PREPROCESS_PROFILE) {
+      || ![UPLOAD_PREPROCESS_PROFILE, DIRECT_STREAM_COPY_PROFILE].includes(stream.preprocess_profile)) {
       return { kind: 'video-not-ready', normalizationStatus: stream.normalization_status || 'required' };
     }
 

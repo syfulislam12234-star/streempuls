@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 export const YOUTUBE_GOP_FRAMES = 120;
 export const YOUTUBE_OUTPUT_FPS = 60;
 export const UPLOAD_PREPROCESS_PROFILE = 'youtube-stream-copy-v1';
+export const DIRECT_STREAM_COPY_PROFILE = 'direct-stream-copy-v1';
 
 /** A source has one durable queue identity across API and worker restarts. */
 export function getVideoPreprocessJobId(sourceKey) {

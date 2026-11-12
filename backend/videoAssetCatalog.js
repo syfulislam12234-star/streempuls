@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { UPLOAD_PREPROCESS_PROFILE } from './videoPreprocess.js';
+import { DIRECT_STREAM_COPY_PROFILE, UPLOAD_PREPROCESS_PROFILE } from './videoPreprocess.js';
 
 const ASSETS_FILE = 'uploaded_assets.json';
 const STREAMS_FILE = 'streams.json';
@@ -65,7 +65,7 @@ function findAssetIndex(assets, sourceKey) {
 function isReadyAsset(asset) {
   return asset?.normalized === true
     && asset.normalization_status === 'ready'
-    && asset.preprocess_profile === UPLOAD_PREPROCESS_PROFILE;
+    && [UPLOAD_PREPROCESS_PROFILE, DIRECT_STREAM_COPY_PROFILE].includes(asset.preprocess_profile);
 }
 
 function isConfirmedAsset(asset) {
@@ -90,9 +90,9 @@ function canApplyStatusUpdate(asset, updates) {
 }
 
 /**
- * Move a fully assembled R2 upload into the durable preprocessing catalog.
- * The API deliberately does this under the same lock as the processor so a
- * browser retry cannot overwrite a worker's newer processing/ready state.
+ * Move a fully assembled R2 upload into the durable catalog. During the
+ * temporary preprocessing bypass, the original source is marked ready for
+ * direct stream-copy playback under the same lock used by legacy processors.
  */
 export async function confirmVideoUpload(dataDir, {
   sourceKey,
@@ -110,10 +110,10 @@ export async function confirmVideoUpload(dataDir, {
 
     const previous = assets[index];
     if (isReadyAsset(previous)) return { kind: 'ready', asset: previous };
-    if (previous.normalization_status === 'failed') return { kind: 'failed', asset: previous };
+    // Retained for rollback when upload preprocessing is re-enabled:
+    // if (previous.normalization_status === 'failed') return { kind: 'failed', asset: previous };
     if (previous.status === 'deleting') return { kind: 'deleting', asset: previous };
 
-    const alreadyPreprocessing = ['queued', 'processing'].includes(previous.normalization_status);
     const cleanTitle = String(previous.fileName || '').replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
     const asset = {
       ...previous,
@@ -125,20 +125,27 @@ export async function confirmVideoUpload(dataDir, {
       source_url: sourceUrl,
       source_object_key: sourceKey,
       storageProvider,
-      normalized: false,
-      normalization_status: alreadyPreprocessing ? previous.normalization_status : 'queued',
-      normalized_object_key: null,
+      normalized: true,
+      normalization_status: 'ready',
+      normalized_object_key: sourceKey,
       normalization_error: null,
-      preprocess_profile: null,
-      preprocessingQueuedAt: previous.preprocessingQueuedAt || new Date().toISOString(),
+      preprocess_profile: DIRECT_STREAM_COPY_PROFILE,
+      preprocessingReadyAt: previous.preprocessingReadyAt || new Date().toISOString(),
       resolution: 'Not analyzed',
       codec: 'Not analyzed',
       titleSuggestion: cleanTitle || previous.fileName,
       updatedAt: new Date().toISOString(),
     };
+    // Temporarily bypass upload preprocessing. Restore these fields to resume
+    // the queued workflow after re-enabling the video-preprocessor service.
+    // const alreadyPreprocessing = ['queued', 'processing'].includes(previous.normalization_status);
+    // normalized: false,
+    // normalization_status: alreadyPreprocessing ? previous.normalization_status : 'queued',
+    // normalized_object_key: null,
     assets[index] = asset;
     await writeJsonAtomically(assetsPath, assets);
-    return { kind: 'queued', asset };
+    // return { kind: 'queued', asset };
+    return { kind: 'ready', asset };
   });
 }
 
@@ -287,6 +294,7 @@ export async function markVideoPreprocessReady(dataDir, sourceKey, {
 
     const previous = assets[assetIndex];
     if (!isConfirmedAsset(previous)) return null;
+    if (isReadyAsset(previous)) return previous;
     const sourceUrl = previous.source_url || previous.original_url || previous.url;
     const asset = {
       ...previous,

@@ -178,57 +178,57 @@ services:
         max-size: "50m"
         max-file: "5"
 
-  # Upload-time FFmpeg. This is deliberately separate from stream-worker-node:
-  # it encodes each source once, then live workers only stream-copy it.
-  video-preprocessor:
-    build:
-      context: .
-      dockerfile: Dockerfile.worker
-    command: ["node", "videoPreprocessor.js"]
-    # The API owns the shared JSON catalog as root. This worker needs write
-    # access only to publish the completed normalized object record.
-    user: "0:0"
-    restart: on-failure
-    stop_grace_period: 10m
-    healthcheck:
-      disable: true
-    environment:
-      - NODE_ENV=production
-      - DATA_DIR=/app/data
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - VIDEO_PREPROCESS_QUEUE_NAME=video-preprocess-queue
-      - VIDEO_PREPROCESS_CONCURRENCY=5
-      - VIDEO_PREPROCESS_DIR=/app/video-preprocess
-      - VIDEO_PREPROCESS_MAX_FILE_BYTES=${VIDEO_PREPROCESS_MAX_FILE_BYTES:-5000000000}
-      - VIDEO_PREPROCESS_DOWNLOAD_TIMEOUT_MS=${VIDEO_PREPROCESS_DOWNLOAD_TIMEOUT_MS:-3600000}
-      - CLOUDFLARE_R2_ACCOUNT_ID=${CLOUDFLARE_R2_ACCOUNT_ID:-}
-      - CLOUDFLARE_R2_ACCESS_KEY_ID=${CLOUDFLARE_R2_ACCESS_KEY_ID:-${AWS_ACCESS_KEY_ID:-}}
-      - CLOUDFLARE_R2_SECRET_ACCESS_KEY=${CLOUDFLARE_R2_SECRET_ACCESS_KEY:-${AWS_SECRET_ACCESS_KEY:-}}
-      - CLOUDFLARE_R2_ENDPOINT=${CLOUDFLARE_R2_ENDPOINT:-}
-      - CLOUDFLARE_R2_BUCKET_NAME=${CLOUDFLARE_R2_BUCKET_NAME:-stream-assets}
-      - CLOUDFLARE_R2_BUCKET=${CLOUDFLARE_R2_BUCKET:-stream-assets}
-      - CLOUDFLARE_R2_PUBLIC_DOMAIN=${CLOUDFLARE_R2_PUBLIC_DOMAIN:-}
-    depends_on:
-      redis:
-        condition: service_healthy
-      backend-api:
-        condition: service_started
-    volumes:
-      - app-data:/app/data
-      - video-preprocess:/app/video-preprocess
-    deploy:
-      resources:
-        limits:
-          cpus: '2.0'
-          memory: 2048M
-    networks:
-      - streampulse-net
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "50m"
-        max-file: "5"
+  # TEMPORARILY DISABLED: Upload-time FFmpeg preprocessing.
+  # Restore this service block to re-enable upload preprocessing.
+  # video-preprocessor:
+  #   build:
+  #     context: .
+  #     dockerfile: Dockerfile.worker
+  #   command: ["node", "videoPreprocessor.js"]
+  #   # The API owns the shared JSON catalog as root. This worker needs write
+  #   # access only to publish the completed normalized object record.
+  #   user: "0:0"
+  #   restart: on-failure
+  #   stop_grace_period: 10m
+  #   healthcheck:
+  #     disable: true
+  #   environment:
+  #     - NODE_ENV=production
+  #     - DATA_DIR=/app/data
+  #     - REDIS_HOST=redis
+  #     - REDIS_PORT=6379
+  #     - VIDEO_PREPROCESS_QUEUE_NAME=video-preprocess-queue
+  #     - VIDEO_PREPROCESS_CONCURRENCY=5
+  #     - VIDEO_PREPROCESS_DIR=/app/video-preprocess
+  #     - VIDEO_PREPROCESS_MAX_FILE_BYTES=${VIDEO_PREPROCESS_MAX_FILE_BYTES:-5000000000}
+  #     - VIDEO_PREPROCESS_DOWNLOAD_TIMEOUT_MS=${VIDEO_PREPROCESS_DOWNLOAD_TIMEOUT_MS:-3600000}
+  #     - CLOUDFLARE_R2_ACCOUNT_ID=${CLOUDFLARE_R2_ACCOUNT_ID:-}
+  #     - CLOUDFLARE_R2_ACCESS_KEY_ID=${CLOUDFLARE_R2_ACCESS_KEY_ID:-${AWS_ACCESS_KEY_ID:-}}
+  #     - CLOUDFLARE_R2_SECRET_ACCESS_KEY=${CLOUDFLARE_R2_SECRET_ACCESS_KEY:-${AWS_SECRET_ACCESS_KEY:-}}
+  #     - CLOUDFLARE_R2_ENDPOINT=${CLOUDFLARE_R2_ENDPOINT:-}
+  #     - CLOUDFLARE_R2_BUCKET_NAME=${CLOUDFLARE_R2_BUCKET_NAME:-stream-assets}
+  #     - CLOUDFLARE_R2_BUCKET=${CLOUDFLARE_R2_BUCKET:-stream-assets}
+  #     - CLOUDFLARE_R2_PUBLIC_DOMAIN=${CLOUDFLARE_R2_PUBLIC_DOMAIN:-}
+  #   depends_on:
+  #     redis:
+  #       condition: service_healthy
+  #     backend-api:
+  #       condition: service_started
+  #   volumes:
+  #     - app-data:/app/data
+  #     - video-preprocess:/app/video-preprocess
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         cpus: '2.0'
+  #         memory: 2048M
+  #   networks:
+  #     - streampulse-net
+  #   logging:
+  #     driver: "json-file"
+  #     options:
+  #       max-size: "50m"
+  #       max-file: "5"
 
 volumes:
   redis-data:
