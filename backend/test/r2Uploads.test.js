@@ -464,8 +464,12 @@ test('direct R2 upload, confirmation, private preview, and per-user asset isolat
 
   const directStreamResponse = await postJson(baseUrl, '/api/streams', {
     videoUrl: multipartConfirmation.asset.url,
-    streamKey: 'normalization-test-key',
-    rtmpServerUrl: 'rtmps://ingest.example.test/live',
+    // An empty modern field must not hide a populated legacy field. This is
+    // common when a browser restores an old draft after the form API changed.
+    streamKey: '   ',
+    stream_key: 'normalization-test-key',
+    rtmpServerUrl: ' ',
+    rtmp_server_url: 'rtmps://ingest.example.test/live',
   }, ownerToken);
   assert.equal(directStreamResponse.status, 201);
   const directStream = (await directStreamResponse.json()).stream;

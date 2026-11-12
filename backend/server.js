@@ -350,8 +350,12 @@ function normalizeStreamPayload(payload = {}) {
     // populated snake_case field from an older client (or vice versa).
     video_url: firstNonEmptyString(request.videoUrl, request.video_url),
     thumbnail_url: request.thumbnailUrl ?? request.thumbnail_url ?? null,
-    stream_key: request.streamKey ?? request.stream_key,
-    rtmp_server_url: request.rtmpServerUrl ?? request.rtmp_server_url ?? 'rtmp://a.rtmp.youtube.com/live2',
+    // A browser can retain an empty camelCase field while an older client or
+    // saved draft supplies the populated snake_case equivalent. Do not let
+    // that empty value turn a valid YouTube destination into a 400 response.
+    stream_key: firstNonEmptyString(request.streamKey, request.stream_key),
+    rtmp_server_url: firstNonEmptyString(request.rtmpServerUrl, request.rtmp_server_url)
+      || 'rtmp://a.rtmp.youtube.com/live2',
     destinations: Array.isArray(request.destinations) ? request.destinations : [],
     orientation: request.orientation === 'vertical' ? 'vertical' : 'horizontal',
     category: request.category || 'Entertainment',
@@ -2395,6 +2399,10 @@ app.use((error, _req, res, _next) => {
 
 const connectedClients = new Set();
 const websocketOriginAllowed = (origin) => !origin || allowedOrigins.includes('*') || allowedOrigins.includes(origin);
+const websocketHeartbeatIntervalMs = Math.max(
+  10_000,
+  Number.parseInt(process.env.WS_HEARTBEAT_INTERVAL_MS || '25000', 10) || 25_000,
+);
 const websocketOptions = {
   path: '/ws/sync',
   verifyClient: ({ origin }, callback) => {
@@ -2414,6 +2422,11 @@ function sendInitialConfig(ws) {
 }
 
 function handleWebSocketConnection(ws) {
+  // Application traffic is sporadic while a stream is running. Ping clients
+  // so an intermediary with an idle timeout cannot silently leave a stale
+  // connection in the client reconnect loop.
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
   connectedClients.add(ws);
   try {
     sendInitialConfig(ws);
@@ -2423,6 +2436,24 @@ function handleWebSocketConnection(ws) {
   ws.on('close', () => connectedClients.delete(ws));
   ws.on('error', () => connectedClients.delete(ws));
 }
+
+const websocketHeartbeat = setInterval(() => {
+  for (const ws of connectedClients) {
+    if (ws.isAlive === false) {
+      connectedClients.delete(ws);
+      ws.terminate();
+      continue;
+    }
+    ws.isAlive = false;
+    try {
+      ws.ping();
+    } catch {
+      connectedClients.delete(ws);
+      ws.terminate();
+    }
+  }
+}, websocketHeartbeatIntervalMs);
+websocketHeartbeat.unref?.();
 
 // Serve the public wss://<domain>/ws/sync upgrade on the same origin/port as Express.
 const wss = new WebSocketServer({ server: apiServer, ...websocketOptions });

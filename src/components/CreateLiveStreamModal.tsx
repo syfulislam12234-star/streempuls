@@ -337,7 +337,13 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       setStep(1);
       return;
     }
-    if (isCompleteRtmpUrl(streamKey)) {
+    const normalizedStreamKey = streamKey.trim();
+    if (!normalizedStreamKey) {
+      setSubmitError('Please enter your YouTube stream key.');
+      setStep(2);
+      return;
+    }
+    if (isCompleteRtmpUrl(normalizedStreamKey)) {
       setSubmitError('Enter the stream key only, not a complete RTMP URL.');
       setStep(2);
       return;
@@ -351,7 +357,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       if (editingStream) {
         resultStream = await apiClient.updateStream(editingStream.id, {
           videoUrl: selectedVideoUrl,
-          streamKey: streamKey.trim(),
+          streamKey: normalizedStreamKey,
           rtmpServerUrl: YOUTUBE_RTMP_URL,
           isLooping,
           orientation,
@@ -365,7 +371,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
         resultStream = await apiClient.createStream({
           title: selectedVideoTitle.trim() || 'Live Stream',
           videoUrl: selectedVideoUrl,
-          streamKey: streamKey.trim(),
+          streamKey: normalizedStreamKey,
           rtmpServerUrl: YOUTUBE_RTMP_URL,
           isLooping,
           orientation,
