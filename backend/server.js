@@ -317,22 +317,49 @@ function writeStreams(streams) {
   writeJsonFile(STREAMS_FILE, streams);
 }
 
+function firstNonEmptyString(...values) {
+  const value = values.find((item) => typeof item === 'string' && item.trim());
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function titleFromVideoUrl(videoUrl) {
+  const sourceName = String(videoUrl || '')
+    .split(/[?#]/, 1)[0]
+    .split('/')
+    .pop();
+  if (!sourceName) return 'Live Stream';
+  try {
+    return decodeURIComponent(sourceName)
+      .replace(/\.[a-z\d]{2,5}$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .trim() || 'Live Stream';
+  } catch {
+    return sourceName
+      .replace(/\.[a-z\d]{2,5}$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .trim() || 'Live Stream';
+  }
+}
+
 function normalizeStreamPayload(payload = {}) {
+  const request = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
   return {
-    title: payload.title,
-    description: payload.description,
-    video_url: payload.videoUrl ?? payload.video_url,
-    thumbnail_url: payload.thumbnailUrl ?? payload.thumbnail_url ?? null,
-    stream_key: payload.streamKey ?? payload.stream_key,
-    rtmp_server_url: payload.rtmpServerUrl ?? payload.rtmp_server_url ?? 'rtmp://a.rtmp.youtube.com/live2',
-    destinations: Array.isArray(payload.destinations) ? payload.destinations : [],
-    orientation: payload.orientation === 'vertical' ? 'vertical' : 'horizontal',
-    category: payload.category || 'Entertainment',
-    audience: payload.audience === 'made_for_kids' ? 'made_for_kids' : 'not_for_kids',
-    visibility: ['public', 'unlisted', 'private', 'scheduled'].includes(payload.visibility) ? payload.visibility : 'public',
-    scheduled_for: payload.scheduledFor ?? payload.scheduled_for ?? null,
-    direct_copy_mode: payload.directCopyMode ?? payload.direct_copy_mode ?? true,
-    is_looping: payload.isLooping ?? payload.is_looping ?? true,
+    title: firstNonEmptyString(request.title, request.streamTitle, request.stream_title),
+    description: request.description,
+    // Accept both API naming styles. An empty camelCase value must not hide a
+    // populated snake_case field from an older client (or vice versa).
+    video_url: firstNonEmptyString(request.videoUrl, request.video_url),
+    thumbnail_url: request.thumbnailUrl ?? request.thumbnail_url ?? null,
+    stream_key: request.streamKey ?? request.stream_key,
+    rtmp_server_url: request.rtmpServerUrl ?? request.rtmp_server_url ?? 'rtmp://a.rtmp.youtube.com/live2',
+    destinations: Array.isArray(request.destinations) ? request.destinations : [],
+    orientation: request.orientation === 'vertical' ? 'vertical' : 'horizontal',
+    category: request.category || 'Entertainment',
+    audience: request.audience === 'made_for_kids' ? 'made_for_kids' : 'not_for_kids',
+    visibility: ['public', 'unlisted', 'private', 'scheduled'].includes(request.visibility) ? request.visibility : 'public',
+    scheduled_for: request.scheduledFor ?? request.scheduled_for ?? null,
+    direct_copy_mode: request.directCopyMode ?? request.direct_copy_mode ?? true,
+    is_looping: request.isLooping ?? request.is_looping ?? true,
   };
 }
 
@@ -455,6 +482,7 @@ function resolveUploadedVideoForStream(videoUrl, ownerUserId) {
   if (TRUSTED_PACKAGED_STREAM_SOURCES.has(videoUrl)) {
     return {
       videoUrl,
+      title: titleFromVideoUrl(videoUrl),
       readiness: {
         normalized: true,
         normalization_status: 'ready',
@@ -473,6 +501,7 @@ function resolveUploadedVideoForStream(videoUrl, ownerUserId) {
   if (!asset) {
     return {
       videoUrl,
+      title: titleFromVideoUrl(videoUrl),
       readiness: {
         normalized: false,
         normalization_status: 'required',
@@ -491,6 +520,7 @@ function resolveUploadedVideoForStream(videoUrl, ownerUserId) {
     // Keep using an existing prepared object when present; otherwise stream
     // the original confirmed upload directly while preprocessing is disabled.
     videoUrl: hasPreparedObject ? asset.url : (asset.source_url || asset.url || videoUrl),
+    title: firstNonEmptyString(asset.titleSuggestion, asset.fileName, titleFromVideoUrl(videoUrl)),
     readiness: {
       normalized: true,
       normalization_status: 'ready',
@@ -663,14 +693,6 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
     if (!pricing.ok) {
       return res.status(pricing.status).json({ success: false, error: pricing.error });
     }
-    const { readiness: videoReadiness } = resolveUploadedVideoForStream(payload.video_url.trim(), req.streamUser.id);
-    if (videoReadiness.normalization_status === 'required') {
-      return res.status(422).json({
-        success: false,
-        error: 'Select a prepared upload before creating a live stream.',
-      });
-    }
-
     const now = new Date().toISOString();
     const transactionId = typeof trxId === 'string' && trxId.trim()
       ? trxId.trim().toUpperCase()
@@ -1854,16 +1876,30 @@ app.get('/api/streams', (req, res, next) => {
 app.post('/api/streams', async (req, res, next) => {
   try {
     let payload = normalizeStreamPayload(req.body);
-    if (typeof payload.title !== 'string' || !payload.title.trim()
-      || typeof payload.video_url !== 'string' || !payload.video_url.trim()) {
+    if (!payload.video_url) {
       return res.status(400).json({
         success: false,
-        error: 'Title and videoUrl are required',
+        error: 'A videoUrl is required.',
       });
     }
 
     const user = req.streamUser;
     const userId = user.id;
+    const resolvedVideo = resolveUploadedVideoForStream(payload.video_url, userId);
+    if (resolvedVideo.readiness.normalization_status === 'required') {
+      return res.status(422).json({
+        success: false,
+        error: 'Select an upload from your media library before creating a live stream.',
+      });
+    }
+    // Upload confirmation stores a title suggestion from the filename. Use it
+    // when a client has not sent a title, which keeps the direct-copy upload
+    // path compatible with older clients while preserving explicit titles.
+    payload = {
+      ...payload,
+      title: payload.title || resolvedVideo.title || titleFromVideoUrl(resolvedVideo.videoUrl),
+    };
+
     const { channelLimit, destinationLimit } = getStreamLimits(user);
     const streams = readStreams();
     const userStreams = streams.filter((stream) => stream.user_id === userId);
@@ -1891,14 +1927,6 @@ app.post('/api/streams', async (req, res, next) => {
       });
     } catch (error) {
       return res.status(400).json({ success: false, error: error.message });
-    }
-
-    const resolvedVideo = resolveUploadedVideoForStream(payload.video_url.trim(), userId);
-    if (resolvedVideo.readiness.normalization_status === 'required') {
-      return res.status(422).json({
-        success: false,
-        error: 'Select an upload from your media library before creating a live stream.',
-      });
     }
 
     const now = new Date().toISOString();

@@ -363,6 +363,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
         });
       } else {
         resultStream = await apiClient.createStream({
+          title: selectedVideoTitle.trim() || 'Live Stream',
           videoUrl: selectedVideoUrl,
           streamKey: streamKey.trim(),
           rtmpServerUrl: YOUTUBE_RTMP_URL,

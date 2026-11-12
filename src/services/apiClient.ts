@@ -1163,6 +1163,7 @@ export const apiClient = {
 
   // 3. Create a stream record with optional multi-casting destinations, orientation, category, audience, visibility, and schedule
   async createStream(payload: {
+    title: string;
     videoUrl: string;
     streamKey: string;
     rtmpServerUrl?: string;

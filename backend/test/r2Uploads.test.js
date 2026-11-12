@@ -463,13 +463,13 @@ test('direct R2 upload, confirmation, private preview, and per-user asset isolat
   assert.equal(multipartConfirmation.asset.preprocess_profile, 'direct-stream-copy-v1');
 
   const directStreamResponse = await postJson(baseUrl, '/api/streams', {
-    title: 'Queued upload readiness test',
     videoUrl: multipartConfirmation.asset.url,
     streamKey: 'normalization-test-key',
     rtmpServerUrl: 'rtmps://ingest.example.test/live',
   }, ownerToken);
   assert.equal(directStreamResponse.status, 201);
   const directStream = (await directStreamResponse.json()).stream;
+  assert.equal(directStream.title, 'multipart video', 'confirmed-upload metadata supplies a stream title when the client omits one');
   assert.equal(directStream.normalization_status, 'ready');
   assert.equal(directStream.normalized, true);
   assert.equal(directStream.normalized_object_key, multipart.key);
