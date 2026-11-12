@@ -13,42 +13,24 @@ function formatBitrate(mbps) {
 
 /**
  * Validate probed source metadata against the stream owner's plan limits.
- * Unknown metadata is reported as a warning and deliberately fails open.
+ *
+ * Video plan limits (resolution / bitrate) are intentionally NOT enforced:
+ * any plan may stream any resolution and bitrate. Unknown metadata is
+ * reported as a warning and the check deliberately fails open so a stream
+ * is never blocked by plan restrictions.
  */
 export function validateVideoPlanLimits(metadata, { maxHeight, maxBitrateKbps } = {}) {
   const warnings = [];
   const width = Number.isInteger(metadata?.width) && metadata.width > 0 ? metadata.width : null;
   const height = Number.isInteger(metadata?.height) && metadata.height > 0 ? metadata.height : null;
-  const validMaxHeight = isPositiveFinite(maxHeight) ? maxHeight : null;
-  const validMaxBitrateKbps = isPositiveFinite(maxBitrateKbps) ? maxBitrateKbps : null;
   const totalBitrate = getTotalBitrate(metadata);
 
   if (!width || !height) warnings.push('Video dimensions are unavailable.');
   if (!totalBitrate) warnings.push('Total video bitrate is unavailable.');
-  if (!validMaxHeight || !validMaxBitrateKbps) warnings.push('Plan video limits are unavailable.');
 
-  let exceedsResolution = false;
-  if (width && height && validMaxHeight) {
-    const shortSide = Math.min(width, height);
-    const longSide = Math.max(width, height);
-    exceedsResolution = shortSide > validMaxHeight || longSide > Math.round(validMaxHeight * 16 / 9);
-  }
-
-  const exceedsBitrate = Boolean(totalBitrate && validMaxBitrateKbps
-    && totalBitrate > validMaxBitrateKbps * 1000 * 1.1);
-
-  if (!exceedsResolution && !exceedsBitrate) {
-    return { allowed: true, error: null, warnings, totalBitrate };
-  }
-
-  const actual = width && height ? `${width}x${height}` : 'video';
-  const atBitrate = totalBitrate ? ` at ${formatBitrate(totalBitrate / 1_000_000)}` : '';
-  return {
-    allowed: false,
-    error: `Your video is ${actual}${atBitrate}. Your plan allows up to ${validMaxHeight}p and ${validMaxBitrateKbps / 1000} Mbps. Re-encode the video or upgrade your plan.`,
-    warnings,
-    totalBitrate,
-  };
+  // maxHeight / maxBitrateKbps are accepted for signature compatibility but
+  // deliberately ignored — resolution and bitrate restrictions are removed.
+  return { allowed: true, error: null, warnings, totalBitrate };
 }
 
 /** Probe wrapper used by the worker; probe failures and unknown metadata fail open. */

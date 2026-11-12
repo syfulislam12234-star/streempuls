@@ -13,27 +13,28 @@ const metadata = (overrides = {}) => ({
   ...overrides,
 });
 
-test('rejects video whose short side exceeds the plan height', () => {
+test('allows any resolution regardless of plan height limit', () => {
   const result = validateVideoPlanLimits(metadata({ width: 2560, height: 1440 }), plan1080);
-  assert.equal(result.allowed, false);
-  assert.match(result.error, /2560x1440/);
-  assert.match(result.error, /1080p and 6 Mbps/);
+  assert.equal(result.allowed, true);
+  assert.equal(result.error, null);
 });
 
-test('rejects video whose long side exceeds the 16:9 plan bound', () => {
+test('allows any 16:9 long side regardless of plan bound', () => {
   const result = validateVideoPlanLimits(metadata({ width: 2048, height: 1080 }), plan1080);
-  assert.equal(result.allowed, false);
+  assert.equal(result.allowed, true);
+  assert.equal(result.error, null);
 });
 
-test('rejects total bitrate above the ten-percent tolerance', () => {
+test('allows total bitrate above any plan bitrate limit', () => {
   const result = validateVideoPlanLimits(metadata({ containerBitrate: 6_610_000 }), plan1080);
-  assert.equal(result.allowed, false);
-  assert.match(result.error, /6\.6 Mbps/);
+  assert.equal(result.allowed, true);
+  assert.equal(result.error, null);
 });
 
-test('allows total bitrate within the ten-percent tolerance', () => {
+test('allows any total bitrate regardless of plan tolerance', () => {
   const result = validateVideoPlanLimits(metadata({ containerBitrate: 6_600_000 }), plan1080);
   assert.equal(result.allowed, true);
+  assert.equal(result.error, null);
 });
 
 test('falls back to the combined video and audio stream bitrates', () => {
@@ -42,7 +43,8 @@ test('falls back to the combined video and audio stream bitrates', () => {
     audioBitrate: 200_000,
   }), { maxHeight: 1080, maxBitrateKbps: 5000 });
   assert.equal(result.totalBitrate, 5_600_000);
-  assert.equal(result.allowed, false);
+  assert.equal(result.allowed, true);
+  assert.equal(result.error, null);
 });
 
 test('allows portrait 1080x1920 on a 1080p plan', () => {
@@ -50,12 +52,13 @@ test('allows portrait 1080x1920 on a 1080p plan', () => {
   assert.equal(result.allowed, true);
 });
 
-test('enforces the Free plan 720p boundary and corresponding 16:9 width', () => {
+test('allows Free plan 720p boundary and any larger resolution', () => {
   const limits = { maxHeight: 720, maxBitrateKbps: 4000 };
   const freeBitrate = { containerBitrate: 4_000_000 };
   assert.equal(validateVideoPlanLimits(metadata({ width: 1280, height: 720, ...freeBitrate }), limits).allowed, true);
-  assert.equal(validateVideoPlanLimits(metadata({ width: 1281, height: 720, ...freeBitrate }), limits).allowed, false);
-  assert.equal(validateVideoPlanLimits(metadata({ width: 1280, height: 721, ...freeBitrate }), limits).allowed, false);
+  assert.equal(validateVideoPlanLimits(metadata({ width: 1281, height: 720, ...freeBitrate }), limits).allowed, true);
+  assert.equal(validateVideoPlanLimits(metadata({ width: 1280, height: 721, ...freeBitrate }), limits).allowed, true);
+  assert.equal(validateVideoPlanLimits(metadata({ width: 1920, height: 1080, ...freeBitrate }), limits).allowed, true);
 });
 
 test('fails open and warns if dimensions or total bitrate are unknown', () => {
@@ -79,6 +82,16 @@ test('allows start with a warning when the metadata probe fails', async () => {
     warn: (message) => warnings.push(message),
   });
   assert.equal(result.allowed, true);
+  assert.equal(result.error, null);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /allowing stream start/i);
+});
+
+test('allows 1080p high-bitrate video on any plan', () => {
+  const result = validateVideoPlanLimits(metadata({ width: 1080, height: 1920, videoBitrate: 8_400_000 }), {
+    maxHeight: 720,
+    maxBitrateKbps: 4000,
+  });
+  assert.equal(result.allowed, true);
+  assert.equal(result.error, null);
 });
