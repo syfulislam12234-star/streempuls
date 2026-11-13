@@ -559,6 +559,23 @@ async function refreshStoredAuthToken(): Promise<string | null> {
   }
 }
 
+/**
+ * Reads the token from Supabase's active session instead of trusting a value
+ * cached in localStorage. The cache is only retained for legacy callers that
+ * need synchronous access; API requests must use this value.
+ */
+async function getCurrentSupabaseAccessToken(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  try {
+    const { data } = await getSupabaseSessionClient().auth.getSession();
+    const token = data.session?.access_token?.trim() || null;
+    if (token) localStorage.setItem('streempulse_auth_token', token);
+    return token;
+  } catch {
+    return null;
+  }
+}
+
 function normalizeUserProfile(user: any): UserProfile {
   const paidPlan = getActivePaidPlan(user);
   const normalizedTier = paidPlan?.tier || getSubscriptionTier(user);
@@ -647,20 +664,22 @@ async function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
   try {
     const resolvedInput = resolveApiUrl(input);
     const isApiRequest = typeof input === 'string' && input.startsWith('/api/');
-    const isProtectedRequest = typeof input === 'string'
-      && /^\/api\/(auth\/me|streams(?:\/|$)|subscription(?:\/|$)|upload\/payment-screenshot)/.test(input);
     const headers = new Headers(init?.headers);
+
+    // All requests dispatched by this API client must reflect the live
+    // Supabase session. In particular, do not let a stale localStorage token
+    // from getAuthHeaders() override the current session's access token.
+    const accessToken = await getCurrentSupabaseAccessToken();
+    headers.delete('Authorization');
+    if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
+
     if (isApiRequest) {
       if (!headers.has('Accept')) headers.set('Accept', 'application/json');
-      if (!headers.has('Authorization')) {
-        const token = isProtectedRequest ? await refreshStoredAuthToken() : getStoredAuthToken();
-        if (token) headers.set('Authorization', `Bearer ${token}`);
-      }
     }
 
     let response = await globalThis.fetch(resolvedInput, { ...init, headers });
-    if (isProtectedRequest && response.status === 401) {
-      const refreshedToken = await refreshStoredAuthToken();
+    if (isApiRequest && response.status === 401) {
+      const refreshedToken = await getCurrentSupabaseAccessToken();
       if (refreshedToken) {
         headers.set('Authorization', `Bearer ${refreshedToken}`);
         response = await globalThis.fetch(resolvedInput, { ...init, headers });
@@ -817,13 +836,13 @@ export const apiClient = {
   async uploadVideo(file: File, onProgress?: (percent: number) => void): Promise<UploadedAssetResponse> {
     const formData = new FormData();
     formData.append('video', file);
+    const accessToken = await getCurrentSupabaseAccessToken();
 
     const xhr = new XMLHttpRequest();
     return new Promise((resolve, reject) => {
       xhr.open('POST', resolveApiUrl('/api/upload') as string);
       xhr.setRequestHeader('Accept', 'application/json');
-      const token = getStoredAuthToken();
-      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      if (accessToken) xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
 
       if (onProgress && xhr.upload) {
         xhr.upload.onprogress = (event) => {
