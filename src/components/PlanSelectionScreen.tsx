@@ -12,7 +12,7 @@ import {
   MessageCircle,
   Gift,
 } from 'lucide-react';
-import { apiClient, DEFAULT_PLAN_CATALOG, PlanCatalogEntry, hasActiveSubscription, UserProfile, SubscriptionTier, PaymentRequest } from '../services/apiClient';
+import { apiClient, DEFAULT_PLAN_CATALOG, PlanCatalogEntry, getSubscriptionTier, hasActiveSubscription, UserProfile, SubscriptionTier, PaymentRequest } from '../services/apiClient';
 import { LegalTermsModal } from './LegalTermsModal';
 import { ManualPaymentModal } from './ManualPaymentModal';
 import { useConfigInvalidation } from '../context/RealtimeSyncContext';
@@ -88,6 +88,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
   // Autonomous payment requests tracking state
   const [myPaymentRequests, setMyPaymentRequests] = useState<PaymentRequest[]>([]);
   const isPlanActive = hasActiveSubscription(currentUser);
+  const activePlanTier = isPlanActive ? getSubscriptionTier(currentUser) : null;
 
   React.useEffect(() => {
     let active = true;
@@ -351,13 +352,16 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
         {plans.map((plan) => {
           const style = PLAN_STYLES[plan.tier];
           const isFree = plan.tier === 'free';
+          const isCurrentPlan = plan.tier === activePlanTier;
           return (
             <div key={plan.tier} className={`relative rounded-3xl border p-6 flex flex-col justify-between transition-all duration-200 shadow-xl ${style.card}`}>
               {plan.is_popular && <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-gradient-to-r from-red-600 to-rose-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm">Most Popular</div>}
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <span className={`text-xs font-extrabold tracking-wider uppercase ${style.label}`}>{plan.display_name}</span>
-                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${style.badge}`}>{plan.badge_text}</span>
+                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${isCurrentPlan ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : style.badge}`}>
+                    {isCurrentPlan ? 'Active Plan' : plan.badge_text}
+                  </span>
                 </div>
                 <div>
                   <div className="flex items-baseline space-x-1"><span className="text-3xl font-extrabold text-white">{plan.price_bdt.toLocaleString()}</span><span className="text-sm font-semibold text-slate-400">BDT</span></div>
@@ -373,10 +377,10 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
                 </div>
               </div>
               <div className="pt-6">
-                <button onClick={isFree ? handleSelectFreeTrial : () => handleOpenPaidCheckout(plan.tier)} disabled={isProcessing} className={`w-full py-3.5 px-4 rounded-2xl text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md cursor-pointer flex items-center justify-center space-x-2 ${style.button}`}>
+                <button onClick={isCurrentPlan ? onClose : isFree ? handleSelectFreeTrial : () => handleOpenPaidCheckout(plan.tier)} disabled={!isCurrentPlan && isProcessing} className={`w-full py-3.5 px-4 rounded-2xl text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md cursor-pointer flex items-center justify-center space-x-2 ${isCurrentPlan ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-950/60' : style.button}`}>
                   {isProcessing && isFree ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  <span>{isFree ? 'Select Free Trial' : `Pay ${plan.price_bdt.toLocaleString()} BDT`}</span>
-                  {!isFree && <ArrowRight className="w-3.5 h-3.5" />}
+                  <span>{isCurrentPlan ? 'Return to Studio' : isFree ? 'Select Free Trial' : `Pay ${plan.price_bdt.toLocaleString()} BDT`}</span>
+                  {(isCurrentPlan || !isFree) && <ArrowRight className="w-3.5 h-3.5" />}
                 </button>
               </div>
             </div>
