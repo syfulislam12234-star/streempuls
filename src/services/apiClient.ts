@@ -1626,14 +1626,13 @@ export const apiClient = {
 
   // 21. Tutorial Guide Videos
   async getTutorials(): Promise<TutorialVideo[]> {
-    try {
-      const res = await fetch('/api/tutorials');
-      if (res.ok) {
-        const data = await res.json();
-        return data.tutorials || [];
-      }
-    } catch (e) {}
-    return [];
+    const { data, error } = await getSupabaseSessionClient()
+      .from('tutorial_videos')
+      .select('id, title, description, video_url, youtube_id, category, duration_minutes, thumbnail_url, created_by, created_at, updated_at')
+      .order('created_at', { ascending: false });
+
+    if (error) throw new Error(`Unable to load tutorial videos: ${error.message}`);
+    return (data || []) as TutorialVideo[];
   },
 
   async createTutorial(payload: Partial<TutorialVideo>, adminUserId?: string): Promise<TutorialVideo> {

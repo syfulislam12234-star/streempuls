@@ -25,11 +25,13 @@ export const TutorialsModal: React.FC<TutorialsModalProps> = ({
 }) => {
   const [tutorials, setTutorials] = useState<TutorialVideo[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<TutorialCategory>('all');
   const [activeVideo, setActiveVideo] = useState<TutorialVideo | null>(null);
 
   const fetchTutorials = async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const list = await apiClient.getTutorials();
       setTutorials(list);
@@ -38,6 +40,9 @@ export const TutorialsModal: React.FC<TutorialsModalProps> = ({
       }
     } catch (e) {
       console.warn('Failed to load tutorials:', e);
+      setTutorials([]);
+      setActiveVideo(null);
+      setLoadError('Tutorial videos are temporarily unavailable. Please try again shortly.');
     } finally {
       setIsLoading(false);
     }
@@ -201,6 +206,10 @@ export const TutorialsModal: React.FC<TutorialsModalProps> = ({
               <div className="p-8 text-center rounded-2xl bg-slate-950/40 border border-slate-800 space-y-2">
                 <Loader2 className="w-6 h-6 animate-spin text-red-500 mx-auto" />
                 <p className="text-xs text-slate-400">Loading guide video library...</p>
+              </div>
+            ) : loadError ? (
+              <div className="p-8 text-center rounded-2xl bg-red-950/20 border border-red-900/50 text-xs text-red-200">
+                {loadError}
               </div>
             ) : filteredTutorials.length === 0 ? (
               <div className="p-8 text-center rounded-2xl bg-slate-950/40 border border-slate-800 text-xs text-slate-400">
