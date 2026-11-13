@@ -29,8 +29,9 @@ import { countActiveStreams, reconcileLocalStreamState } from './backend/streamQ
 import { parseR2ObjectUrl, normalizeR2ObjectKey } from './backend/r2ObjectUrl.js';
 import { acquireVideoCache, cleanupOrphanedVideoCacheFiles, createInProcessCacheLockProvider, getVideoCacheStats } from './backend/videoCache.js';
 import { downloadVideoToLocalFile } from './backend/localVideoSource.js';
-import { directCopyIneligibility, parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryMb, sampleProcessCpuPercent } from './backend/ffmpegProgress.js';
+import { parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryMb, sampleProcessCpuPercent } from './backend/ffmpegProgress.js';
 import { scheduleRestartAfterExit } from './backend/ffmpegLifecycle.js';
+import { buildStrictLiveVideoEncodingArgs, isFreePlanTier } from './backend/planVideoLimits.js';
 import { getCacheFallbackReason, retryCachePreparation } from './backend/cacheFallback.js';
 import { validateCouponForPurchase } from './backend/couponValidation.js';
 import {
@@ -3913,8 +3914,6 @@ app.post('/api/streams/:id/start', async (req, res) => {
     const BASE_RECONNECT_DELAY_MS = 3000;
     let reconnectAttempts = 0;
     let youtubeBackupActive = false;
-    let copyFallbackAttempted = false;
-    let streamForceTranscode = false;
     const isProcessStartCancelled = () => {
       const current = activeWorkerProcesses.get(id);
       return !current || current.claimToken !== claimToken || current.isIntentionalStop
@@ -3930,29 +3929,12 @@ app.post('/api/streams/:id/start', async (req, res) => {
           if (!inputSource) throw new Error('R2 fallback URL refresh failed.');
           if (isProcessStartCancelled()) return false;
         }
-        const isVertical = stream.orientation === 'vertical';
         const isHttpSource = inputSource.startsWith('http://') || inputSource.startsWith('https://');
-
-        let copyReason = stream.direct_copy_mode === false
-          ? 'direct-copy-mode-disabled'
-          : process.env.DIRECT_COPY_ENABLED === 'false'
-            ? 'direct-copy-disabled-by-environment'
-            : null;
-        let copyMetadata: Awaited<ReturnType<typeof probeFfmpegVideoMetadata>> | null = null;
-        if (!copyReason) {
-          try {
-            copyMetadata = await probeFfmpegVideoMetadata(inputSource);
-            copyReason = directCopyIneligibility(copyMetadata);
-            if (!copyReason && copyMetadata && isVertical !== (copyMetadata.height > copyMetadata.width)) {
-              copyReason = 'orientation-mismatch';
-            }
-          } catch (error: any) {
-            copyReason = error?.message?.includes('timed out') ? 'ffprobe-timeout' : 'ffprobe-error';
-          }
-        }
         if (isProcessStartCancelled()) return false;
-        const useDirectCopy = !copyReason && !streamForceTranscode;
-        actualVideoMode = useDirectCopy ? 'copy' : 'transcode';
+        const outputProfileReason = isFreePlanTier(userTier)
+          ? 'free-plan-720p-cap'
+          : 'strict-bitrate-profile';
+        actualVideoMode = 'transcode';
 
         const ffmpegArgs: string[] = [
           '-re',
@@ -3980,54 +3962,23 @@ app.post('/api/streams/:id/start', async (req, res) => {
           '-nostats'
         );
 
-        if (useDirectCopy) {
-          ffmpegArgs.push('-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100');
-        } else if (isVertical) {
-          ffmpegArgs.push(
-            '-vf', 'scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black',
-            '-c:v', 'libx264',
-            '-preset', 'veryfast',
-            '-tune', 'zerolatency',
-            '-b:v', '4500k',
-            '-maxrate', '5000k',
-            '-bufsize', '9000k',
-            '-pix_fmt', 'yuv420p',
-            '-g', '60',
-            '-c:a', 'aac',
-            '-b:a', '128k',
-            '-ar', '44100'
-          );
-        } else {
-          ffmpegArgs.push(
-            '-vf', 'scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black',
-            '-c:v', 'libx264',
-            '-preset', 'veryfast',
-            '-tune', 'zerolatency',
-            '-b:v', '6000k',
-            '-maxrate', '6500k',
-            '-bufsize', '12000k',
-            '-pix_fmt', 'yuv420p',
-            '-g', '60',
-            '-c:a', 'aac',
-            '-b:a', '160k',
-            '-ar', '44100'
-          );
-        }
+        ffmpegArgs.push(
+          ...buildStrictLiveVideoEncodingArgs({ subscriptionTier: userTier }),
+          '-c:a', 'aac',
+          '-b:a', stream.orientation === 'vertical' ? '128k' : '160k',
+          '-ar', '44100',
+        );
 
-        console.log(useDirectCopy
-          ? `[FFmpeg Mode] copy for stream ${id}`
-          : `[FFmpeg Mode] transcode (${isVertical ? 'vertical' : 'landscape'}) reason=${copyReason || 'copy-fallback'}`);
+        console.log(`[FFmpeg Mode] transcode (${outputProfileReason}) for stream ${id}`);
         const modeProcess = activeWorkerProcesses.get(id);
         if (modeProcess?.claimToken === claimToken && modeProcess.telemetry) {
           modeProcess.telemetry = {
             ...modeProcess.telemetry,
             video_mode: actualVideoMode,
-            transcode_reason: useDirectCopy ? null : copyReason || 'copy-fallback',
+            transcode_reason: outputProfileReason,
             timestamp: new Date().toISOString(),
           };
-          modeProcess.logs.push(useDirectCopy
-            ? '[FFmpeg Mode] copy'
-            : `[FFmpeg Mode] transcode (${isVertical ? 'vertical' : 'landscape'}) reason=${copyReason || 'copy-fallback'}`);
+          modeProcess.logs.push(`[FFmpeg Mode] transcode (${outputProfileReason})`);
           if (modeProcess.logs.length > 100) modeProcess.logs.shift();
           broadcastTelemetry(id, modeProcess.telemetry);
         }
@@ -4054,7 +4005,6 @@ app.post('/api/streams/:id/start', async (req, res) => {
           );
         }
 
-        const attemptUsedDirectCopy = useDirectCopy;
         const attemptStartedAt = Date.now();
         const child = spawn('ffmpeg', ffmpegArgs);
         const childPid = child.pid || null;
@@ -4198,28 +4148,6 @@ app.post('/api/streams/:id/start', async (req, res) => {
           if (!proc || proc.claimToken !== claimToken || proc.child !== child) return;
           if (progressWatchdogTimer) clearInterval(progressWatchdogTimer);
           if (proc.stopRequestInProgress) return;
-
-          if (attemptUsedDirectCopy && !copyFallbackAttempted && !confirmedLive && !proc.isIntentionalStop) {
-            copyFallbackAttempted = true;
-            streamForceTranscode = true;
-            proc.logs.push('[FFmpeg Mode] copy failed, falling back to transcode');
-            setTimeout(() => {
-              if (!proc.isIntentionalStop && activeWorkerProcesses.get(id) === proc) {
-                void spawnProcess().then((started) => {
-                  if (!started) {
-                    if (proc.isIntentionalStop || activeWorkerProcesses.get(id) !== proc) return;
-                    void updateActiveClaimedStream(id, proc, {
-                      status: 'ERROR',
-                      ffmpeg_pid: null,
-                      last_error: 'FFmpeg copy fallback could not be started safely.',
-                      updated_at: new Date().toISOString(),
-                    }, true);
-                  }
-                }).catch(() => {});
-              }
-            }, 0);
-            return;
-          }
 
           if (proc?.isIntentionalStop) {
             // Clean exit or user-requested stop

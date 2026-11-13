@@ -32,7 +32,7 @@ import { getStorageProvider } from './storage.js';
 import { parseR2ObjectUrl, normalizeR2ObjectKey } from './r2ObjectUrl.js';
 import { buildStreamDestinationPlan, selectStreamDestinationsForAttempt } from './streamDestinations.js';
 import { runWithStreamLease } from './streamLeaseRunner.js';
-import { extractFfmpegErrorLines, sanitizeChildProcessError, sanitizeFfmpegDiagnostic } from './streamDiagnostics.js';
+import { sanitizeChildProcessError, sanitizeFfmpegDiagnostic } from './streamDiagnostics.js';
 import { claimStreamOwnership, updateStreamWhenOwned } from './streamOwnership.js';
 import { cleanupOrphanedVideoCacheFiles, acquireVideoCache, getVideoCacheStats } from './videoCache.js';
 import { stopStreamsThenClose } from './workerShutdown.js';
@@ -81,7 +81,6 @@ const activeStreams = new Map();
 const pendingStreamStarts = new Map();
 const SIGNED_SOURCE_URL_TTL_MS = 24 * 60 * 60 * 1000;
 const SIGNED_SOURCE_REFRESH_SKEW_MS = 5 * 60 * 1000;
-const MAX_FFMPEG_DIAGNOSTICS = 12;
 
 function terminateFfmpegChild(child, gracePeriodMs = 5000) {
   return terminateChildAndWait(child, { gracePeriodMs });
@@ -158,8 +157,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
   } = job.data;
 
   // Defense in depth: only ready processed or direct-source uploads enter
-  // this worker. It never becomes a real-time encoder; FFmpeg remains pure
-  // stream copy in either mode.
+  // this worker. FFmpeg keeps their existing audio and video bitstreams.
   if (normalized !== true || normalizationStatus !== 'ready' || !normalizedObjectKey
     || !['youtube-stream-copy-v1', 'direct-stream-copy-v1'].includes(preprocessProfile)) {
     throw new Error('Live streaming requires a ready video source.');
@@ -317,7 +315,6 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     let telemetryUpdateCount = 0;
     let telemetrySequence = 0;
     const isVertical = orientation === 'vertical';
-    const recentFfmpegDiagnostics = [];
     let leaseLostError = null;
     let leaseLossHandled = false;
     let heartbeatTimer = null;
@@ -710,18 +707,21 @@ async function launchFfmpegStream(job, lease, abortSignal) {
 
       console.log("[FFmpeg Spawn] Starting 24/7 stream: " + streamId + " (Attempt " + (reconnectAttempts + 1) + "/" + (MAX_RESTART_RETRIES + 1) + ")");
 
-      // Read the fully downloaded local file at realtime speed. Keep the video
-      // bitstream intact, but encode audio as AAC because FLV/RTMP ingest
-      // endpoints commonly reject copied source codecs (for example Opus).
+      // Read the fully downloaded local file at realtime speed without
+      // re-encoding its cached video or audio streams.
       const ffmpegArgs = [
+        // Keep FFmpeg silent except for the bounded machine-readable progress
+        // stream below. This avoids terminal-rendering and stderr log work.
+        '-nostats',
+        '-loglevel', 'quiet',
         '-re',
         '-stream_loop', '-1',
+        '-fflags', 'nobuffer',
       ];
 
       ffmpegArgs.push(
         '-i', inputSource,
         '-progress', 'pipe:1',
-        '-nostats'
       );
 
       if (streamStartController.signal.aborted || isTerminated || streamController.isIntentionalStop) {
@@ -729,7 +729,11 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         return;
       }
 
-      ffmpegArgs.push('-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100');
+      ffmpegArgs.push(
+        '-c:v', 'copy',
+        '-c:a', 'copy',
+        '-flags', 'low_delay',
+      );
 
       const attemptDestinations = selectStreamDestinationsForAttempt(destinationPlan, {
         useYoutubeBackup: youtubeBackupActive,
@@ -762,7 +766,6 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       const attemptStartedAt = Date.now();
       let childErrorHandled = false;
       let processCloseHandled = false;
-      let stderrOutput = '';
       let childSpawnError = '';
       let progressBuffer = '';
       let progressRecord = [];
@@ -773,7 +776,10 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       let lastProgressMetricsWriteAt = 0;
       let previousDroppedFrames = 0;
       let stallRecoveryStarted = false;
-      currentChild = spawn('ffmpeg', ffmpegArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+      // stdout contains only structured -progress records needed for health
+      // telemetry. stderr is intentionally ignored because -loglevel quiet
+      // suppresses FFmpeg diagnostics, avoiding a hot log-processing path.
+      currentChild = spawn('ffmpeg', ffmpegArgs, { stdio: ['ignore', 'pipe', 'ignore'] });
       const pid = currentChild.pid;
 
       currentChild.once('error', (err) => {
@@ -942,19 +948,6 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       refreshHeartbeat();
       heartbeatTimer = setInterval(refreshHeartbeat, HEARTBEAT_INTERVAL_MS);
 
-      // stderr is retained for sanitized diagnostics; all live metrics come
-      // from FFmpeg's structured -progress output on stdout.
-      currentChild.stderr?.on('data', async (chunk) => {
-        const raw = chunk.toString();
-        stderrOutput = (stderrOutput + raw).slice(-32 * 1024);
-        for (const diagnostic of extractFfmpegErrorLines(raw, { secrets: sensitiveValues })) {
-          if (recentFfmpegDiagnostics.at(-1) === diagnostic) continue;
-          recentFfmpegDiagnostics.push(diagnostic);
-          if (recentFfmpegDiagnostics.length > MAX_FFMPEG_DIAGNOSTICS) recentFfmpegDiagnostics.shift();
-          console.warn("[FFmpeg Diagnostic] Stream " + streamId + ": " + diagnostic);
-        }
-      });
-
       currentChild.once('close', async (code, signal) => {
         if (processCloseHandled) return;
         processCloseHandled = true;
@@ -962,10 +955,6 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
         if (progressWatchdogTimer) { clearInterval(progressWatchdogTimer); progressWatchdogTimer = null; }
 
-        const stderrTail = sanitizeFfmpegDiagnostic(stderrOutput, {
-          secrets: sensitiveValues,
-          maxLength: 4000,
-        });
         console.log(`[FFmpeg Close] Stream ${streamId} exited (code=${code ?? 'N/A'}, signal=${signal ?? 'NONE'})`);
 
         if (streamController.isIntentionalStop || isTerminated) {
@@ -984,8 +973,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         } else {
           // A non-intentional process exit is not a healthy live stream, even if
           // FFmpeg returns code 0 (e.g. the source ended before the loop resumed).
-          if (stderrTail) console.error(`[FFmpeg stderr] Stream ${streamId}: ${stderrTail}`);
-          const exitDetails = `FFmpeg exited with code=${code ?? 'N/A'}, signal=${signal ?? 'NONE'}${childSpawnError ? `; spawn error: ${childSpawnError}` : ''}${stderrTail ? `; stderr: ${stderrTail}` : ''}`;
+          const exitDetails = `FFmpeg exited with code=${code ?? 'N/A'}, signal=${signal ?? 'NONE'}${childSpawnError ? `; spawn error: ${childSpawnError}` : ''}`;
           await handleProcessCrash(new Error(exitDetails), code, signal, true);
         }
       });
@@ -1018,12 +1006,11 @@ async function launchFfmpegStream(job, lease, abortSignal) {
 
         // Exponential backoff: 3s * 2^(attempt - 1)
         const backoffDelay = Math.min(BASE_RECONNECT_DELAY_MS * Math.pow(2, reconnectAttempts - 1), 60000);
-        const diagnostic = recentFfmpegDiagnostics.slice(-5).join(' | ');
         const failureDetail = error?.message
           ? sanitizeFfmpegDiagnostic(error.message, { secrets: sensitiveValues, maxLength: 900 })
           : '';
         const retryMsg = sanitizeFfmpegDiagnostic(
-          `FFmpeg stream process ended (code: ${code ?? 'N/A'}, signal: ${signal ?? 'NONE'}).${failureDetail ? ` Details: ${failureDetail}` : ''} Autonomous auto-recovery attempt ${reconnectAttempts}/${MAX_RESTART_RETRIES} in ${(backoffDelay / 1000).toFixed(1)}s.${diagnostic ? ` Diagnostic: ${diagnostic}` : ''}`,
+          `FFmpeg stream process ended (code: ${code ?? 'N/A'}, signal: ${signal ?? 'NONE'}).${failureDetail ? ` Details: ${failureDetail}` : ''} Autonomous auto-recovery attempt ${reconnectAttempts}/${MAX_RESTART_RETRIES} in ${(backoffDelay / 1000).toFixed(1)}s.`,
           { secrets: sensitiveValues, maxLength: 1800 },
         );
         console.warn(`[Auto-Recovery] Stream ${streamId}: ${retryMsg}`);
@@ -1084,12 +1071,11 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           } catch (e) {}
         }
 
-        const finalDiagnostic = recentFfmpegDiagnostics.slice(-5).join(' | ');
         const failureDetail = error?.message
           ? sanitizeFfmpegDiagnostic(error.message, { secrets: sensitiveValues, maxLength: 900 })
           : '';
         const permanentFailureLog = sanitizeFfmpegDiagnostic(
-          `CRITICAL FAILURE: FFmpeg stream failed after ${MAX_RESTART_RETRIES} reconnect attempts. Last exit code: ${code ?? 'N/A'}, signal: ${signal ?? 'NONE'}.${failureDetail ? ` Details: ${failureDetail}` : ''}${finalDiagnostic ? ` Diagnostic: ${finalDiagnostic}` : ' No actionable stderr diagnostic was captured.'}`,
+          `CRITICAL FAILURE: FFmpeg stream failed after ${MAX_RESTART_RETRIES} reconnect attempts. Last exit code: ${code ?? 'N/A'}, signal: ${signal ?? 'NONE'}.${failureDetail ? ` Details: ${failureDetail}` : ''}`,
           { secrets: sensitiveValues, maxLength: 1800 },
         );
         console.error(`[Permanent Failure] Stream ${streamId}: ${permanentFailureLog}`);

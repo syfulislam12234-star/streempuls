@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inspectVideoPlanLimits, validateVideoPlanLimits } from '../planVideoLimits.js';
+import {
+  buildStrictLiveVideoEncodingArgs,
+  inspectVideoPlanLimits,
+  validateVideoPlanLimits,
+} from '../planVideoLimits.js';
 
 const plan1080 = { maxHeight: 1080, maxBitrateKbps: 6000 };
 const metadata = (overrides = {}) => ({
@@ -52,13 +56,28 @@ test('allows portrait 1080x1920 on a 1080p plan', () => {
   assert.equal(result.allowed, true);
 });
 
-test('allows Free plan 720p boundary and any larger resolution', () => {
+test('marks Free-plan sources above the 720p output bound for downscaling', () => {
   const limits = { maxHeight: 720, maxBitrateKbps: 4000 };
   const freeBitrate = { containerBitrate: 4_000_000 };
-  assert.equal(validateVideoPlanLimits(metadata({ width: 1280, height: 720, ...freeBitrate }), limits).allowed, true);
-  assert.equal(validateVideoPlanLimits(metadata({ width: 1281, height: 720, ...freeBitrate }), limits).allowed, true);
-  assert.equal(validateVideoPlanLimits(metadata({ width: 1280, height: 721, ...freeBitrate }), limits).allowed, true);
-  assert.equal(validateVideoPlanLimits(metadata({ width: 1920, height: 1080, ...freeBitrate }), limits).allowed, true);
+  assert.equal(validateVideoPlanLimits(metadata({ width: 1280, height: 720, ...freeBitrate }), limits).requiresResolutionDownscale, false);
+  assert.equal(validateVideoPlanLimits(metadata({ width: 1281, height: 720, ...freeBitrate }), limits).requiresResolutionDownscale, true);
+  assert.equal(validateVideoPlanLimits(metadata({ width: 1280, height: 721, ...freeBitrate }), limits).requiresResolutionDownscale, true);
+  assert.equal(validateVideoPlanLimits(metadata({ width: 1920, height: 1080, ...freeBitrate }), limits).requiresResolutionDownscale, true);
+});
+
+test('builds an H.264 profile capped between 5 and 6 Mbps for every live stream', () => {
+  const freeArgs = buildStrictLiveVideoEncodingArgs({ subscriptionTier: 'free' });
+  const basicArgs = buildStrictLiveVideoEncodingArgs({ subscriptionTier: 'basic' });
+  const valueAfter = (args, flag) => args[args.indexOf(flag) + 1];
+
+  assert.equal(valueAfter(freeArgs, '-c:v'), 'libx264');
+  assert.equal(valueAfter(freeArgs, '-b:v'), '5500k');
+  assert.equal(valueAfter(freeArgs, '-minrate'), '5000k');
+  assert.equal(valueAfter(freeArgs, '-maxrate'), '6000k');
+  assert.equal(valueAfter(freeArgs, '-bufsize'), '6000k');
+  assert.equal(freeArgs.includes('copy'), false);
+  assert.match(valueAfter(freeArgs, '-vf'), /min\(1280,iw\).*min\(720,ih\)/);
+  assert.equal(basicArgs.includes('-vf'), false);
 });
 
 test('fails open and warns if dimensions or total bitrate are unknown', () => {

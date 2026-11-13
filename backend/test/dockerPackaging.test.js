@@ -30,13 +30,13 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
   const workerSource = readProjectFile('backend/worker.js');
   assert.match(
     workerSource,
-    /ffmpegArgs\.push\('-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100'\)/,
-    'the isolated worker must copy video and encode audio as RTMP-compatible AAC',
+    /'-c:v', 'copy',\s*'-c:a', 'copy'/,
+    'the isolated worker must copy cached video and audio streams without live re-encoding',
   );
   assert.doesNotMatch(
     workerSource,
-    /ffmpegArgs\.push\('-c:v', 'copy', '-c:a', 'copy'\)/,
-    'the isolated worker must not pass through an incompatible source audio codec',
+    /buildStrictLiveVideoEncodingArgs\(/,
+    'the isolated worker must not enable the live H.264 encoding profile',
   );
   assertCopied(rootWorker, [
     'backend/videoPreprocessor.js',
