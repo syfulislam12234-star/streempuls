@@ -80,20 +80,36 @@ function getActivePaidPlan(user: Partial<UserProfile> | null | undefined): { tie
 }
 
 export function getSubscriptionTier(user: Partial<UserProfile> | null | undefined): SubscriptionTier {
-  return getActivePaidPlan(user)?.tier
-    || normalizeSubscriptionTier((user as any)?.plan_tier)
+  // `plan_tier` is the entitlement updated by the profile/payment workflow.
+  // Read it before any retained-plan fallback so an administrator's latest
+  // profile change wins over a stale browser/session value.
+  return normalizeSubscriptionTier((user as any)?.plan_tier)
     || normalizeSubscriptionTier(user?.subscription_tier)
+    || getActivePaidPlan(user)?.tier
     || 'free';
 }
 
 export function hasActiveSubscription(user: Partial<UserProfile> | null | undefined): boolean {
-  if (getActivePaidPlan(user)) return true;
-  const status = typeof user?.subscription_status === 'string'
-    ? user.subscription_status.trim().toLowerCase()
+  const statusValue = (user as any)?.subscription_status
+    ?? (user as any)?.status
+    ?? (user as any)?.STATUS;
+  const status = typeof statusValue === 'string'
+    ? statusValue.trim().toLowerCase()
     : '';
   const normalizedTier = getSubscriptionTier(user);
+
+  // Paid access is controlled by the current profile tier plus its active/paid
+  // state. Do not require `expires_at` or legacy paid-plan fields here: those
+  // are optional metadata and are commonly absent immediately after a manual
+  // payment approval. Expired/cancelled/blocked profiles still remain locked
+  // because their status is no longer active or paid.
+  if (PAID_SUBSCRIPTION_TIERS.includes(normalizedTier)) {
+    return ['active', 'paid'].includes(status);
+  }
+
+  // Preserve the time-limited free/starter trial behaviour.
   if (!['active', 'paid'].includes(status)) return false;
-  if (![...PAID_SUBSCRIPTION_TIERS, 'free', 'starter'].includes(normalizedTier)) return false;
+  if (!['free', 'starter'].includes(normalizedTier)) return false;
   const expiresAt = user?.expires_at ? Date.parse(user.expires_at) : NaN;
   return Number.isFinite(expiresAt) && expiresAt > Date.now();
 }
@@ -106,6 +122,8 @@ export interface UserProfile {
   plan_tier?: SubscriptionTier;
   subscription_tier: SubscriptionTier;
   subscription_status: SubscriptionStatus;
+  /** Legacy deployments may expose this as `status` rather than `subscription_status`. */
+  status?: SubscriptionStatus;
   channel_limit: number;
   video_limit: number;
   duration_days: number;
@@ -578,19 +596,21 @@ async function getCurrentSupabaseAccessToken(): Promise<string | null> {
 
 function normalizeUserProfile(user: any): UserProfile {
   const paidPlan = getActivePaidPlan(user);
-  const normalizedTier = paidPlan?.tier || getSubscriptionTier(user);
-  const normalizedStatus = paidPlan
+  const normalizedTier = getSubscriptionTier(user);
+  const statusValue = user?.subscription_status ?? user?.status ?? user?.STATUS;
+  const normalizedStatus = typeof statusValue === 'string'
+    ? statusValue.trim().toLowerCase() as SubscriptionStatus
+    : paidPlan
     ? 'active'
-    : typeof user?.subscription_status === 'string'
-    ? user.subscription_status.trim().toLowerCase() as SubscriptionStatus
     : 'unpaid';
-  const hasActivePaidPlan = paidPlan || (['active', 'paid'].includes(normalizedStatus) && normalizedTier !== 'free');
+  const hasActivePaidPlan = PAID_SUBSCRIPTION_TIERS.includes(normalizedTier)
+    && ['active', 'paid'].includes(normalizedStatus);
   return {
     ...user,
     plan_tier: normalizedTier,
     subscription_tier: normalizedTier,
     subscription_status: normalizedStatus,
-    ...(paidPlan ? { expires_at: new Date(paidPlan.expiresAt).toISOString() } : {}),
+    ...(paidPlan && !user?.expires_at ? { expires_at: new Date(paidPlan.expiresAt).toISOString() } : {}),
     ...SUBSCRIPTION_TIER_LIMITS[normalizedTier],
     ...(hasActivePaidPlan ? {
       hour_limit: null,
@@ -650,7 +670,72 @@ async function getSupabaseUserProfile(user: any): Promise<UserProfile> {
 
   // The on_auth_user_created trigger creates this row. Falling back keeps the
   // completed Supabase session usable if a deployment is briefly catching up.
-  return normalizeUserProfile({ ...fallbackProfile, ...(profile || {}) });
+  // Do not let the fallback's `free` tier mask a legacy profile that only has
+  // `subscription_tier`; a real `plan_tier` value remains authoritative.
+  const profileWithFallback = profile
+    ? {
+      ...fallbackProfile,
+      ...profile,
+      ...(!Object.prototype.hasOwnProperty.call(profile, 'plan_tier') ? { plan_tier: undefined } : {}),
+    }
+    : fallbackProfile;
+  return normalizeUserProfile(profileWithFallback);
+}
+
+/**
+ * Loads the profile row on every call. The Supabase session identifies the
+ * user, but it is never used as the source of subscription entitlements.
+ */
+async function getCurrentUserProfileFromSession(): Promise<UserProfile | null> {
+  try {
+    const { data, error } = await getSupabaseSessionClient().auth.getSession();
+    if (error) throw error;
+    if (!data.session?.user) return null;
+
+    saveSupabaseSession(data.session, data.session.user);
+    return await getSupabaseUserProfile(data.session.user);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Re-fetch the database profile after a Supabase Realtime profile event. The
+ * event payload is deliberately not treated as the entitlement source, so the
+ * account guard always evaluates the current profile row.
+ */
+export function subscribeToCurrentUserProfile(
+  userId: string,
+  onProfileChange: (profile: UserProfile) => void,
+): () => void {
+  if (!userId) return () => {};
+
+  try {
+    const client = getSupabaseSessionClient();
+    let isSubscribed = true;
+    const refreshProfile = () => {
+      void getCurrentUserProfileFromSession().then((profile) => {
+        if (isSubscribed && profile?.id === userId) onProfileChange(profile);
+      });
+    };
+    const channel = client
+      .channel(`current_profile:${userId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'profiles', filter: `id=eq.${userId}` },
+        refreshProfile,
+      )
+      .subscribe();
+
+    return () => {
+      isSubscribed = false;
+      void client.removeChannel(channel);
+    };
+  } catch {
+    // The layout also refreshes on foreground events and polls while locked.
+    // This keeps profile changes recoverable if Realtime is not enabled yet.
+    return () => {};
+  }
 }
 
 function resolveApiUrl(input: RequestInfo | URL): RequestInfo | URL {
@@ -1530,15 +1615,7 @@ export const apiClient = {
 
   // 16. Get current authenticated user profile
   async getCurrentUser(_userId?: string): Promise<UserProfile | null> {
-    try {
-      const { data, error } = await getSupabaseSessionClient().auth.getSession();
-      if (error) throw error;
-      if (!data.session?.user) return null;
-
-      saveSupabaseSession(data.session, data.session.user);
-      return await getSupabaseUserProfile(data.session.user);
-    } catch (e) {}
-    return null;
+    return getCurrentUserProfileFromSession();
   },
 
   // 17. Select Plan / Activate Free Trial

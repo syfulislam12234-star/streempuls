@@ -14,7 +14,7 @@ import { LegalTermsModal } from './components/LegalTermsModal';
 import { TutorialsModal } from './components/TutorialsModal';
 import { GmailManagerModal } from './components/GmailManagerModal';
 import { UserReferralPortal } from './components/UserReferralPortal';
-import { apiClient, hasActiveSubscription, UserProfile } from './services/apiClient';
+import { apiClient, hasActiveSubscription, subscribeToCurrentUserProfile, UserProfile } from './services/apiClient';
 import { Loader2, X, CreditCard, Volume2, Youtube, Facebook, Send, MessageCircle } from 'lucide-react';
 import { RealtimeSyncProvider, useRealtimeSync } from './context/RealtimeSyncContext';
 
@@ -149,20 +149,44 @@ function MainApp() {
     refreshUser();
   }, [refreshUser]);
 
+  // Keep the account guard bound to the current `profiles` row instead of the
+  // auth token's user metadata. A payment approval updates the layout as soon
+  // as Supabase emits the profile event; a short locked-state poll is retained
+  // for projects where Realtime has not yet been enabled for `profiles`.
   useEffect(() => {
-    const refreshLatestUser = async () => {
-      if (document.visibilityState !== 'visible') return;
-      const latestUser = await apiClient.getCurrentUser();
-      if (latestUser) setCurrentUser(latestUser);
-    };
+    if (!currentUser?.id) return;
 
-    window.addEventListener('focus', refreshLatestUser);
-    document.addEventListener('visibilitychange', refreshLatestUser);
-    return () => {
-      window.removeEventListener('focus', refreshLatestUser);
-      document.removeEventListener('visibilitychange', refreshLatestUser);
+    let isMounted = true;
+    const refreshLatestUser = async () => {
+      const latestUser = await apiClient.getCurrentUser();
+      if (isMounted && latestUser?.id === currentUser.id) setCurrentUser(latestUser);
     };
-  }, []);
+    const onForeground = () => {
+      if (document.visibilityState === 'visible') void refreshLatestUser();
+    };
+    const unsubscribe = subscribeToCurrentUserProfile(currentUser.id, (latestUser) => {
+      if (isMounted) setCurrentUser(latestUser);
+    });
+    const lockedProfilePoll = hasActiveSubscription(currentUser)
+      ? undefined
+      : window.setInterval(() => void refreshLatestUser(), 5000);
+
+    window.addEventListener('focus', onForeground);
+    document.addEventListener('visibilitychange', onForeground);
+    return () => {
+      isMounted = false;
+      unsubscribe();
+      if (lockedProfilePoll) window.clearInterval(lockedProfilePoll);
+      window.removeEventListener('focus', onForeground);
+      document.removeEventListener('visibilitychange', onForeground);
+    };
+  }, [
+    currentUser?.id,
+    currentUser?.plan_tier,
+    currentUser?.subscription_tier,
+    currentUser?.subscription_status,
+    currentUser?.status,
+  ]);
 
   // 2. Sync live streams count from real backend
   useEffect(() => {
@@ -197,8 +221,8 @@ function MainApp() {
     return () => clearInterval(interval);
   }, [currentUser?.id]);
 
-  // Post-Login Plan Guard check:
-  // Requires user.subscription_status === 'active' to access RTMP streaming studio
+  // Post-login account guard: paid tiers unlock when the current profile is
+  // active or paid; free/starter access remains constrained by its trial expiry.
   const isPlanActive = hasActiveSubscription(currentUser);
 
   // Logout handler
