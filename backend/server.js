@@ -2034,13 +2034,18 @@ app.post('/api/streams', async (req, res) => {
       title: payload.title || resolvedVideo.title || titleFromVideoUrl(resolvedVideo.videoUrl),
     };
 
-    const { channelLimit: fallbackChannelLimit, destinationLimit } = getStreamLimits(user);
+    const { channelLimit, destinationLimit } = getStreamLimits(user);
     const streams = readStreams();
-    let channelLimit = fallbackChannelLimit;
 
+    // The plan catalog is the authoritative source of the stream channel
+    // entitlement. getStreamLimits resolves the user's effective subscription
+    // tier (Free = strict 1 channel; Paid = plan's channel_limit) and honors
+    // active paid-plan locks and expiry, so an expired/unpaid paid plan falls
+    // back to the Free 1-channel limit. Supabase is consulted only for the
+    // running count of the user's saved streams; its cached profile
+    // channel_limit column no longer overrides the plan entitlement.
     if (SUPABASE_ADMIN_CONFIGURED) {
       const usage = await getSupabaseStreamChannelUsage(supabase, userId);
-      channelLimit = usage.channelLimit;
       if (usage.configuredCount >= channelLimit) {
         return res.status(403).json({
           success: false,
