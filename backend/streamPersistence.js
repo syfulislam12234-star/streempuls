@@ -94,6 +94,28 @@ function databaseFailure(error, code, fallbackMessage, queryContext = null) {
     });
   } else if (databaseCode === '42501') {
     message = 'Supabase denied stream persistence. Configure the backend with the service-role key and do not FORCE RLS on worker tables.';
+  } else if (databaseCode === 'P0001') {
+    // PL/pgSQL exception raised by a Postgres trigger/function (e.g. a
+    // CHECK constraint or custom validation RAISE). Log the exact error so the
+    // failing column or constraint is visible in server diagnostics.
+    console.error('[Supabase PL/pgSQL Exception P0001]', {
+      message: error?.message,
+      details: error?.details,
+      hint: error?.hint,
+      code: error?.code,
+      table: queryContext?.table || null,
+      operation: queryContext?.operation || null,
+      attemptedQuery: queryContext ? describePostgrestQuery(queryContext).attemptedQuery : null,
+    });
+    message = `Postgres rejected the stream persistence: ${error?.message || fallbackMessage}`;
+    if (error?.details) message += ` Details: ${error.details}.`;
+    if (error?.hint) message += ` Hint: ${error.hint}.`;
+    diagnostics = {
+      ...(queryContext ? describePostgrestQuery(queryContext) : { checkedColumns: [], attemptedQuery: null }),
+      pgMessage: error?.message || null,
+      pgDetails: error?.details || null,
+      pgHint: error?.hint || null,
+    };
   }
   return new StreamPersistenceError(code, message, databaseCode, diagnostics);
 }
