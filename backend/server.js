@@ -2033,15 +2033,12 @@ app.post('/api/streams', async (req, res, next) => {
       title: payload.title || resolvedVideo.title || titleFromVideoUrl(resolvedVideo.videoUrl),
     };
 
-    const { channelLimit, destinationLimit } = getStreamLimits(user);
+    const { destinationLimit } = getStreamLimits(user);
     const streams = readStreams();
-    const userStreams = streams.filter((stream) => stream.user_id === userId);
-    if (userStreams.length >= channelLimit) {
-      return res.status(403).json({
-        success: false,
-        error: `Your plan allows up to ${channelLimit} stream channel(s).`,
-      });
-    }
+    // Saved stream definitions are not running streams. Concurrent-stream
+    // limits are enforced by POST /api/streams/:id/start against the
+    // authoritative streams table, which only counts fresh active statuses.
+    // This lets a user create the next stream after a previous one is idle.
     if (payload.destinations.length > destinationLimit) {
       return res.status(403).json({
         success: false,

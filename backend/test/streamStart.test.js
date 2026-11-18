@@ -262,10 +262,10 @@ test('preserves fresh active streams of other users', async () => {
   assert.equal(other.worker_node_id, 'other-token');
 });
 
-test('enforces Free plan max 1 active stream - rejects when limit reached', async () => {
+test('enforces Free plan max 1 active stream - rejects when an active stream is running', async () => {
   const now = Date.now();
   const database = new FakeDatabase([
-    { id: 'existing-active', user_id: 'owner', status: 'live', worker_node_id: 'token-a', last_heartbeat: new Date(now - 1_000).toISOString() },
+    { id: 'existing-active', user_id: 'owner', status: 'active', worker_node_id: 'token-a', last_heartbeat: new Date(now - 1_000).toISOString() },
     { id: 'target', user_id: 'owner', status: 'idle', video_url: '/uploads/clip.mp4', stream_key: 'key-value', last_heartbeat: null },
   ]);
 
@@ -283,10 +283,11 @@ test('enforces Free plan max 1 active stream - rejects when limit reached', asyn
   assert.equal(queue.addCount, 0);
 });
 
-test('allows start when under plan limit (Free plan, no other active streams)', async () => {
+test('allows start when other streams are idle or stopped', async () => {
   const now = Date.now();
   const database = new FakeDatabase([
-    { id: 'idle-other', user_id: 'owner', status: 'idle', last_heartbeat: null },
+    { id: 'idle-other', user_id: 'owner', status: 'idle', last_heartbeat: new Date(now - 1_000).toISOString() },
+    { id: 'stopped-other', user_id: 'owner', status: 'stopped', last_heartbeat: new Date(now - 1_000).toISOString() },
     { id: 'target', user_id: 'owner', status: 'idle', video_url: '/uploads/clip.mp4', stream_key: 'key-value', last_heartbeat: null },
   ]);
 
