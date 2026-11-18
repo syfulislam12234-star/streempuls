@@ -58,6 +58,12 @@ function describePostgrestQuery({ table, operation, columns = [], filters = [] }
       attemptedQuery: `INSERT INTO public.${table} (${checkedColumns.join(', ')}) VALUES (<redacted>);`,
     };
   }
+  if (operation === 'upsert') {
+    return {
+      checkedColumns,
+      attemptedQuery: `UPSERT INTO public.${table} (${checkedColumns.join(', ')}) VALUES (<redacted>);`,
+    };
+  }
   if (operation === 'update') {
     return {
       checkedColumns,
@@ -413,6 +419,20 @@ export async function ensureStreamRecord(database, stream, owner) {
   const profile = await ensureProfileRecord(database, owner);
   const profileId = profile.id;
   const databaseStream = { ...stream, user_id: profileId };
+
+  // The streams table enforces NOT NULL on the owner, source, and stream key.
+  // Validate up front so a missing required field is reported clearly instead of
+  // surfacing as a cryptic database constraint violation.
+  for (const field of ['user_id', 'video_url', 'stream_key']) {
+    const value = databaseStream[field];
+    if (typeof value !== 'string' || !value.trim()) {
+      throw new StreamPersistenceError(
+        'MISSING_REQUIRED_FIELD',
+        `The stream record is missing a required ${field} value; the stream was not persisted.`,
+      );
+    }
+  }
+
   const { data: existing, error: lookupError } = await database
     .from('streams')
     .select('id,user_id,video_url,stream_key,rtmp_server_url,status,last_heartbeat')
@@ -449,7 +469,7 @@ export async function ensureStreamRecord(database, stream, owner) {
   }
 
   const insertPayload = buildStreamInsertPayload(databaseStream);
-  const { error: insertError } = await database.from('streams').insert(insertPayload);
+  const { error: insertError } = await database.from('streams').upsert(insertPayload);
   let inserted = !insertError;
   if (insertError) {
     const { data: concurrent, error: confirmError } = await database
@@ -459,7 +479,7 @@ export async function ensureStreamRecord(database, stream, owner) {
         throw databaseFailure(insertError, 'PROFILE_NOT_FOUND', 'The stream owner profile is missing from Supabase; the stream was not queued.');
       }
       throw databaseFailure(insertError || confirmError, 'STREAM_INSERT_FAILED', 'Could not persist the stream record in Supabase.', {
-        table: 'streams', operation: 'insert',
+        table: 'streams', operation: 'upsert',
         columns: Object.keys(insertPayload),
       });
     }

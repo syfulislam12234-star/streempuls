@@ -2113,6 +2113,20 @@ app.post('/api/streams', async (req, res) => {
       updated_at: now,
     };
 
+    // Fail fast with a clear 400 when a client-supplied or resolved required
+    // field is missing, instead of letting the database reject the row later.
+    const missingRequired = [];
+    for (const field of ['user_id', 'video_url', 'stream_key']) {
+      if (!stream[field]) missingRequired.push(field);
+    }
+    if (missingRequired.length > 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_REQUIRED_STREAM_FIELD',
+        error: `Missing required stream field(s): ${missingRequired.join(', ')}.`,
+      });
+    }
+
     if (SUPABASE_ADMIN_CONFIGURED) {
       // `supabase` is the server-only service-role client from supabase.js.
       // Persist before changing the local catalog so a failed database insert
@@ -2135,16 +2149,19 @@ app.post('/api/streams', async (req, res) => {
       });
     }
     if (error instanceof StreamPersistenceError) {
+      // Return the specific, sanitized persistence error (e.g. missing owner
+      // profile, missing Supabase column, destination failure) with its code so
+      // clients can act on it instead of seeing a generic failure.
       return res.status(503).json({
         success: false,
-        code: 'STREAM_PERSISTENCE_FAILED',
-        error: 'Unable to create the stream right now. Please try again later.',
+        code: error.code,
+        error: error.message,
       });
     }
     return res.status(500).json({
       success: false,
       code: 'STREAM_CREATE_FAILED',
-      error: 'Unable to create the stream right now. Please try again later.',
+      error: error.message || 'Unable to create the stream right now. Please try again later.',
     });
   }
 });

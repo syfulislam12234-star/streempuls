@@ -135,6 +135,38 @@ class FakeInsert {
   then(resolve, reject) { return this.execute().then(resolve, reject); }
 }
 
+// Upsert semantics: update an existing row matched by `id`, otherwise insert.
+// Mirrors the real Supabase client so the concurrent-writer path can be exercised.
+class FakeUpsert {
+  constructor(db, table, payload) {
+    this.db = db;
+    this.table = table;
+    this.payload = payload;
+  }
+  async execute() {
+    if (this.table === 'streams') {
+      if (this.db.insertError) return { data: null, error: this.db.insertError };
+      if (this.db.concurrentStreamInsert) {
+        // Simulate another writer winning the insert race: the row now exists
+        // and our upsert reports a unique-violation so the confirm-retry path runs.
+        const existing = this.db.streams.find((row) => row.id === this.payload.id);
+        if (!existing) this.db.streams.push({ ...this.payload });
+        return { data: null, error: { code: '23505' } };
+      }
+      const existing = this.db.streams.find((row) => row.id === this.payload.id);
+      if (existing) {
+        Object.assign(existing, this.payload);
+      } else {
+        this.db.streams.push({ ...this.payload });
+      }
+      return { data: null, error: null };
+    }
+    const insert = new FakeInsert(this.db, this.table, this.payload);
+    return insert.execute();
+  }
+  then(resolve, reject) { return this.execute().then(resolve, reject); }
+}
+
 class FakeDatabase {
   constructor() {
     this.streams = [];
@@ -172,6 +204,7 @@ class FakeDatabase {
         return query;
       },
       insert: (payload) => new FakeInsert(this, table, payload),
+      upsert: (payload) => new FakeUpsert(this, table, payload),
       update: (payload) => new FakeQuery(this, table).update(payload),
       delete: () => new FakeQuery(this, table).delete(),
     };
@@ -298,10 +331,10 @@ test('missing stream column errors report the exact column and redacted attempte
 
     assert.equal(error.missingColumn, 'normalized_object_key');
     assert.ok(error.checkedColumns.includes('normalized_object_key'));
-    assert.match(error.attemptedQuery, /^INSERT INTO public\.streams \(/);
+    assert.match(error.attemptedQuery, /^UPSERT INTO public\.streams \(/);
     assert.match(error.attemptedQuery, /normalized_object_key/);
     assert.match(error.message, /Missing column: normalized_object_key/);
-    assert.match(error.message, /Attempted query: INSERT INTO public\.streams/);
+    assert.match(error.message, /Attempted query: UPSERT INTO public\.streams/);
     assert.doesNotMatch(error.attemptedQuery, /private-test-key|creator@example/);
     assert.equal(errors[0][0], '[Supabase Schema Error]');
     assert.equal(errors[0][1].missingColumn, 'normalized_object_key');
