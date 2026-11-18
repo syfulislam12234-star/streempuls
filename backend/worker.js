@@ -388,6 +388,16 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           return false;
         }
 
+        // The API marks a requested stop as `stopping` until a worker confirms
+        // it. Publish that confirmation even when the child-close callback
+        // raced ahead, so the dashboard can safely re-enable sync/edit actions.
+        await publishTelemetry({
+          streamId,
+          status: 'idle',
+          health_status: 'warning',
+          timestamp: new Date().toISOString(),
+        });
+
         console.log("[Process Tracker] Stream " + streamId + " cleanly stopped ( " + reason + " ). Active: " + activeStreams.size + " / " + MAX_CONCURRENT_STREAMS);
         if (leaseLostError) reject(new Error('Distributed stream lock was lost; FFmpeg was stopped.'));
         else resolve(true);

@@ -6,12 +6,13 @@ test('counts only fresh active streams for the owning user', () => {
   const now = Date.now();
   const streams = [
     { id: 'fresh', user_id: 'owner', status: 'live', last_heartbeat: new Date(now - 1_000).toISOString() },
+    { id: 'legacy-active', user_id: 'owner', status: 'active', last_heartbeat: new Date(now - 1_000).toISOString() },
     { id: 'stale', user_id: 'owner', status: 'live', last_heartbeat: new Date(now - 31_000).toISOString() },
     { id: 'idle', user_id: 'owner', status: 'idle', last_heartbeat: null },
     { id: 'other', user_id: 'other', status: 'live', last_heartbeat: new Date(now - 1_000).toISOString() },
   ];
 
-  assert.equal(countActiveStreams(streams, 'owner', now), 1);
+  assert.equal(countActiveStreams(streams, 'owner', now), 2);
 });
 
 test('reclaims stale and missing-heartbeat records but preserves fresh ones', () => {

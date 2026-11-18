@@ -11,7 +11,11 @@ import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from
 import bcrypt from 'bcryptjs';
 import { getR2Configuration } from './r2Config.js';
 import { validateStreamConfiguration } from './streamDestinations.js';
-import { ensureStreamRecord, StreamPersistenceError } from './streamPersistence.js';
+import {
+  ensureStreamRecord,
+  getRunningStreamSynchronizationState,
+  StreamPersistenceError,
+} from './streamPersistence.js';
 import { createStreamAuthMiddleware, getAccessibleStreams, getAuthorizedStream, isStreamAdmin, upsertUserToSupabase } from './streamAccess.js';
 import { enqueueStreamStart } from './streamStart.js';
 import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
@@ -316,6 +320,19 @@ function readStreams() {
 
 function writeStreams(streams) {
   writeJsonFile(STREAMS_FILE, streams);
+}
+
+const STREAM_STOP_REQUIRED_STATUSES = new Set(['queued', 'starting', 'active', 'live', 'reconnecting', 'stopping']);
+
+function streamStopRequiredResponse(res, status, lastHeartbeat = null) {
+  return res.status(409).json({
+    success: false,
+    code: 'STREAM_STOP_REQUIRED',
+    requiresStop: true,
+    streamStatus: status,
+    ...(lastHeartbeat ? { lastHeartbeat } : {}),
+    error: 'This stream is still running. Stop it and wait until its status is Ready before synchronizing or changing its configuration.',
+  });
 }
 
 function firstNonEmptyString(...values) {
@@ -2084,6 +2101,22 @@ app.put('/api/streams/:id', async (req, res, next) => {
     const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
 
+    // Do not let an edit race an active worker. The database check covers the
+    // stop-request window where the local catalog has not yet received the
+    // worker's confirmed idle event.
+    const localStatus = String(streams[index].status || '').toLowerCase();
+    if (STREAM_STOP_REQUIRED_STATUSES.has(localStatus)) {
+      return streamStopRequiredResponse(res, localStatus);
+    }
+    if (SUPABASE_ADMIN_CONFIGURED) {
+      const running = await getRunningStreamSynchronizationState(
+        supabase,
+        streams[index].id,
+        streams[index].user_id,
+      );
+      if (running) return streamStopRequiredResponse(res, running.status, running.lastHeartbeat);
+    }
+
     const patch = normalizeStreamPayload({ ...streams[index], ...req.body });
     if (req.body?.streamKey !== undefined || req.body?.stream_key !== undefined
       || req.body?.rtmpServerUrl !== undefined || req.body?.rtmp_server_url !== undefined
@@ -2130,12 +2163,24 @@ app.put('/api/streams/:id', async (req, res, next) => {
   }
 });
 
-app.delete('/api/streams/:id', (req, res, next) => {
+app.delete('/api/streams/:id', async (req, res, next) => {
   try {
     const streams = readStreams();
     const authorized = getAuthorizedStream(req.streamUser, streams, req.params.id);
     const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
+    const localStatus = String(streams[index].status || '').toLowerCase();
+    if (STREAM_STOP_REQUIRED_STATUSES.has(localStatus)) {
+      return streamStopRequiredResponse(res, localStatus);
+    }
+    if (SUPABASE_ADMIN_CONFIGURED) {
+      const running = await getRunningStreamSynchronizationState(
+        supabase,
+        streams[index].id,
+        streams[index].user_id,
+      );
+      if (running) return streamStopRequiredResponse(res, running.status, running.lastHeartbeat);
+    }
     streams.splice(index, 1);
     writeStreams(streams);
     return res.status(200).json({ success: true, message: 'Stream deleted' });
@@ -2271,13 +2316,19 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
             : 'Unable to ensure the worker stream record in Supabase.');
           error.status = code === 'PROFILE_NOT_FOUND' || code === 'STREAM_OWNER_REQUIRED'
             || code === 'PROFILE_IDENTITY_REQUIRED' || code === 'SUPABASE_AUTH_USER_REQUIRED'
+            || code === 'STREAM_ALREADY_ACTIVE'
             ? 409
             : 503;
-          error.code = code;
+          // The persistence layer keeps STREAM_ALREADY_ACTIVE for backwards
+          // compatibility; expose an actionable HTTP code to clients.
+          error.code = code === 'STREAM_ALREADY_ACTIVE' ? 'STREAM_STOP_REQUIRED' : code;
           if (cause instanceof StreamPersistenceError) {
             error.missingColumn = cause.missingColumn;
             error.checkedColumns = cause.checkedColumns;
             error.attemptedQuery = cause.attemptedQuery;
+            error.streamStatus = cause.streamStatus;
+            error.lastHeartbeat = cause.lastHeartbeat;
+            error.requiresStop = cause.requiresStop;
           }
           throw error;
         }
@@ -2345,17 +2396,18 @@ app.post('/api/streams/:id/stop', async (req, res, next) => {
     await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId: req.params.id }));
     streams[index] = {
       ...streams[index],
-      status: 'idle',
-      ffmpeg_pid: null,
-      current_bitrate_kbps: 0,
-      fps: 0,
-      cpu_usage_pct: 0,
-      mem_usage_mb: 0,
-      last_stopped_at: new Date().toISOString(),
+      // The worker owns the process and confirms the final idle state. Keeping
+      // this transitional value prevents a start/sync request from racing the
+      // still-running FFmpeg process.
+      status: 'stopping',
       updated_at: new Date().toISOString(),
     };
     writeStreams(streams);
-    return res.status(200).json({ success: true, status: 'idle', message: 'Stream stop requested.' });
+    return res.status(202).json({
+      success: true,
+      status: 'stopping',
+      message: 'Stream stop requested. Waiting for the worker to confirm that it is fully stopped.',
+    });
   } catch (error) {
     return next(error);
   }
@@ -2482,6 +2534,9 @@ app.use((error, req, res, next) => {
       ...(typeof error.missingColumn === 'string' ? { missingColumn: error.missingColumn } : {}),
       ...(Array.isArray(error.checkedColumns) ? { checkedColumns: error.checkedColumns } : {}),
       ...(typeof error.attemptedQuery === 'string' ? { attemptedQuery: error.attemptedQuery } : {}),
+      ...(typeof error.streamStatus === 'string' ? { streamStatus: error.streamStatus } : {}),
+      ...(typeof error.lastHeartbeat === 'string' ? { lastHeartbeat: error.lastHeartbeat } : {}),
+      ...(error.requiresStop === true ? { requiresStop: true } : {}),
     });
   }
   return next(error);

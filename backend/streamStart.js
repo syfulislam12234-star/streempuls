@@ -25,7 +25,7 @@ function writeJsonFile(filePath, value) {
 
 const START_REQUEST_LOCK_TTL_MS = 30_000;
 const STALE_START_TIMEOUT_MS = 30_000 // 30 seconds - same as lock TTL, can be configured separately
-const ACTIVE_STREAM_STATUSES = new Set(['queued', 'starting', 'live', 'reconnecting', 'stopping']);
+const ACTIVE_STREAM_STATUSES = new Set(['queued', 'starting', 'active', 'live', 'reconnecting', 'stopping']);
 const ACTIVE_JOB_STATES = new Set(['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized']);
 const TERMINAL_JOB_STATES = new Set(['completed', 'failed']);
 
@@ -131,7 +131,7 @@ if (stream && stream.status === 'starting') {
         .select('id,last_heartbeat')
         .eq('user_id', userId)
         .neq('id', streamId)
-        .in('status', ['queued', 'starting', 'live', 'reconnecting']);
+        .in('status', ['queued', 'starting', 'active', 'live', 'reconnecting', 'stopping']);
       if (activeError) throw activeError;
 
       const now = Date.now();

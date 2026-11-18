@@ -5,6 +5,7 @@ import { enqueueStreamStart } from '../streamStart.js';
 import {
   buildStreamInsertPayload,
   ensureStreamRecord,
+  getRunningStreamSynchronizationState,
   StreamPersistenceError,
 } from '../streamPersistence.js';
 
@@ -519,6 +520,46 @@ test('does not synchronize a stream with a recent active heartbeat', async () =>
   await assertRejectsWithCode(ensureStreamRecord(database, stream, sampleOwner(stream)), 'STREAM_ALREADY_ACTIVE');
   assert.equal(database.streams[0].video_url, sampleStream().video_url);
   assert.equal(database.streams[0].status, 'live');
+});
+
+test('treats legacy active and stop-in-progress statuses as running during synchronization', async () => {
+  for (const status of ['active', 'stopping']) {
+    const database = new FakeDatabase();
+    const stream = sampleStream({ video_url: `https://storage.example/${status}-replacement.mp4`, destinations: [] });
+    database.profiles.push({ id: stream.user_id, email: 'creator@example.test' });
+    database.streams.push({
+      ...buildStreamInsertPayload(sampleStream({ destinations: [] })),
+      status,
+      last_heartbeat: new Date().toISOString(),
+    });
+
+    const error = await assertRejectsWithCode(
+      ensureStreamRecord(database, stream, sampleOwner(stream)),
+      'STREAM_ALREADY_ACTIVE',
+    );
+    assert.equal(error.requiresStop, true);
+    assert.equal(error.streamStatus, status);
+    assert.match(error.message, /stop it and wait.*Ready/i);
+    assert.equal(database.streams[0].video_url, sampleStream().video_url);
+  }
+});
+
+test('reports a fresh remote worker during the local stop-confirmation window', async () => {
+  const database = new FakeDatabase();
+  const stream = sampleStream({ destinations: [] });
+  database.streams.push({
+    ...buildStreamInsertPayload(stream),
+    status: 'live',
+    last_heartbeat: new Date().toISOString(),
+  });
+
+  assert.deepEqual(
+    await getRunningStreamSynchronizationState(database, stream.id, stream.user_id),
+    { status: 'live', lastHeartbeat: database.streams[0].last_heartbeat },
+  );
+
+  database.streams[0].last_heartbeat = new Date(Date.now() - 31_000).toISOString();
+  assert.equal(await getRunningStreamSynchronizationState(database, stream.id, stream.user_id), null);
 });
 
 test('confirms a concurrent parent insert and then verifies relational destinations', async () => {

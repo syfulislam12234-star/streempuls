@@ -45,7 +45,7 @@ export async function reconcileStaleStreamRecords(database, {
     .from('streams')
     .select('id,user_id,status,worker_node_id,last_heartbeat')
     .eq('user_id', userId)
-    .in('status', ['queued', 'starting', 'live', 'reconnecting']);
+    .in('status', ['queued', 'starting', 'active', 'live', 'reconnecting', 'stopping']);
   if (lookupError) throw lookupError;
 
   let cleared = 0;

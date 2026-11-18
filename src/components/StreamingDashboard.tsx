@@ -146,7 +146,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       const data = await apiClient.getStreams();
       if (Array.isArray(data)) {
         setStreams(data);
-        const liveCount = data.filter((s) => s.status === 'live').length;
+        const liveCount = data.filter((s) => ['active', 'live', 'reconnecting'].includes(s.status)).length;
         if (onActiveStreamsChange) {
           onActiveStreamsChange(liveCount);
         }
@@ -224,8 +224,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
     }
   };
 
-  const liveStreams = streams.filter((s) => s.status === 'live');
-  const readyStreams = streams.filter((s) => s.status !== 'live');
+  const liveStreams = streams.filter((s) => ['active', 'live', 'reconnecting'].includes(s.status));
+  const readyStreams = streams.filter((s) => !['active', 'live', 'reconnecting'].includes(s.status));
 
   const renderDashboard = () => (
     <div className="space-y-8">
@@ -508,7 +508,9 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
           /* ==================================================================== */
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {streams.map((stream) => {
-              const isLive = stream.status === 'live';
+              const isLive = ['active', 'live', 'reconnecting'].includes(stream.status);
+              const isTransitioning = ['queued', 'starting', 'stopping'].includes(stream.status);
+              const isConfigurationLocked = isLive || isTransitioning;
               const platformInfo = getPlatformLabel(stream.rtmp_server_url);
               const customThumb = stream.thumbnail_url?.trim() || null;
               const friendlyThumb = customThumb || getFriendlyThumbnail(stream.video_url);
@@ -599,7 +601,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                             isLive ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400'
                           }`}
                         />
-                        <span>{isLive ? 'Live' : stream.status === 'idle' ? 'Ready' : 'Stopped'}</span>
+                        <span>{isLive ? 'Live' : stream.status === 'idle' ? 'Ready' : isTransitioning ? stream.status : 'Stopped'}</span>
                       </div>
                     </div>
 
@@ -791,6 +793,14 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                             </>
                           )}
                         </button>
+                      ) : isTransitioning ? (
+                        <button
+                          disabled
+                          className="w-full flex items-center justify-center space-x-2 py-3 rounded-2xl bg-slate-700/70 text-slate-300 font-bold text-sm cursor-not-allowed"
+                        >
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>{stream.status === 'stopping' ? 'Stopping stream safely...' : 'Stream status is being confirmed...'}</span>
+                        </button>
                       ) : (
                         <button
                           onClick={() => handleStartLive(stream)}
@@ -819,7 +829,9 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                             setEditingStream(stream);
                             setIsCreateModalOpen(true);
                           }}
-                          className="flex items-center justify-center space-x-1.5 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-md cursor-pointer"
+                          disabled={isConfigurationLocked}
+                          title={isConfigurationLocked ? 'Stop the stream and wait until it is Ready before editing.' : 'Edit stream'}
+                          className="flex items-center justify-center space-x-1.5 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-slate-200 text-xs font-semibold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-md cursor-pointer"
                         >
                           <Pencil className="w-3.5 h-3.5 text-slate-400" />
                           <span>Edit</span>
@@ -843,7 +855,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                         {deleteConfirmId === stream.id ? (
                           <button
                             onClick={() => handleDeleteStream(stream.id)}
-                            className="flex items-center justify-center space-x-1 py-2 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-lg hover:shadow-red-500/25 cursor-pointer"
+                            disabled={isConfigurationLocked}
+                            className="flex items-center justify-center space-x-1 py-2 px-3 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-lg hover:shadow-red-500/25 cursor-pointer"
                             title="Confirm delete"
                           >
                             <span>Confirm</span>
@@ -851,8 +864,9 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                         ) : (
                           <button
                             onClick={() => setDeleteConfirmId(stream.id)}
-                            className="flex items-center justify-center space-x-1.5 py-2 px-3 rounded-xl bg-slate-800 hover:bg-red-950/60 hover:text-red-300 text-slate-400 text-xs font-semibold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-md cursor-pointer"
-                            title="Delete this stream"
+                            disabled={isConfigurationLocked}
+                            className="flex items-center justify-center space-x-1.5 py-2 px-3 rounded-xl bg-slate-800 hover:bg-red-950/60 hover:text-red-300 disabled:opacity-50 disabled:cursor-not-allowed text-slate-400 text-xs font-semibold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-md cursor-pointer"
+                            title={isConfigurationLocked ? 'Stop the stream and wait until it is Ready before deleting.' : 'Delete this stream'}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Delete</span>

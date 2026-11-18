@@ -6,6 +6,10 @@ const STREAM_COLUMNS = [
   'normalized', 'normalization_status', 'normalized_object_key', 'normalization_error',
 ];
 const DESTINATION_PLATFORMS = new Set(['youtube', 'twitch', 'kick', 'custom']);
+// A stream record must not be changed while a worker may still be using its
+// source or destination configuration. `active` is retained for compatibility
+// with older deployments that used it instead of `live`.
+const RUNNING_STREAM_STATUSES = new Set(['queued', 'starting', 'active', 'live', 'reconnecting', 'stopping']);
 
 export class StreamPersistenceError extends Error {
   constructor(code, message, databaseCode = null, diagnostics = null) {
@@ -16,6 +20,9 @@ export class StreamPersistenceError extends Error {
     this.missingColumn = diagnostics?.missingColumn || null;
     this.attemptedQuery = diagnostics?.attemptedQuery || null;
     this.checkedColumns = diagnostics?.checkedColumns || [];
+    this.streamStatus = diagnostics?.streamStatus || null;
+    this.lastHeartbeat = diagnostics?.lastHeartbeat || null;
+    this.requiresStop = diagnostics?.requiresStop === true;
   }
 }
 
@@ -206,12 +213,58 @@ async function persistDestinations(database, destinations, streamId) {
   return false;
 }
 
-function isFreshlyActive(row, now = Date.now()) {
+export function isFreshlyActive(row, now = Date.now()) {
   const status = String(row?.status || '').toLowerCase();
   const heartbeat = typeof row?.last_heartbeat === 'string' ? Date.parse(row.last_heartbeat) : NaN;
-  return ['queued', 'starting', 'live', 'reconnecting'].includes(status)
+  return RUNNING_STREAM_STATUSES.has(status)
     && Number.isFinite(heartbeat)
     && heartbeat >= now - 30_000;
+}
+
+function activeStreamSyncError(row) {
+  const status = String(row?.status || 'active').toLowerCase();
+  return new StreamPersistenceError(
+    'STREAM_ALREADY_ACTIVE',
+    'This stream is still running. Stop it and wait until its status is Ready before synchronizing or changing its configuration.',
+    null,
+    {
+      streamStatus: status,
+      lastHeartbeat: typeof row?.last_heartbeat === 'string' ? row.last_heartbeat : null,
+      requiresStop: true,
+    },
+  );
+}
+
+/**
+ * Check the worker-owned record before changing the local stream definition.
+ * This detects the short period after a stop request where the local catalog
+ * may say idle but the worker is still publishing a fresh Supabase heartbeat.
+ */
+export async function getRunningStreamSynchronizationState(database, streamId, profileId) {
+  if (!database?.from || typeof streamId !== 'string' || !streamId
+    || typeof profileId !== 'string' || !profileId) {
+    return null;
+  }
+
+  const { data: stream, error } = await database
+    .from('streams')
+    .select('id,user_id,status,last_heartbeat')
+    .eq('id', streamId)
+    .eq('user_id', profileId)
+    .maybeSingle();
+  if (error) {
+    throw databaseFailure(error, 'STREAM_LOOKUP_FAILED', 'Could not verify the stream status in Supabase.', {
+      table: 'streams', operation: 'select',
+      columns: ['id', 'user_id', 'status', 'last_heartbeat'],
+      filters: [['id', streamId], ['user_id', profileId]],
+    });
+  }
+
+  if (!isFreshlyActive(stream)) return null;
+  return {
+    status: String(stream.status).toLowerCase(),
+    lastHeartbeat: stream.last_heartbeat,
+  };
 }
 
 async function updateExistingStream(database, existing, stream, profileId, changedFields) {
@@ -377,7 +430,7 @@ export async function ensureStreamRecord(database, stream, owner) {
       throw new StreamPersistenceError('STREAM_CONFIGURATION_MISMATCH', 'The existing Supabase stream differs in owner or source; no data was overwritten.');
     }
     if (isFreshlyActive(existing)) {
-      throw new StreamPersistenceError('STREAM_ALREADY_ACTIVE', 'The Supabase stream is active and cannot be synchronized while it is running.');
+      throw activeStreamSyncError(existing);
     }
     const changedFields = ['video_url', 'stream_key', 'rtmp_server_url']
       .filter((field) => existing[field] !== databaseStream[field]);
