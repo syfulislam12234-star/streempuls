@@ -14,6 +14,7 @@ export interface PlanCatalogEntry {
   tier: Exclude<SubscriptionTier, 'starter'>;
   display_name: string;
   price_bdt: number;
+  discounted_price?: number;
   duration_days: number;
   channel_limit: number;
   video_limit: number;
@@ -69,12 +70,65 @@ function normalizeSubscriptionTier(value: unknown): SubscriptionTier | null {
     : null;
 }
 
-function getActivePaidPlan(user: Partial<UserProfile> | null | undefined): { tier: SubscriptionTier; expiresAt: number } | null {
+function getProfileSubscriptionStatus(user: Partial<UserProfile> | null | undefined): string {
+  const statusValue = (user as any)?.subscription_status
+    ?? (user as any)?.status
+    ?? (user as any)?.STATUS;
+  return typeof statusValue === 'string' ? statusValue.trim().toLowerCase() : '';
+}
+
+function parseSubscriptionDate(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    // Payment providers commonly return Unix seconds; JavaScript dates use ms.
+    return value < 1_000_000_000_000 ? value * 1000 : value;
+  }
+  if (typeof value !== 'string' || !value.trim()) return null;
+
+  const numericValue = Number(value);
+  if (Number.isFinite(numericValue) && /^\d+(?:\.\d+)?$/.test(value.trim())) {
+    return numericValue < 1_000_000_000_000 ? numericValue * 1000 : numericValue;
+  }
+
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? timestamp : null;
+}
+
+/**
+ * Resolves the current billing-period end from newest to oldest field names.
+ * `current_period_end` is preferred when supplied by a payment provider;
+ * existing StreamPulse profiles continue to use `expires_at`.
+ */
+export function getSubscriptionPeriodEnd(user: Partial<UserProfile> | null | undefined): number | null {
+  const values = [
+    (user as any)?.current_period_end,
+    user?.expires_at,
+    (user as any)?.paid_plan_expires_at,
+  ];
+  for (const value of values) {
+    const timestamp = parseSubscriptionDate(value);
+    if (timestamp !== null) return timestamp;
+  }
+  return null;
+}
+
+export function isSubscriptionExpired(
+  user: Partial<UserProfile> | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (getProfileSubscriptionStatus(user) === 'expired') return true;
+  const periodEnd = getSubscriptionPeriodEnd(user);
+  return periodEnd !== null && periodEnd <= now;
+}
+
+function getStoredPaidPlanTier(user: Partial<UserProfile> | null | undefined): SubscriptionTier | null {
   const tier = normalizeSubscriptionTier((user as any)?.paid_plan_tier);
-  const expiresAt = typeof (user as any)?.paid_plan_expires_at === 'string'
-    ? Date.parse((user as any).paid_plan_expires_at)
-    : NaN;
-  return tier && PAID_SUBSCRIPTION_TIERS.includes(tier) && Number.isFinite(expiresAt) && expiresAt > Date.now()
+  return tier && PAID_SUBSCRIPTION_TIERS.includes(tier) ? tier : null;
+}
+
+function getActivePaidPlan(user: Partial<UserProfile> | null | undefined): { tier: SubscriptionTier; expiresAt: number } | null {
+  const tier = getStoredPaidPlanTier(user);
+  const expiresAt = parseSubscriptionDate((user as any)?.paid_plan_expires_at);
+  return tier && expiresAt !== null && expiresAt > Date.now()
     ? { tier, expiresAt }
     : null;
 }
@@ -85,33 +139,31 @@ export function getSubscriptionTier(user: Partial<UserProfile> | null | undefine
   // profile change wins over a stale browser/session value.
   return normalizeSubscriptionTier((user as any)?.plan_tier)
     || normalizeSubscriptionTier(user?.subscription_tier)
-    || getActivePaidPlan(user)?.tier
+    // Retain the old paid tier for an expired legacy profile so billing can
+    // offer a clear renewal action. It never grants access by itself.
+    || getStoredPaidPlanTier(user)
     || 'free';
 }
 
-export function hasActiveSubscription(user: Partial<UserProfile> | null | undefined): boolean {
-  const statusValue = (user as any)?.subscription_status
-    ?? (user as any)?.status
-    ?? (user as any)?.STATUS;
-  const status = typeof statusValue === 'string'
-    ? statusValue.trim().toLowerCase()
-    : '';
+export function hasActiveSubscription(
+  user: Partial<UserProfile> | null | undefined,
+  now = Date.now(),
+): boolean {
+  const status = getProfileSubscriptionStatus(user);
   const normalizedTier = getSubscriptionTier(user);
 
-  // Paid access is controlled by the current profile tier plus its active/paid
-  // state. Do not require `expires_at` or legacy paid-plan fields here: those
-  // are optional metadata and are commonly absent immediately after a manual
-  // payment approval. Expired/cancelled/blocked profiles still remain locked
-  // because their status is no longer active or paid.
+  // Paid access requires both a paid/active profile state and an unexpired
+  // period when an end date is available. A legacy profile with no period end
+  // retains its active status instead of being incorrectly locked.
   if (PAID_SUBSCRIPTION_TIERS.includes(normalizedTier)) {
-    return ['active', 'paid'].includes(status);
+    return ['active', 'paid'].includes(status) && !isSubscriptionExpired(user, now);
   }
 
   // Preserve the time-limited free/starter trial behaviour.
   if (!['active', 'paid'].includes(status)) return false;
   if (!['free', 'starter'].includes(normalizedTier)) return false;
-  const expiresAt = user?.expires_at ? Date.parse(user.expires_at) : NaN;
-  return Number.isFinite(expiresAt) && expiresAt > Date.now();
+  const periodEnd = getSubscriptionPeriodEnd(user);
+  return periodEnd !== null && periodEnd > now;
 }
 
 export interface UserProfile {
@@ -131,6 +183,8 @@ export interface UserProfile {
   has_watermark: boolean;
   is_brand_free: boolean;
   price_bdt: number;
+  /** Provider-compatible end field; `expires_at` remains canonical for existing profiles. */
+  current_period_end?: string | number;
   expires_at?: string;
   paid_plan_tier?: Exclude<SubscriptionTier, 'free' | 'starter'>;
   paid_plan_expires_at?: string;
@@ -598,13 +652,22 @@ function normalizeUserProfile(user: any): UserProfile {
   const paidPlan = getActivePaidPlan(user);
   const normalizedTier = getSubscriptionTier(user);
   const statusValue = user?.subscription_status ?? user?.status ?? user?.STATUS;
-  const normalizedStatus = typeof statusValue === 'string'
+  const reportedStatus = typeof statusValue === 'string'
     ? statusValue.trim().toLowerCase() as SubscriptionStatus
     : paidPlan
     ? 'active'
     : 'unpaid';
+  const entitlementProfile = {
+    ...user,
+    plan_tier: normalizedTier,
+    subscription_tier: normalizedTier,
+    subscription_status: reportedStatus,
+  };
+  const normalizedStatus = isSubscriptionExpired(entitlementProfile)
+    ? 'expired' as SubscriptionStatus
+    : reportedStatus;
   const hasActivePaidPlan = PAID_SUBSCRIPTION_TIERS.includes(normalizedTier)
-    && ['active', 'paid'].includes(normalizedStatus);
+    && hasActiveSubscription({ ...entitlementProfile, subscription_status: normalizedStatus });
   return {
     ...user,
     plan_tier: normalizedTier,

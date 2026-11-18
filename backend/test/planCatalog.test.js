@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DEFAULT_PLAN_CATALOG,
+  getDiscountedPrice,
   getTierConfig,
   loadPlanCatalog,
 } from '../planCatalog.js';
@@ -20,6 +21,10 @@ test('plan catalog keeps defaults when Supabase is unavailable', async () => {
   await loadPlanCatalog(failingClient);
   assert.equal(getTierConfig('free').hour_limit, 3);
   assert.equal(getTierConfig('pro').price_bdt, 3500);
+  assert.deepEqual(
+    ['basic', 'pro', 'business'].map((tier) => getDiscountedPrice(tier)),
+    [804, 2345, 5360],
+  );
   assert.deepEqual(
     ['free', 'basic', 'pro', 'business'].map((tier) => {
       const { max_height, max_bitrate_kbps } = getTierConfig(tier);
@@ -66,4 +71,5 @@ test('tier config merges catalog values over defaults', async () => {
     is_brand_free: true,
     price_bdt: 3750,
   });
+  assert.equal(getDiscountedPrice('pro'), 2513);
 });

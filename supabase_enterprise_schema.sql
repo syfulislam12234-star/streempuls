@@ -632,7 +632,7 @@ BEGIN
       tier_hour_limit := NULL;
       tier_has_watermark := FALSE;
       tier_is_brand_free := TRUE;
-      tier_price_bdt := 1200;
+      tier_price_bdt := 804;
     WHEN 'pro' THEN
       legacy_tier := 'pro';
       tier_channel_limit := 2;
@@ -641,7 +641,7 @@ BEGIN
       tier_hour_limit := NULL;
       tier_has_watermark := FALSE;
       tier_is_brand_free := TRUE;
-      tier_price_bdt := 4000;
+      tier_price_bdt := 2345;
     WHEN 'business' THEN
       legacy_tier := 'business';
       tier_channel_limit := 4;
@@ -650,7 +650,7 @@ BEGIN
       tier_hour_limit := NULL;
       tier_has_watermark := FALSE;
       tier_is_brand_free := TRUE;
-      tier_price_bdt := 12000;
+      tier_price_bdt := 5360;
     ELSE
       RAISE EXCEPTION 'Cannot activate payment %: unsupported plan tier %', NEW.id, NEW.plan_tier;
   END CASE;

@@ -16,8 +16,8 @@ import { createStreamAuthMiddleware, getAccessibleStreams, getAuthorizedStream, 
 import { enqueueStreamStart } from './streamStart.js';
 import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
-import { getCatalogSync, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
-import { getActivePaidPlanLock, isPaidPlanTier } from './subscriptionPlanLock.js';
+import { getCatalogSync, getDiscountedPrice, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
+import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
 import { getManualPaymentPricingColumns, resolveManualPaymentPricing } from './manualPaymentPricing.js';
@@ -392,6 +392,14 @@ function getProfileTier(profile) {
   return tier;
 }
 
+function getProfileBillingTier(profile) {
+  for (const candidate of [profile?.plan_tier, profile?.subscription_tier, profile?.paid_plan_tier]) {
+    const tier = normalizeSubscriptionTier(candidate);
+    if (tier !== 'free' || String(candidate || '').trim().toLowerCase() === 'free') return tier;
+  }
+  return 'free';
+}
+
 function getStreamLimits(user) {
   const tier = getProfileTier(user);
   const tierConfig = getTierConfig(tier);
@@ -460,13 +468,19 @@ async function restorePaidPlanLock(profile) {
 function safeUser(user) {
   const lockedProfile = applyPaidPlanLock(user);
   const { password, password_hash, password_salt, auth_token_hash, ...profile } = lockedProfile;
-  const tier = getProfileTier(profile);
+  const billingTier = getProfileBillingTier(profile);
+  const reportedStatus = typeof profile.subscription_status === 'string'
+    ? profile.subscription_status.trim().toLowerCase()
+    : '';
+  const expired = isSubscriptionExpired(profile);
   return {
     ...profile,
-    plan_tier: tier,
-    subscription_tier: tier,
-    ...(typeof profile.subscription_status === 'string'
-      ? { subscription_status: profile.subscription_status.trim().toLowerCase() }
+    // Expose the last selected tier for billing/renewal UI while stream access
+    // continues to use getProfileTier(), which falls back to free on expiry.
+    plan_tier: billingTier,
+    subscription_tier: billingTier,
+    ...(reportedStatus
+      ? { subscription_status: expired ? 'expired' : reportedStatus }
       : {}),
   };
 }
@@ -1587,13 +1601,20 @@ registerCouponValidationRoute(app, {
 
       const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
       const planTier = normalizeSubscriptionTier(req.body?.planTier || 'pro');
-      const tierPrices = Object.fromEntries(['free', 'basic', 'pro', 'business'].map((tier) => [tier, getTierConfig(tier).price_bdt]));
+      const tierPrices = Object.fromEntries(['free', 'basic', 'pro', 'business'].map((tier) => [
+        tier,
+        {
+          originalPrice: getTierConfig(tier).price_bdt,
+          discountedPrice: getDiscountedPrice(tier),
+        },
+      ]));
 
       if (!Object.hasOwn(tierPrices, planTier)) {
         return res.status(400).json({ success: false, error: 'A valid plan tier is required.' });
       }
 
-      const basePrice = tierPrices[planTier];
+      const { originalPrice, discountedPrice } = tierPrices[planTier];
+      const basePrice = discountedPrice;
       const result = await validateCouponForPurchase({
         code: rawCode,
         planTier,
@@ -1610,7 +1631,9 @@ registerCouponValidationRoute(app, {
         discountValue: result.discountPercent,
         discountPercent: result.discountPercent,
         discountBdt: result.discountBdt,
-        originalPriceBdt: basePrice,
+        originalPriceBdt: originalPrice,
+        discountedPriceBdt: discountedPrice,
+        planDiscountBdt: originalPrice - discountedPrice,
         finalPriceBdt: Math.max(0, basePrice - result.discountBdt),
         creatorId: result.creatorId,
         creatorName: result.creatorName,
@@ -1906,6 +1929,7 @@ app.post('/api/subscription/checkout', requireStreamAuthentication, async (req, 
     }
     const planTier = normalizeSubscriptionTier(requestedPlanTier);
     const tierConfig = getTierConfig(planTier);
+    const discountedPrice = getDiscountedPrice(planTier);
     if (!userId || !['basic', 'pro', 'business'].includes(planTier) || !tierConfig) {
       return res.status(400).json({ success: false, error: 'A valid userId and planTier are required' });
     }
@@ -1939,9 +1963,10 @@ app.post('/api/subscription/checkout', requireStreamAuthentication, async (req, 
       user: safeUser(updatedUser),
       paymentMethod: paymentMethod || null,
       originalAmountBdt: tierConfig.price_bdt,
-      discountBdt: 0,
+      discountedPriceBdt: discountedPrice,
+      discountBdt: tierConfig.price_bdt - discountedPrice,
       creditsUsedBdt: 0,
-      finalAmountBdt: tierConfig.price_bdt,
+      finalAmountBdt: discountedPrice,
       couponApplied: null,
       message: `${planTier.toUpperCase()} plan activated successfully.`,
     });

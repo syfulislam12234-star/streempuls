@@ -14,7 +14,7 @@ import { LegalTermsModal } from './components/LegalTermsModal';
 import { TutorialsModal } from './components/TutorialsModal';
 import { GmailManagerModal } from './components/GmailManagerModal';
 import { UserReferralPortal } from './components/UserReferralPortal';
-import { apiClient, hasActiveSubscription, subscribeToCurrentUserProfile, UserProfile } from './services/apiClient';
+import { apiClient, getSubscriptionPeriodEnd, hasActiveSubscription, subscribeToCurrentUserProfile, UserProfile } from './services/apiClient';
 import { Loader2, X, CreditCard, Volume2, Youtube, Facebook, Send, MessageCircle } from 'lucide-react';
 import { RealtimeSyncProvider, useRealtimeSync } from './context/RealtimeSyncContext';
 
@@ -96,6 +96,7 @@ function MainApp() {
   useBroadcastNoticeSound(broadcastNotice);
 
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [subscriptionCheckNow, setSubscriptionCheckNow] = useState(() => Date.now());
   const [isLoadingUser, setIsLoadingUser] = useState<boolean>(true);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
@@ -111,6 +112,7 @@ function MainApp() {
   const [isLegalModalOpen, setIsLegalModalOpen] = useState<boolean>(false);
   const [legalInitialTab, setLegalInitialTab] = useState<'terms' | 'privacy'>('terms');
   const [legalInitialSection, setLegalInitialSection] = useState<string | undefined>(undefined);
+  const isPlanActive = hasActiveSubscription(currentUser, subscriptionCheckNow);
 
   const whatsappDigits = platformSettings.whatsapp_number.replace(/[^0-9]/g, '');
   const platformLinks = [
@@ -149,6 +151,26 @@ function MainApp() {
     refreshUser();
   }, [refreshUser]);
 
+  // Re-evaluate the guard exactly when the current billing period ends, even
+  // if the expiry worker has not yet written an `expired` status to the row.
+  useEffect(() => {
+    const periodEnd = getSubscriptionPeriodEnd(currentUser);
+    if (periodEnd === null || periodEnd <= subscriptionCheckNow) return;
+
+    const maxTimerDelay = 2_147_483_647;
+    const timer = window.setTimeout(
+      () => setSubscriptionCheckNow(Date.now()),
+      Math.min(periodEnd - subscriptionCheckNow + 25, maxTimerDelay),
+    );
+    return () => window.clearTimeout(timer);
+  }, [
+    currentUser?.id,
+    currentUser?.current_period_end,
+    currentUser?.expires_at,
+    currentUser?.paid_plan_expires_at,
+    subscriptionCheckNow,
+  ]);
+
   // Keep the account guard bound to the current `profiles` row instead of the
   // auth token's user metadata. A payment approval updates the layout as soon
   // as Supabase emits the profile event; a short locked-state poll is retained
@@ -167,7 +189,7 @@ function MainApp() {
     const unsubscribe = subscribeToCurrentUserProfile(currentUser.id, (latestUser) => {
       if (isMounted) setCurrentUser(latestUser);
     });
-    const lockedProfilePoll = hasActiveSubscription(currentUser)
+    const lockedProfilePoll = isPlanActive
       ? undefined
       : window.setInterval(() => void refreshLatestUser(), 5000);
 
@@ -186,6 +208,7 @@ function MainApp() {
     currentUser?.subscription_tier,
     currentUser?.subscription_status,
     currentUser?.status,
+    isPlanActive,
   ]);
 
   // 2. Sync live streams count from real backend
@@ -220,10 +243,6 @@ function MainApp() {
     const interval = setInterval(fetchUnread, 10000);
     return () => clearInterval(interval);
   }, [currentUser?.id]);
-
-  // Post-login account guard: paid tiers unlock when the current profile is
-  // active or paid; free/starter access remains constrained by its trial expiry.
-  const isPlanActive = hasActiveSubscription(currentUser);
 
   // Logout handler
   const handleLogout = async () => {

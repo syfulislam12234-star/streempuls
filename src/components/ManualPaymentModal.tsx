@@ -29,6 +29,7 @@ interface ManualPaymentModalProps {
   currentUser: UserProfile;
   planTier: SubscriptionTier;
   priceBdt: number;
+  originalPriceBdt?: number;
   onPaymentSubmitted: (payment: PaymentRequest) => void;
   onPlanActivated?: (user: UserProfile) => void;
   onOpenLegal?: (tab: 'terms' | 'privacy', sectionId?: string) => void;
@@ -40,6 +41,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   currentUser,
   planTier,
   priceBdt,
+  originalPriceBdt,
   onPaymentSubmitted,
   onPlanActivated,
   onOpenLegal,
@@ -70,11 +72,13 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const MAX_SCREENSHOT_FILE_BYTES = 20 * 1024 * 1024;
   const ACCEPTED_SCREENSHOT_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
-  const basePriceBdt = priceBdt ?? DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier)?.price_bdt ?? 0;
+  const basePriceBdt = priceBdt ?? DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier)?.discounted_price ?? Math.round((DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier)?.price_bdt ?? 0) * 0.67);
+  const planOriginalPriceBdt = originalPriceBdt ?? DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier)?.price_bdt ?? basePriceBdt;
   const discountBdt = appliedPromo && planTier !== 'business'
     ? Math.min(appliedPromo.discountBdt, basePriceBdt)
     : 0;
   const finalAmountToPay = Math.max(0, basePriceBdt - discountBdt);
+  const totalDiscountBdt = Math.max(0, planOriginalPriceBdt - finalAmountToPay);
 
   const handleApplyPromo = async (codeOverride?: string) => {
     const rawCode = codeOverride !== undefined ? codeOverride : promoCodeInput;
@@ -292,8 +296,8 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
       const res: any = await apiClient.submitManualPayment({
         planTier: planTier as any,
         amountBdt: finalAmountToPay,
-        originalPriceBdt: basePriceBdt,
-        discountAmountBdt: discountBdt,
+        originalPriceBdt: planOriginalPriceBdt,
+        discountAmountBdt: totalDiscountBdt,
         paidAmountBdt: finalAmountToPay,
         paymentMethod,
         accountNumber: currentAccountNumber,
@@ -589,9 +593,9 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
               <div className="pt-2 border-t border-slate-800 flex justify-between items-center text-sm">
                 <span className="text-slate-200 font-bold">Total Payable:</span>
                 <div className="text-right">
-                  {discountBdt > 0 && (
+                  {planOriginalPriceBdt > finalAmountToPay && (
                     <span className="text-xs text-slate-400 line-through mr-2 font-mono">
-                      {basePriceBdt.toLocaleString()} BDT
+                      {planOriginalPriceBdt.toLocaleString()} BDT
                     </span>
                   )}
                   <span className="text-emerald-400 font-black text-lg font-mono">

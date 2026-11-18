@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getActivePaidPlanLock, isPaidPlanTier } from '../subscriptionPlanLock.js';
+import { getActivePaidPlanLock, getSubscriptionPeriodEnd, isPaidPlanTier, isSubscriptionExpired } from '../subscriptionPlanLock.js';
 
 const now = Date.parse('2026-11-12T12:00:00.000Z');
 const future = '2026-12-12T12:00:00.000Z';
@@ -36,4 +36,31 @@ test('does not lock expired or unpaid plans', () => {
   }, now), null);
   assert.equal(isPaidPlanTier('pro'), true);
   assert.equal(isPaidPlanTier('free'), false);
+});
+
+test('uses current_period_end as the authoritative expiry when present', () => {
+  const profile = {
+    subscription_tier: 'pro',
+    subscription_status: 'active',
+    current_period_end: '2026-11-12T11:59:59.999Z',
+    expires_at: future,
+  };
+
+  assert.equal(getSubscriptionPeriodEnd(profile), Date.parse(profile.current_period_end));
+  assert.equal(isSubscriptionExpired(profile, now), true);
+  assert.equal(getActivePaidPlanLock(profile, now), null);
+});
+
+test('accepts a provider Unix-seconds current_period_end for an active plan', () => {
+  const profile = {
+    plan_tier: 'basic',
+    subscription_status: 'paid',
+    current_period_end: Date.parse(future) / 1000,
+  };
+
+  assert.equal(isSubscriptionExpired(profile, now), false);
+  assert.deepEqual(getActivePaidPlanLock(profile, now), {
+    tier: 'basic',
+    expiresAt: Date.parse(future),
+  });
 });

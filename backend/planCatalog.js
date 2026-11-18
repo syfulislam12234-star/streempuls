@@ -1,6 +1,23 @@
 import { supabase } from './supabase.js';
 
 const PLAN_COLUMNS = 'tier,display_name,price_bdt,duration_days,channel_limit,video_limit,hour_limit,max_height,max_bitrate_kbps,has_watermark,is_brand_free,badge_text,price_note,is_popular,features,display_order,is_active';
+const SALE_DISCOUNT_PERCENT = 33;
+const PAID_PLAN_TIERS = new Set(['basic', 'pro', 'business']);
+
+function calculateDiscountedPrice(tier, originalPrice) {
+  const price = Number(originalPrice);
+  if (!Number.isFinite(price) || price < 0) return 0;
+  return PAID_PLAN_TIERS.has(tier)
+    ? Math.round(price * ((100 - SALE_DISCOUNT_PERCENT) / 100))
+    : price;
+}
+
+function withDiscountedPrice(plan) {
+  return {
+    ...plan,
+    discounted_price: calculateDiscountedPrice(plan.tier, plan.price_bdt),
+  };
+}
 
 export const DEFAULT_PLAN_CATALOG = [
   {
@@ -34,11 +51,11 @@ export const DEFAULT_PLAN_CATALOG = [
     features: ['5 Channels live broadcast', '5 Videos live loops', 'Ultra-sharp 1080p Full HD only (up to 8 Mbps)', 'Secure 50 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'],
     display_order: 4, is_active: true,
   },
-];
+].map(withDiscountedPrice);
 
-const DEFAULTS_BY_TIER = Object.fromEntries(DEFAULT_PLAN_CATALOG.map((plan) => [plan.tier, plan]));
+const DEFAULTS_BY_TIER = Object.fromEntries(DEFAULT_PLAN_CATALOG.map((plan) => [plan.tier, withDiscountedPrice(plan)]));
 const CONFIG_FIELDS = ['channel_limit', 'video_limit', 'duration_days', 'hour_limit', 'max_height', 'max_bitrate_kbps', 'has_watermark', 'is_brand_free', 'price_bdt'];
-let planCatalog = DEFAULT_PLAN_CATALOG;
+let planCatalog = Object.values(DEFAULTS_BY_TIER);
 let catalogReady = false;
 let refreshTimer;
 
@@ -46,7 +63,11 @@ function normalizeCatalog(rows) {
   return rows
     .filter((row) => row && DEFAULTS_BY_TIER[row.tier])
     .sort((left, right) => Number(left.display_order) - Number(right.display_order))
-    .map((row) => ({ ...DEFAULTS_BY_TIER[row.tier], ...row, features: Array.isArray(row.features) ? row.features : DEFAULTS_BY_TIER[row.tier].features }));
+    .map((row) => withDiscountedPrice({
+      ...DEFAULTS_BY_TIER[row.tier],
+      ...row,
+      features: Array.isArray(row.features) ? row.features : DEFAULTS_BY_TIER[row.tier].features,
+    }));
 }
 
 export async function loadPlanCatalog(client = supabase) {
@@ -58,7 +79,7 @@ export async function loadPlanCatalog(client = supabase) {
       .order('display_order', { ascending: true });
     if (error) throw error;
     const loaded = normalizeCatalog(Array.isArray(data) ? data : []);
-    planCatalog = loaded.length ? loaded : DEFAULT_PLAN_CATALOG;
+    planCatalog = loaded.length ? loaded : Object.values(DEFAULTS_BY_TIER);
     catalogReady = true;
   } catch (error) {
     console.error('[Plan Catalog] Failed to load active plans:', error.message || error);
@@ -82,6 +103,11 @@ export function isPlanCatalogReady() {
 export function getTierConfig(tier) {
   const plan = getPlanSync(tier);
   return Object.fromEntries(CONFIG_FIELDS.map((field) => [field, plan[field]]));
+}
+
+/** The 33%-off amount used for every paid-plan checkout. */
+export function getDiscountedPrice(tier) {
+  return getPlanSync(tier).discounted_price;
 }
 
 export function startPlanCatalogRefresh() {

@@ -12,7 +12,7 @@ import {
   MessageCircle,
   Gift,
 } from 'lucide-react';
-import { apiClient, DEFAULT_PLAN_CATALOG, PlanCatalogEntry, getSubscriptionTier, hasActiveSubscription, UserProfile, SubscriptionTier, PaymentRequest } from '../services/apiClient';
+import { apiClient, DEFAULT_PLAN_CATALOG, PlanCatalogEntry, getSubscriptionPeriodEnd, getSubscriptionTier, hasActiveSubscription, isSubscriptionExpired, UserProfile, SubscriptionTier, PaymentRequest } from '../services/apiClient';
 import { LegalTermsModal } from './LegalTermsModal';
 import { ManualPaymentModal } from './ManualPaymentModal';
 import { useConfigInvalidation } from '../context/RealtimeSyncContext';
@@ -87,8 +87,16 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
 
   // Autonomous payment requests tracking state
   const [myPaymentRequests, setMyPaymentRequests] = useState<PaymentRequest[]>([]);
-  const isPlanActive = hasActiveSubscription(currentUser);
-  const activePlanTier = isPlanActive ? getSubscriptionTier(currentUser) : null;
+  const [now, setNow] = useState<number>(Date.now());
+  const subscriptionTier = getSubscriptionTier(currentUser);
+  const isPlanExpired = isSubscriptionExpired(currentUser, now);
+  const isPlanActive = hasActiveSubscription(currentUser, now);
+  const activePlanTier = isPlanActive ? subscriptionTier : null;
+  const expiredPlanTier = isPlanExpired ? subscriptionTier : null;
+  const subscriptionPeriodEnd = getSubscriptionPeriodEnd(currentUser);
+  const expiryLabel = subscriptionPeriodEnd === null
+    ? null
+    : new Date(subscriptionPeriodEnd).toLocaleString();
 
   React.useEffect(() => {
     let active = true;
@@ -109,11 +117,13 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
         if (!active || !latestUser) return;
 
         const profileChanged = latestUser.subscription_status !== currentUser.subscription_status
+          || latestUser.plan_tier !== currentUser.plan_tier
           || latestUser.subscription_tier !== currentUser.subscription_tier
+          || latestUser.current_period_end !== currentUser.current_period_end
           || latestUser.expires_at !== currentUser.expires_at
           || latestUser.updated_at !== currentUser.updated_at;
-        if (profileChanged && hasActiveSubscription(latestUser)) {
-          setMyPaymentRequests([]);
+        if (profileChanged) {
+          if (hasActiveSubscription(latestUser)) setMyPaymentRequests([]);
           onPlanActivated(latestUser);
         }
       } catch {
@@ -131,10 +141,18 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
       window.clearInterval(intervalId);
       window.removeEventListener('focus', refreshPaymentState);
     };
-  }, [currentUser.id, currentUser.subscription_status, currentUser.subscription_tier, currentUser.expires_at, currentUser.updated_at, onPlanActivated]);
+  }, [
+    currentUser.id,
+    currentUser.plan_tier,
+    currentUser.subscription_status,
+    currentUser.subscription_tier,
+    currentUser.current_period_end,
+    currentUser.expires_at,
+    currentUser.updated_at,
+    onPlanActivated,
+  ]);
 
-  // Live countdown ticker state (1-second interval)
-  const [now, setNow] = useState<number>(Date.now());
+  // Live countdown and expiry validation ticker.
   React.useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
@@ -191,6 +209,8 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
         className={`mb-8 p-4 sm:p-5 rounded-3xl border shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
           isPlanActive
             ? 'bg-emerald-950/30 border-emerald-800/40 text-emerald-200'
+            : isPlanExpired
+            ? 'bg-red-950/40 border-red-600/30 text-red-200'
             : 'bg-amber-950/40 border-amber-600/30 text-amber-200'
         }`}
       >
@@ -199,6 +219,8 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
             className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 border ${
               isPlanActive
                 ? 'bg-emerald-500/20 border-emerald-500/30 text-emerald-400'
+                : isPlanExpired
+                ? 'bg-red-500/20 border-red-500/30 text-red-400'
                 : 'bg-amber-500/20 border-amber-500/30 text-amber-400'
             }`}
           >
@@ -212,17 +234,21 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
             <div className="flex items-center space-x-2">
               <h3 className="text-sm sm:text-base font-bold text-white tracking-tight">
                 {isPlanActive
-                  ? `Active Plan: ${currentUser.subscription_tier.toUpperCase()}`
+                  ? `Active Plan: ${activePlanTier?.toUpperCase()}`
+                  : isPlanExpired
+                  ? `${expiredPlanTier?.toUpperCase()} Plan Expired`
                   : 'Account Guard: Subscription Required'}
               </h3>
               <span
                 className={`text-[10px] font-mono uppercase px-2 py-0.5 rounded-full font-semibold border ${
                   isPlanActive
                     ? 'bg-emerald-950 text-emerald-400 border-emerald-800/60'
+                    : isPlanExpired
+                    ? 'bg-red-950 text-red-400 border-red-800/60'
                     : 'bg-red-950 text-red-400 border-red-800/60'
                 }`}
               >
-                Status: {String(currentUser.subscription_status).trim().toLowerCase()}
+                Status: {isPlanExpired ? 'expired' : String(currentUser.subscription_status).trim().toLowerCase()}
               </span>
             </div>
             <p
@@ -235,6 +261,10 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
               {isPlanActive ? (
                 <>
                   Logged in as <span className="font-semibold text-white">{currentUser.email}</span>. You can switch or upgrade your broadcasting limits below anytime.
+                </>
+              ) : isPlanExpired ? (
+                <>
+                  Your {expiredPlanTier?.toUpperCase()} plan{expiryLabel ? ` ended on ${expiryLabel}` : ' has ended'}. Renew it below or choose another plan to restore paid studio access.
                 </>
               ) : (
                 <>
@@ -353,18 +383,26 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
           const style = PLAN_STYLES[plan.tier];
           const isFree = plan.tier === 'free';
           const isCurrentPlan = plan.tier === activePlanTier;
+          const isExpiredPlan = !isFree && plan.tier === expiredPlanTier;
+          const discountedPriceBdt = plan.discounted_price ?? Math.round(plan.price_bdt * 0.67);
           return (
             <div key={plan.tier} className={`relative rounded-3xl border p-6 flex flex-col justify-between transition-all duration-200 shadow-xl ${style.card}`}>
               {plan.is_popular && <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-gradient-to-r from-red-600 to-rose-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm">Most Popular</div>}
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <span className={`text-xs font-extrabold tracking-wider uppercase ${style.label}`}>{plan.display_name}</span>
-                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${isCurrentPlan ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : style.badge}`}>
-                    {isCurrentPlan ? 'Active Plan' : plan.badge_text}
+                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${isCurrentPlan ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : isExpiredPlan ? 'bg-red-500/15 text-red-300 border-red-500/30' : style.badge}`}>
+                    {isCurrentPlan ? 'Active Plan' : isExpiredPlan ? 'Renewal Due' : plan.badge_text}
                   </span>
                 </div>
                 <div>
-                  <div className="flex items-baseline space-x-1"><span className="text-3xl font-extrabold text-white">{plan.price_bdt.toLocaleString()}</span><span className="text-sm font-semibold text-slate-400">BDT</span></div>
+                  {!isFree && (
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="text-xs font-semibold text-slate-500 line-through">{plan.price_bdt.toLocaleString()} BDT</span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-extrabold tracking-wide">33% OFF</span>
+                    </div>
+                  )}
+                  <div className="flex items-baseline space-x-1"><span className="text-3xl font-extrabold text-white">{(isFree ? plan.price_bdt : discountedPriceBdt).toLocaleString()}</span><span className="text-sm font-semibold text-slate-400">BDT</span></div>
                   <p className="text-xs text-slate-400 mt-1">{plan.price_note}</p>
                 </div>
                 <div className="pt-4 border-t border-slate-800 space-y-3 text-xs text-slate-300">
@@ -379,7 +417,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
               <div className="pt-6">
                 <button onClick={isCurrentPlan ? onClose : isFree ? handleSelectFreeTrial : () => handleOpenPaidCheckout(plan.tier)} disabled={!isCurrentPlan && isProcessing} className={`w-full py-3.5 px-4 rounded-2xl text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md cursor-pointer flex items-center justify-center space-x-2 ${isCurrentPlan ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-950/60' : style.button}`}>
                   {isProcessing && isFree ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  <span>{isCurrentPlan ? 'Return to Studio' : isFree ? 'Select Free Trial' : `Pay ${plan.price_bdt.toLocaleString()} BDT`}</span>
+                  <span>{isCurrentPlan ? 'Return to Studio' : isFree ? 'Select Free Trial' : isExpiredPlan ? `Renew ${discountedPriceBdt.toLocaleString()} BDT` : `Pay ${discountedPriceBdt.toLocaleString()} BDT`}</span>
                   {(isCurrentPlan || !isFree) && <ArrowRight className="w-3.5 h-3.5" />}
                 </button>
               </div>
@@ -397,7 +435,8 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
           onClose={() => setSelectedPlanForPayment(null)}
           currentUser={currentUser}
           planTier={selectedPlanForPayment}
-          priceBdt={plans.find((plan) => plan.tier === selectedPlanForPayment)?.price_bdt ?? 0}
+          priceBdt={plans.find((plan) => plan.tier === selectedPlanForPayment)?.discounted_price ?? Math.round((plans.find((plan) => plan.tier === selectedPlanForPayment)?.price_bdt ?? 0) * 0.67)}
+          originalPriceBdt={plans.find((plan) => plan.tier === selectedPlanForPayment)?.price_bdt ?? 0}
           onPlanActivated={onPlanActivated}
           onPaymentSubmitted={(payment) => {
             if (payment.status === 'pending') {

@@ -5,9 +5,43 @@ function normalizeTier(value) {
   return PAID_TIERS.has(tier) ? tier : null;
 }
 
+function parseDate(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value < 1_000_000_000_000 ? value * 1000 : value;
+  }
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const numericValue = Number(value);
+  if (Number.isFinite(numericValue) && /^\d+(?:\.\d+)?$/.test(value.trim())) {
+    return numericValue < 1_000_000_000_000 ? numericValue * 1000 : numericValue;
+  }
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : null;
+}
+
+export function getSubscriptionPeriodEnd(profile) {
+  for (const value of [
+    profile?.current_period_end,
+    profile?.expires_at,
+    profile?.paid_plan_expires_at,
+  ]) {
+    const time = parseDate(value);
+    if (time !== null) return time;
+  }
+  return null;
+}
+
+export function isSubscriptionExpired(profile, now = Date.now()) {
+  const status = typeof profile?.subscription_status === 'string'
+    ? profile.subscription_status.trim().toLowerCase()
+    : '';
+  if (status === 'expired') return true;
+  const periodEnd = getSubscriptionPeriodEnd(profile);
+  return periodEnd !== null && periodEnd <= now;
+}
+
 function parseFutureDate(value, now) {
-  const time = typeof value === 'string' ? Date.parse(value) : NaN;
-  return Number.isFinite(time) && time > now ? time : null;
+  const time = parseDate(value);
+  return time !== null && time > now ? time : null;
 }
 
 /**
@@ -31,9 +65,9 @@ export function getActivePaidPlanLock(profile, now = Date.now()) {
   const status = typeof profile?.subscription_status === 'string'
     ? profile.subscription_status.trim().toLowerCase()
     : '';
-  const currentExpiry = parseFutureDate(profile?.expires_at, now);
+  const currentExpiry = getSubscriptionPeriodEnd(profile);
   if (currentTier && ['active', 'paid'].includes(status) && currentExpiry) {
-    return { tier: currentTier, expiresAt: currentExpiry };
+    return currentExpiry > now ? { tier: currentTier, expiresAt: currentExpiry } : null;
   }
 
   return null;

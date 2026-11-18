@@ -346,6 +346,20 @@ function normalizeSubscriptionTier(value: unknown): SubscriptionTier {
     : 'free';
 }
 
+function getProfilePeriodEndMs(profile: any): number | null {
+  const value = profile?.current_period_end ?? profile?.expires_at ?? profile?.paid_plan_expires_at;
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value < 1_000_000_000_000 ? value * 1000 : value;
+  }
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const numericValue = Number(value);
+  if (Number.isFinite(numericValue) && /^\d+(?:\.\d+)?$/.test(value.trim())) {
+    return numericValue < 1_000_000_000_000 ? numericValue * 1000 : numericValue;
+  }
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? timestamp : null;
+}
+
 function normalizeProfileSubscription(profile: any): any {
   if (!profile) return profile;
   const normalizeKnownTier = (value: unknown): SubscriptionTier | null => {
@@ -357,11 +371,19 @@ function normalizeProfileSubscription(profile: any): any {
   const tier = normalizeKnownTier(profile.plan_tier)
     || normalizeKnownTier(profile.subscription_tier)
     || 'free';
+  const reportedStatus = typeof profile.subscription_status === 'string'
+    ? profile.subscription_status.trim().toLowerCase()
+    : undefined;
+  const periodEnd = getProfilePeriodEndMs(profile);
+  const effectiveStatus = reportedStatus && ['active', 'paid'].includes(reportedStatus)
+    && periodEnd !== null && periodEnd <= Date.now()
+    ? 'expired'
+    : reportedStatus;
   return {
     ...profile,
     subscription_tier: normalizeSubscriptionTier(tier),
-    ...(typeof profile.subscription_status === 'string'
-      ? { subscription_status: profile.subscription_status.trim().toLowerCase() }
+    ...(effectiveStatus
+      ? { subscription_status: effectiveStatus }
       : {}),
   };
 }
@@ -406,7 +428,7 @@ function getTierConfig(tier: SubscriptionTier) {
         hour_limit: undefined,
         has_watermark: false,
         is_brand_free: true,
-        price_bdt: 4000,
+        price_bdt: 3500,
       };
     case 'business':
       return {
@@ -416,9 +438,16 @@ function getTierConfig(tier: SubscriptionTier) {
         hour_limit: undefined,
         has_watermark: false,
         is_brand_free: true,
-        price_bdt: 12000,
+        price_bdt: 8000,
       };
   }
+}
+
+function getDiscountedPrice(tier: SubscriptionTier): number {
+  const originalPrice = getTierConfig(tier).price_bdt;
+  return ['basic', 'pro', 'business'].includes(normalizeSubscriptionTier(tier))
+    ? Math.round(originalPrice * 0.67)
+    : originalPrice;
 }
 
 function readLocalUsers(): UserProfile[] {
@@ -1602,7 +1631,8 @@ app.post('/api/subscription/checkout', async (req, res) => {
 
     const tierConfig = getTierConfig(planTier);
     let originalPrice = tierConfig.price_bdt;
-    let discountBdt = 0;
+    const discountedPrice = getDiscountedPrice(planTier);
+    let couponDiscountBdt = 0;
     let appliedCoupon: Coupon | null = null;
 
     // 1. Process Promo Code Discount
@@ -1613,16 +1643,16 @@ app.post('/api/subscription/checkout', async (req, res) => {
       if (match && match.applicable_tiers.includes(planTier)) {
         appliedCoupon = match;
         if (match.discount_type === 'percent') {
-          discountBdt = Math.round((originalPrice * match.discount_value) / 100);
+          couponDiscountBdt = Math.round((discountedPrice * match.discount_value) / 100);
         } else {
-          discountBdt = Math.min(originalPrice, match.discount_value);
+          couponDiscountBdt = Math.min(discountedPrice, match.discount_value);
         }
         match.times_used += 1;
         writeLocalCoupons(coupons);
       }
     }
 
-    let priceAfterDiscount = Math.max(0, originalPrice - discountBdt);
+    let priceAfterDiscount = Math.max(0, discountedPrice - couponDiscountBdt);
     let creditsUsedBdt = 0;
 
     // 2. Process Referral Credits Deduction
@@ -1667,7 +1697,8 @@ app.post('/api/subscription/checkout', async (req, res) => {
       user: safeUser,
       paymentMethod: paymentMethod || 'bKash / Card',
       originalAmountBdt: originalPrice,
-      discountBdt,
+      discountedPriceBdt: discountedPrice,
+      discountBdt: originalPrice - priceAfterDiscount,
       creditsUsedBdt,
       finalAmountBdt: priceAfterDiscount,
       couponApplied: appliedCoupon ? appliedCoupon.code : null,
@@ -1688,19 +1719,20 @@ app.post('/api/subscription/renew', async (req, res) => {
 
     const user = users[idx];
     const tierConfig = getTierConfig(user.subscription_tier);
-    let finalAmount = tierConfig.price_bdt;
-    let discountBdt = 0;
+    const originalPrice = tierConfig.price_bdt;
+    let finalAmount = getDiscountedPrice(user.subscription_tier);
+    let couponDiscountBdt = 0;
 
     if (couponCode && typeof couponCode === 'string' && couponCode.trim()) {
       const coupons = readLocalCoupons();
       const match = coupons.find((c) => c.code.toUpperCase() === couponCode.trim().toUpperCase() && c.is_active);
       if (match && match.applicable_tiers.includes(user.subscription_tier)) {
         if (match.discount_type === 'percent') {
-          discountBdt = Math.round((finalAmount * match.discount_value) / 100);
+          couponDiscountBdt = Math.round((finalAmount * match.discount_value) / 100);
         } else {
-          discountBdt = Math.min(finalAmount, match.discount_value);
+          couponDiscountBdt = Math.min(finalAmount, match.discount_value);
         }
-        finalAmount = Math.max(0, finalAmount - discountBdt);
+        finalAmount = Math.max(0, finalAmount - couponDiscountBdt);
         match.times_used += 1;
         writeLocalCoupons(coupons);
       }
@@ -1740,7 +1772,7 @@ app.post('/api/subscription/renew', async (req, res) => {
       success: true,
       user: safeUser,
       amountBdt: finalAmount,
-      discountBdt,
+      discountBdt: originalPrice - finalAmount,
       creditsUsed,
       message: `${user.subscription_tier.toUpperCase()} plan renewed successfully for 30 days!`,
     });
@@ -1837,8 +1869,9 @@ app.post('/api/subscription/manual-payment', requireSupabaseUser, async (req, re
     }
 
     const tierConfig = getTierConfig(planTier);
-    const basePrice = tierConfig.price_bdt;
-    let calculatedDiscountBdt = 0;
+    const originalPrice = tierConfig.price_bdt;
+    const basePrice = getDiscountedPrice(planTier);
+    let couponDiscountBdt = 0;
     let normalizedCouponCode: string | undefined;
     if (couponCode) {
       const couponResult = await validateCouponForPurchase({
@@ -1853,10 +1886,10 @@ app.post('/api/subscription/manual-payment', requireSupabaseUser, async (req, re
           error: couponResult.error ?? 'Invalid or unavailable coupon code.',
         });
       }
-      calculatedDiscountBdt = planTier === 'business' ? 0 : Math.min(basePrice, couponResult.discountBdt ?? 0);
+      couponDiscountBdt = planTier === 'business' ? 0 : Math.min(basePrice, couponResult.discountBdt ?? 0);
       normalizedCouponCode = couponResult.code;
     }
-    const finalAmount = Math.max(0, basePrice - calculatedDiscountBdt);
+    const finalAmount = Math.max(0, basePrice - couponDiscountBdt);
 
     const nowIso = new Date().toISOString();
     const newPaymentRequest: PaymentRequest = {
@@ -1873,7 +1906,7 @@ app.post('/api/subscription/manual-payment', requireSupabaseUser, async (req, re
       screenshot_url: screenshotUrl || undefined,
       status: 'pending',
       coupon_code: normalizedCouponCode,
-      discount_bdt: calculatedDiscountBdt,
+      discount_bdt: originalPrice - finalAmount,
       created_at: nowIso,
       updated_at: nowIso,
     };
@@ -2243,7 +2276,8 @@ app.post('/api/coupons/validate', async (req, res) => {
     }
 
     const tierConfig = getTierConfig(tierToEvaluate);
-    const basePrice = tierConfig.price_bdt;
+    const originalPrice = tierConfig.price_bdt;
+    const basePrice = getDiscountedPrice(tierToEvaluate);
     let discountBdt = 0;
     if (match.discount_type === 'percent') {
       discountBdt = Math.round((basePrice * match.discount_value) / 100);
@@ -2258,7 +2292,9 @@ app.post('/api/coupons/validate', async (req, res) => {
       discountType: match.discount_type,
       discountValue: match.discount_value,
       discountBdt,
-      originalPriceBdt: basePrice,
+      originalPriceBdt: originalPrice,
+      discountedPriceBdt: basePrice,
+      planDiscountBdt: originalPrice - basePrice,
       finalPriceBdt: Math.max(0, basePrice - discountBdt),
       message: `Code applied! ${match.discount_type === 'percent' ? `${match.discount_value}% off` : `${match.discount_value} BDT off`} saved ${discountBdt} BDT.`,
     });
@@ -2480,7 +2516,7 @@ app.post('/api/v1/promocodes/apply', async (req, res) => {
       code: cleanCode,
       planTier,
       buyerUserId: buyerUserId || null,
-      basePrice: tierConfig.price_bdt,
+      basePrice: getDiscountedPrice(planTier),
     });
     if (!result.ok) {
       return res.status(result.status ?? 400).json({
@@ -2496,7 +2532,9 @@ app.post('/api/v1/promocodes/apply', async (req, res) => {
       discountPercent: result.discountPercent,
       discountBdt: result.discountBdt,
       originalPriceBdt: tierConfig.price_bdt,
-      finalPriceBdt: Math.max(0, tierConfig.price_bdt - (result.discountBdt ?? 0)),
+      discountedPriceBdt: getDiscountedPrice(planTier),
+      planDiscountBdt: tierConfig.price_bdt - getDiscountedPrice(planTier),
+      finalPriceBdt: Math.max(0, getDiscountedPrice(planTier) - (result.discountBdt ?? 0)),
       creatorId: result.creatorId,
       creatorName: result.creatorName,
       commissionPercentage: result.commissionPercentage,
