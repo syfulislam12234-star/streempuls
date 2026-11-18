@@ -16,12 +16,29 @@ import {
 
 dotenv.config();
 
-const supabaseUrl = process.env.SUPABASE_URL;
-const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-export const SUPABASE_ADMIN_CONFIGURED = Boolean(supabaseUrl && supabaseServiceKey);
+const supabaseUrl = process.env.SUPABASE_URL?.trim();
+// This is intentionally the backend-only service-role secret, never the
+// browser anon/publishable key. The client is used for trusted API/worker
+// writes and bypasses RLS according to the database grants.
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+
+function isServiceRoleKey(key) {
+  if (typeof key !== 'string' || !key) return false;
+  // New Supabase secret keys are opaque; legacy service-role keys are JWTs.
+  if (key.startsWith('sb_secret_')) return true;
+  const payload = key.split('.')[1];
+  if (!payload) return false;
+  try {
+    return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')).role === 'service_role';
+  } catch {
+    return false;
+  }
+}
+
+export const SUPABASE_ADMIN_CONFIGURED = Boolean(supabaseUrl && isServiceRoleKey(supabaseServiceKey));
 
 if (!SUPABASE_ADMIN_CONFIGURED) {
-  console.warn('[Supabase Warning] SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY is missing from environment.');
+  console.warn('[Supabase Warning] A valid SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for trusted backend operations.');
 }
 
 export const supabase = createClient(supabaseUrl || 'https://placeholder.supabase.co', supabaseServiceKey || 'placeholder_key', {

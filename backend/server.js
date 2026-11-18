@@ -18,6 +18,7 @@ import {
 } from './streamPersistence.js';
 import { createStreamAuthMiddleware, getAccessibleStreams, getAuthorizedStream, isStreamAdmin, upsertUserToSupabase } from './streamAccess.js';
 import { enqueueStreamStart } from './streamStart.js';
+import { getSupabaseStreamChannelUsage, StreamChannelLimitError } from './streamChannelLimit.js';
 import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getDiscountedPrice, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
@@ -2006,7 +2007,7 @@ app.get('/api/streams', (req, res, next) => {
   }
 });
 
-app.post('/api/streams', async (req, res, next) => {
+app.post('/api/streams', async (req, res) => {
   try {
     let payload = normalizeStreamPayload(req.body);
     if (!payload.video_url) {
@@ -2033,12 +2034,41 @@ app.post('/api/streams', async (req, res, next) => {
       title: payload.title || resolvedVideo.title || titleFromVideoUrl(resolvedVideo.videoUrl),
     };
 
-    const { destinationLimit } = getStreamLimits(user);
+    const { channelLimit: fallbackChannelLimit, destinationLimit } = getStreamLimits(user);
     const streams = readStreams();
-    // Saved stream definitions are not running streams. Concurrent-stream
-    // limits are enforced by POST /api/streams/:id/start against the
-    // authoritative streams table, which only counts fresh active statuses.
-    // This lets a user create the next stream after a previous one is idle.
+    let channelLimit = fallbackChannelLimit;
+
+    if (SUPABASE_ADMIN_CONFIGURED) {
+      const usage = await getSupabaseStreamChannelUsage(supabase, userId);
+      channelLimit = usage.channelLimit;
+      if (usage.configuredCount >= channelLimit) {
+        return res.status(403).json({
+          success: false,
+          code: 'STREAM_CHANNEL_LIMIT_EXCEEDED',
+          error: `Your plan allows up to ${channelLimit} stream channel(s).`,
+        });
+      }
+    } else {
+      // Development/test fallback only. Production requires a service-role
+      // client so RLS cannot make quota checks or stream inserts unreliable.
+      if (process.env.NODE_ENV === 'production') {
+        console.error('[Stream Create] SUPABASE_SERVICE_ROLE_KEY is required for stream channel validation and persistence.');
+        return res.status(503).json({
+          success: false,
+          code: 'SUPABASE_ADMIN_NOT_CONFIGURED',
+          error: 'Stream creation is temporarily unavailable. Please try again later.',
+        });
+      }
+      const localConfiguredCount = streams.filter((stream) => stream.user_id === userId).length;
+      if (localConfiguredCount >= channelLimit) {
+        return res.status(403).json({
+          success: false,
+          code: 'STREAM_CHANNEL_LIMIT_EXCEEDED',
+          error: `Your plan allows up to ${channelLimit} stream channel(s).`,
+        });
+      }
+    }
+
     if (payload.destinations.length > destinationLimit) {
       return res.status(403).json({
         success: false,
@@ -2083,11 +2113,39 @@ app.post('/api/streams', async (req, res, next) => {
       updated_at: now,
     };
 
+    if (SUPABASE_ADMIN_CONFIGURED) {
+      // `supabase` is the server-only service-role client from supabase.js.
+      // Persist before changing the local catalog so a failed database insert
+      // never creates a local-only channel that bypasses the quota check.
+      await ensureStreamRecord(supabase, stream, user);
+    }
+
     streams.unshift(stream);
     writeStreams(streams);
     return res.status(201).json({ success: true, stream });
   } catch (error) {
-    return next(error);
+    // Keep the complete provider error in server logs for diagnosis while
+    // returning a stable response that does not disclose database internals.
+    console.error(`[Stream Create] Failed for user ${req.streamUser?.id || 'unknown'}:`, error);
+    if (error instanceof StreamChannelLimitError) {
+      return res.status(503).json({
+        success: false,
+        code: 'STREAM_CHANNEL_LIMIT_UNAVAILABLE',
+        error: 'Unable to verify your stream channel limit. Please try again later.',
+      });
+    }
+    if (error instanceof StreamPersistenceError) {
+      return res.status(503).json({
+        success: false,
+        code: 'STREAM_PERSISTENCE_FAILED',
+        error: 'Unable to create the stream right now. Please try again later.',
+      });
+    }
+    return res.status(500).json({
+      success: false,
+      code: 'STREAM_CREATE_FAILED',
+      error: 'Unable to create the stream right now. Please try again later.',
+    });
   }
 });
 

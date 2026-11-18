@@ -480,14 +480,18 @@ test('direct R2 upload, confirmation, private preview, and per-user asset isolat
   assert.equal(directStream.preprocess_profile, 'direct-stream-copy-v1');
   assert.equal(directStream.video_url, multipartConfirmation.asset.url, 'streams use the uploaded source directly');
 
-  // A saved idle stream must not consume the plan's concurrent live-stream
-  // slot. The status-aware limit is enforced when a stream is started.
+  // Saved channels, including idle ones, count toward the plan's strict
+  // channel limit. Production reads this total from Supabase; this test uses
+  // the development fallback because it deliberately has no Supabase setup.
   const nextIdleStreamResponse = await postJson(baseUrl, '/api/streams', {
     videoUrl: multipartConfirmation.asset.url,
     streamKey: 'next-idle-stream-key',
     rtmpServerUrl: 'rtmps://ingest.example.test/live',
   }, ownerToken);
-  assert.equal(nextIdleStreamResponse.status, 201, 'an idle stream definition does not block creating the next stream');
+  assert.equal(nextIdleStreamResponse.status, 403, 'an idle stream definition counts toward the configured channel limit');
+  const nextIdleStreamResult = await nextIdleStreamResponse.json();
+  assert.equal(nextIdleStreamResult.code, 'STREAM_CHANNEL_LIMIT_EXCEEDED');
+  assert.equal(nextIdleStreamResult.error, 'Your plan allows up to 1 stream channel(s).');
 
   // Previously this request asserted a 409 while the preprocessing queue ran.
   // Direct-ready uploads now pass API readiness checks and reach the worker.

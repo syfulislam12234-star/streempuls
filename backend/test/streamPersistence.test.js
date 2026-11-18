@@ -256,6 +256,7 @@ test('backend stream queries only select columns declared by the current schema'
     '../streamPersistence.js',
     '../streamStart.js',
     '../streamOwnership.js',
+    '../streamChannelLimit.js',
     '../worker.js',
   ];
   const runtimeSources = queryFiles.map((file) => fs.readFileSync(new URL(file, import.meta.url), 'utf8'));
