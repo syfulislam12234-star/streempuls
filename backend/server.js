@@ -2047,23 +2047,11 @@ app.post('/api/streams', async (req, res) => {
     if (SUPABASE_ADMIN_CONFIGURED) {
       const usage = await getSupabaseStreamChannelUsage(supabase, userId);
       if (usage.activeCount >= channelLimit) {
-        // Automatically stop existing active streams to free up channel slots
-        // so the new stream can be created immediately without manual deletion.
-        // This treats stream creation as an upsert/overwrite: previous active
-        // streams are transitioned to 'idle' (stopped) before the new record is saved.
-        const stopNow = new Date().toISOString();
-        const { error: stopError } = await supabase
-          .from('streams')
-          .update({ status: 'idle', ffmpeg_pid: null, updated_at: stopNow })
-          .eq('user_id', userId)
-          .in('status', Array.from(RUNNING_STREAM_STATUSES));
-        if (stopError) {
-          return res.status(503).json({
-            success: false,
-            code: 'STREAM_AUTO_STOP_FAILED',
-            error: 'Unable to stop existing streams to free up channel slots. Please try again later.',
-          });
-        }
+        return res.status(403).json({
+      success: false,
+      code: 'STREAM_CHANNEL_LIMIT_REACHED',
+      error: `Your plan allows up to ${channelLimit} live stream(s) at the same time and ${usage.activeCount} are running. Stop one before creating a new stream.`,
+    });
       }
     } else {
       // Development/test fallback only. Production requires a service-role
@@ -2078,17 +2066,11 @@ app.post('/api/streams', async (req, res) => {
       }
       const localConfiguredCount = streams.filter((stream) => stream.user_id === userId && RUNNING_STREAM_STATUSES.has(String(stream.status || '').toLowerCase())).length;
       if (localConfiguredCount >= channelLimit) {
-        // Automatically stop existing active streams to free up channel slots
-        // so the new stream can be created immediately without manual deletion.
-        const stopNow = new Date().toISOString();
-        for (const stream of streams) {
-          if (stream.user_id === userId && RUNNING_STREAM_STATUSES.has(String(stream.status || '').toLowerCase())) {
-            stream.status = 'idle';
-            stream.ffmpeg_pid = null;
-            stream.updated_at = stopNow;
-          }
-        }
-        writeStreams(streams);
+        return res.status(403).json({
+      success: false,
+      code: 'STREAM_CHANNEL_LIMIT_REACHED',
+      error: `Your plan allows up to ${channelLimit} live stream(s) at the same time and ${localConfiguredCount} are running. Stop one before creating a new stream.`,
+    });
       }
     }
 
