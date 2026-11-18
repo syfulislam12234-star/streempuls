@@ -627,8 +627,10 @@ test('maps database foreign-key errors to a safe profile failure', async () => {
   database.profileInsertError = { code: '23503', details: 'private FK detail' };
 
   const error = await assertRejectsWithCode(ensureStreamRecord(database, sampleStream(), sampleOwner()), 'PROFILE_NOT_FOUND');
-  assert.doesNotMatch(error.message, /private FK detail/);
-  assert.match(error.message, /UUID\/Auth-linked schema.*text-ID enterprise profile schema/i);
+  // 23503 is not a known schema/permission error, so its raw details are now
+  // surfaced alongside the PROFILE_NOT_FOUND code.
+  assert.match(error.message, /\[DB error 23503: .+ \| details: private FK detail \| hint: none\]$/);
+  assert.match(error.message, /UUID\/Auth-linked schema requires a matching auth.users identity/);
 });
 
 test('rejects a missing authenticated owner without persistence', async () => {
@@ -654,6 +656,39 @@ test('missing streams table returns actionable schema migration guidance', async
     'STREAM_LOOKUP_FAILED',
   );
   assert.equal(error.databaseCode, '42P01');
+
+test('unclassified database errors surface the raw code, message, details and hint', async () => {
+  const database = new FakeDatabase();
+  database.insertError = {
+    code: '23505',
+    message: 'duplicate key value violates unique constraint',
+    details: 'key (id)=(abc) already exists',
+    hint: 'Consider a different key.',
+  };
+  const errors = [];
+  const originalConsoleError = console.error;
+  console.error = (...args) => errors.push(args);
+
+  try {
+    const error = await assertRejectsWithCode(
+      ensureStreamRecord(database, sampleStream(), sampleOwner()),
+      'STREAM_INSERT_FAILED',
+    );
+
+    assert.equal(error.code, 'STREAM_INSERT_FAILED');
+    assert.equal(error.databaseCode, '23505');
+    assert.match(error.message, /\[DB error 23505: .+ \| details: .+ \| hint: .+\]$/);
+    assert.equal(errors[0][0], '[Supabase Unclassified Error]');
+    assert.equal(errors[0][1].code, '23505');
+    assert.equal(errors[0][1].message, 'duplicate key value violates unique constraint');
+    assert.equal(errors[0][1].details, 'key (id)=(abc) already exists');
+    assert.equal(errors[0][1].hint, 'Consider a different key.');
+  } finally {
+    console.error = originalConsoleError;
+  }
+});
+
+
   assert.match(error.message, /missing a required table.*supabase_enterprise_schema\.sql/i);
 });
 

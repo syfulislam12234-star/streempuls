@@ -2400,6 +2400,8 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
           // compatibility; expose an actionable HTTP code to clients.
           error.code = code === 'STREAM_ALREADY_ACTIVE' ? 'STREAM_STOP_REQUIRED' : code;
           if (cause instanceof StreamPersistenceError) {
+            error.diagnostics = cause.diagnostics;
+            error.databaseCode = cause.databaseCode;
             error.missingColumn = cause.missingColumn;
             error.checkedColumns = cause.checkedColumns;
             error.attemptedQuery = cause.attemptedQuery;
@@ -2637,10 +2639,19 @@ app.get('*', (req, res, next) => {
 
 app.use((error, _req, res, _next) => {
   console.error('[HTTP Error]', error);
-  return res.status(Number(error.status || error.statusCode) || 500).json({
+  const status = Number(error.status || error.statusCode) || 500;
+  const code = error.code || 'INTERNAL_SERVER_ERROR';
+  const payload = {
     success: false,
-    error: 'Internal server error',
-  });
+    error: error.message || 'Internal server error',
+    code,
+  };
+  // Surface diagnostics for persistence errors (e.g. STREAM_SYNC_FAILED)
+  // without exposing secrets such as stream keys or the service-role key.
+  if (error.diagnostics) {
+    payload.diagnostics = error.diagnostics;
+  }
+  return res.status(status).json(payload);
 });
 
 const connectedClients = new Set();

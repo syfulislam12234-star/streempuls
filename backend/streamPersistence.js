@@ -117,6 +117,22 @@ function databaseFailure(error, code, fallbackMessage, queryContext = null) {
       pgHint: error?.hint || null,
     };
   }
+  else {
+    // Any other database or network error (e.g. a numeric unique-violation
+    // code such as 23505, or a transient Supabase error) has no known
+    // mapping, so surface the raw diagnostic fields and append the real
+    // cause to the user-facing message instead of a generic fallback.
+    console.error('[Supabase Unclassified Error]', {
+      code: databaseCode,
+      message: error?.message,
+      details: error?.details,
+      hint: error?.hint,
+      table: queryContext?.table || null,
+      operation: queryContext?.operation || null,
+    });
+    message += ` [DB error ${databaseCode}: ${error?.message || 'unknown'} | details: ${error?.details || 'none'} | hint: ${error?.hint || 'none'}]`;
+  }
+
   return new StreamPersistenceError(code, message, databaseCode, diagnostics);
 }
 
@@ -158,6 +174,15 @@ function sameStream(existing, stream, profileId) {
     && existing.stream_key === stream.stream_key
     && existing.rtmp_server_url === stream.rtmp_server_url;
 }
+
+function isValueChanged(current, incoming) {
+  if (typeof current === 'string' && typeof incoming === 'string') {
+    return current.trim() !== incoming.trim();
+  }
+  return current !== incoming && current !== undefined && current !== null && incoming !== undefined && incoming !== null;
+}
+
+
 
 function sameDestination(left, right) {
   return left.platform === right.platform
@@ -295,33 +320,33 @@ export async function getRunningStreamSynchronizationState(database, streamId, p
   };
 }
 
-async function updateExistingStream(database, existing, stream, profileId, changedFields) {
-  const updates = Object.fromEntries(changedFields.map((field) => [field, stream[field]]));
+async function updateExistingStream(database, existing, values, profileId, changedFields) {
+  const updates = Object.fromEntries(changedFields.map((field) => [field, values[field]]));
   updates.updated_at = new Date().toISOString();
   const { error: updateError } = await database.from('streams')
     .update(updates)
-    .eq('id', stream.id)
+    .eq('id', values.id)
     .eq('user_id', profileId);
   if (updateError) {
     throw databaseFailure(updateError, 'STREAM_SYNC_FAILED', 'Could not synchronize the existing Supabase stream.', {
       table: 'streams', operation: 'update',
       columns: [...Object.keys(updates)],
-      filters: [['id', stream.id], ['user_id', profileId]],
+      filters: [['id', values.id], ['user_id', profileId]],
     });
   }
 
   const { data: synchronized, error: lookupError } = await database.from('streams')
     .select('id,user_id,video_url,stream_key,rtmp_server_url,status,last_heartbeat')
-    .eq('id', stream.id)
+    .eq('id', values.id)
     .eq('user_id', profileId)
     .maybeSingle();
   if (lookupError || !synchronized
-    || !sameStream(synchronized, { ...stream, user_id: profileId }, profileId)
-    || changedFields.some((field) => synchronized[field] !== stream[field])) {
+    || !sameStream(synchronized, { ...values, user_id: profileId }, profileId)
+    || changedFields.some((field) => synchronized[field] !== values[field])) {
     throw databaseFailure(lookupError, 'STREAM_SYNC_FAILED', 'Could not verify the synchronized Supabase stream.', {
       table: 'streams', operation: 'select',
       columns: ['id', 'user_id', 'video_url', 'stream_key', 'rtmp_server_url', 'status', 'last_heartbeat'],
-      filters: [['id', stream.id], ['user_id', profileId]],
+      filters: [['id', values.id], ['user_id', profileId]],
     });
   }
   return synchronized;
@@ -475,7 +500,7 @@ export async function ensureStreamRecord(database, stream, owner) {
       throw activeStreamSyncError(existing);
     }
     const changedFields = ['video_url', 'stream_key', 'rtmp_server_url']
-      .filter((field) => existing[field] !== databaseStream[field]);
+      .filter((field) => isValueChanged(existing[field], databaseStream[field]));
     if (changedFields.length > 0) {
       await updateExistingStream(database, existing, databaseStream, profileId, changedFields);
     }
