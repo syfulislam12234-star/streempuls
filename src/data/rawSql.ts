@@ -318,12 +318,12 @@ BEGIN
         RAISE EXCEPTION 'Account is suspended. Unable to schedule or start streams.';
     END IF;
 
-    IF (NEW.status IN ('queued', 'starting', 'live') AND (OLD IS NULL OR OLD.status NOT IN ('queued', 'starting', 'live'))) THEN
+    IF (NEW.status IN ('queued', 'starting', 'live', 'reconnecting', 'stopping') AND (OLD IS NULL OR OLD.status NOT IN ('queued', 'starting', 'live', 'reconnecting', 'stopping'))) THEN
         SELECT COUNT(*)
         INTO current_active_count
         FROM public.streams
         WHERE user_id = NEW.user_id
-          AND status IN ('queued', 'starting', 'live')
+          AND status IN ('queued', 'starting', 'live', 'reconnecting', 'stopping')
           AND id <> COALESCE(NEW.id, '00000000-0000-0000-0000-000000000000'::uuid);
 
         IF current_active_count >= user_max_limit THEN

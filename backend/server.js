@@ -18,7 +18,7 @@ import {
 } from './streamPersistence.js';
 import { createStreamAuthMiddleware, getAccessibleStreams, getAuthorizedStream, isStreamAdmin, upsertUserToSupabase } from './streamAccess.js';
 import { enqueueStreamStart } from './streamStart.js';
-import { getSupabaseStreamChannelUsage, StreamChannelLimitError } from './streamChannelLimit.js';
+import { getSupabaseStreamChannelUsage, StreamChannelLimitError, RUNNING_STREAM_STATUSES } from './streamChannelLimit.js';
 import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getDiscountedPrice, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
@@ -2046,7 +2046,7 @@ app.post('/api/streams', async (req, res) => {
     // channel_limit column no longer overrides the plan entitlement.
     if (SUPABASE_ADMIN_CONFIGURED) {
       const usage = await getSupabaseStreamChannelUsage(supabase, userId);
-      if (usage.configuredCount >= channelLimit) {
+      if (usage.activeCount >= channelLimit) {
         return res.status(403).json({
           success: false,
           code: 'STREAM_CHANNEL_LIMIT_EXCEEDED',
@@ -2064,7 +2064,7 @@ app.post('/api/streams', async (req, res) => {
           error: 'Stream creation is temporarily unavailable. Please try again later.',
         });
       }
-      const localConfiguredCount = streams.filter((stream) => stream.user_id === userId).length;
+      const localConfiguredCount = streams.filter((stream) => stream.user_id === userId && RUNNING_STREAM_STATUSES.has(String(stream.status || '').toLowerCase())).length;
       if (localConfiguredCount >= channelLimit) {
         return res.status(403).json({
           success: false,

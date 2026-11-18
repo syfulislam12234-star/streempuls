@@ -52,7 +52,7 @@ test('counts both configured and active Supabase streams against the profile cha
 
   const usage = await getSupabaseStreamChannelUsage(database, 'owner');
 
-  assert.deepEqual(usage, { channelLimit: 3, configuredCount: 3, activeCount: 2 });
+  assert.deepEqual(usage, { channelLimit: 3, configuredCount: 3, activeCount: 1 });
 });
 
 test('fails closed when Supabase cannot provide a valid profile channel limit', async () => {
