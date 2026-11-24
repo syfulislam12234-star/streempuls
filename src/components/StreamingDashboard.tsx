@@ -122,7 +122,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   const subscriptionTier = getSubscriptionTier(currentUser);
   const tierLimits = SUBSCRIPTION_TIER_LIMITS[subscriptionTier];
   const isBrandFree = Boolean(currentUser?.is_brand_free)
-    || (hasActiveSubscription(currentUser) && subscriptionTier !== 'free');
+    || (hasActiveSubscription(currentUser) && subscriptionTier !== 'starter');
   const [streams, setStreams] = useState<StreamRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
@@ -871,7 +871,6 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Delete</span>
                           </button>
-                        )}
                       </div>
                     </div>
                   </div>

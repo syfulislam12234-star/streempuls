@@ -7,7 +7,7 @@
  * 3. Autonomous Auto-Scaling Controller (Scales +1 container per 10 active users in tier).
  */
 
-export type SubscriptionTier = 'free' | 'starter' | 'basic' | 'pro' | 'business';
+export type SubscriptionTier = 'starter' | 'basic' | 'pro' | 'business';
 
 export interface TierResourceProfile {
   tier: SubscriptionTier;
@@ -29,9 +29,9 @@ export interface TierResourceProfile {
 }
 
 export const TIER_RESOURCE_PROFILES: Record<SubscriptionTier, TierResourceProfile> = {
-  free: {
-    tier: 'free',
-    label: 'Free Sandbox Tier',
+  starter: {
+    tier: 'starter',
+    label: 'Sandbox Tier',
     cpuLimit: '1.5 vCPU',
     cpuCores: 1.5,
     memoryLimitMb: 2048,
@@ -39,9 +39,9 @@ export const TIER_RESOURCE_PROFILES: Record<SubscriptionTier, TierResourceProfil
     maxBitrateKbps: 2500,
     maxResolution: '720p @ 30fps',
     maxDestinations: 1,
-    clusterId: 'cluster-tier-free-prod',
+    clusterId: 'cluster-tier-starter-prod',
     clusterName: 'Shared Sandbox Cluster (US-East / Hetzner)',
-    nodePool: 'worker-pool-shared-free',
+    nodePool: 'worker-pool-shared-starter',
     priorityLevel: 1,
     containerNice: 10,
     ffmpegThreads: 1,
@@ -180,7 +180,7 @@ class ClusterRegistry {
   }
 
   private bootstrapBaselineContainers() {
-    const tiers: SubscriptionTier[] = ['free', 'starter', 'basic', 'pro', 'business'];
+    const tiers: SubscriptionTier[] = ['starter', 'basic', 'pro', 'business'];
     tiers.forEach((tier) => {
       const profile = TIER_RESOURCE_PROFILES[tier];
       const id = `${profile.clusterId}-inst-01`;
@@ -388,7 +388,7 @@ class ClusterRegistry {
     tierUserCounts: Record<SubscriptionTier, number>,
     tierStreamCounts: Record<SubscriptionTier, number>
   ): ClusterStatusReport {
-    const tiers: SubscriptionTier[] = ['free', 'starter', 'basic', 'pro', 'business'];
+    const tiers: SubscriptionTier[] = ['starter', 'basic', 'pro', 'business'];
     const clusters: any = {};
     let totalActiveContainers = 0;
     let totalUsersManaged = 0;

@@ -5,9 +5,9 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
  * Connects directly to server-side Express API gateway endpoints.
  */
 
-export type SubscriptionTier = 'free' | 'starter' | 'basic' | 'pro' | 'business';
+export type SubscriptionTier = 'basic' | 'pro' | 'business';
 export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'paid' | 'cancelled' | 'expired' | 'blocked';
-const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'starter', 'basic', 'pro', 'business'];
+const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['basic', 'pro', 'business'];
 const PAID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['basic', 'pro', 'business'];
 
 export interface PlanCatalogEntry {
@@ -30,23 +30,34 @@ export interface PlanCatalogEntry {
 }
 
 export const DEFAULT_PLAN_CATALOG: PlanCatalogEntry[] = [
-  { tier: 'free', display_name: 'Free Plan', price_bdt: 0, duration_days: 3, channel_limit: 1, video_limit: 1, hour_limit: 3, has_watermark: true, is_brand_free: false, badge_text: '3 Days Trial', price_note: '3 days · 3-hour total limit · 720p · up to 4 Mbps', is_popular: false, features: ['1 Channel live broadcast', '1 Video live loop', '3 Days free trial · 3 hours total streaming', 'Crystal-clear 720p HD quality (up to 4 Mbps)', 'No live backup', 'Automated "Power of StreamPulse" watermark & forced app link in description'], display_order: 1, is_active: true },
-  { tier: 'basic', display_name: 'Basic Plan', price_bdt: 1200, duration_days: 30, channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'Single channel continuous stream · up to 7 Mbps', is_popular: false, features: ['1 Channel live broadcast', '1 Video live loop', 'Sharp 720p HD or 1080p Full HD quality (up to 7 Mbps)', 'Secure 5 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 2, is_active: true },
-  { tier: 'pro', display_name: 'Pro Plan', price_bdt: 3500, duration_days: 30, channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'Multi-channel 24/7 broadcasting · up to 10 Mbps', is_popular: true, features: ['3 Channels live broadcast', '3 Videos live loops', 'Smooth 720p HD or 1080p Full HD quality (up to 10 Mbps)', 'Secure 15 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 3, is_active: true },
-  { tier: 'business', display_name: 'Business Plan', price_bdt: 8000, duration_days: 30, channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'High-capacity continuous studio · up to 12 Mbps', is_popular: false, features: ['5 Channels live broadcast', '5 Videos live loops', 'Ultra-sharp 1080p Full HD or 2K QHD quality (up to 12 Mbps)', 'Secure 50 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 4, is_active: true },
+  { tier: 'basic', display_name: 'Basic Plan', price_bdt: 1200, duration_days: 30, channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'Single channel continuous stream · up to 7 Mbps', is_popular: false, features: ['1 Channel live broadcast', '1 Video live loop', 'Sharp 720p HD or 1080p Full HD quality (up to 7 Mbps)', 'Secure 5 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 1, is_active: true },
+  { tier: 'pro', display_name: 'Pro Plan', price_bdt: 3500, duration_days: 30, channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'Multi-channel 24/7 broadcasting · up to 10 Mbps', is_popular: true, features: ['3 Channels live broadcast', '3 Videos live loops', 'Smooth 720p HD or 1080p Full HD quality (up to 10 Mbps)', 'Secure 15 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 2, is_active: true },
+  { tier: 'business', display_name: 'Business Plan', price_bdt: 8000, duration_days: 30, channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'High-capacity continuous studio · up to 12 Mbps', is_popular: false, features: ['5 Channels live broadcast', '5 Videos live loops', 'Ultra-sharp 1080p Full HD or 2K QHD quality (up to 12 Mbps)', 'Secure 50 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 3, is_active: true },
 ];
 
 export function applyPlanCatalog(plans: PlanCatalogEntry[]): void {
   for (const plan of plans) {
-    SUBSCRIPTION_TIER_LIMITS[plan.tier] = {
-      channel_limit: plan.channel_limit,
-      video_limit: plan.video_limit,
-      hour_limit: plan.hour_limit,
-      has_watermark: plan.has_watermark,
-      is_brand_free: plan.is_brand_free,
-    };
+    // Only apply tiers that are in the valid paid tiers
+    if (VALID_SUBSCRIPTION_TIERS.includes(plan.tier as SubscriptionTier)) {
+      SUBSCRIPTION_TIER_LIMITS[plan.tier as SubscriptionTier] = {
+        channel_limit: plan.channel_limit,
+        video_limit: plan.video_limit,
+        hour_limit: plan.hour_limit,
+        has_watermark: plan.has_watermark,
+        is_brand_free: plan.is_brand_free,
+      };
+    }
   }
-  SUBSCRIPTION_TIER_LIMITS.starter = { ...SUBSCRIPTION_TIER_LIMITS.free };
+  // Remove any tier keys that are not valid paid tiers
+  const validKeys = Object.keys(SUBSCRIPTION_TIER_LIMITS).filter(
+    (key) => VALID_SUBSCRIPTION_TIERS.includes(key as SubscriptionTier)
+  );
+  // Rebuild limits object with only valid tiers
+  const filteredLimits: Record<SubscriptionTier, any> = {};
+  validKeys.forEach((key) => {
+    filteredLimits[key as SubscriptionTier] = SUBSCRIPTION_TIER_LIMITS[key as SubscriptionTier];
+  });
+  Object.assign(SUBSCRIPTION_TIER_LIMITS, filteredLimits);
 }
 
 export const SUBSCRIPTION_TIER_LIMITS: Record<SubscriptionTier, {
@@ -56,7 +67,6 @@ export const SUBSCRIPTION_TIER_LIMITS: Record<SubscriptionTier, {
   has_watermark: boolean;
   is_brand_free: boolean;
 }> = {
-  free: { channel_limit: 1, video_limit: 1, hour_limit: 3, has_watermark: true, is_brand_free: false },
   basic: { channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true },
   pro: { channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true },
   business: { channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true },
@@ -133,16 +143,18 @@ function getActivePaidPlan(user: Partial<UserProfile> | null | undefined): { tie
     : null;
 }
 
-export function getSubscriptionTier(user: Partial<UserProfile> | null | undefined): SubscriptionTier {
+export function getSubscriptionTier(user: Partial<UserProfile> | null | undefined): SubscriptionTier | null {
   // `plan_tier` is the entitlement updated by the profile/payment workflow.
   // Read it before any retained-plan fallback so an administrator's latest
   // profile change wins over a stale browser/session value.
-  return normalizeSubscriptionTier((user as any)?.plan_tier)
-    || normalizeSubscriptionTier(user?.subscription_tier)
-    // Retain the old paid tier for an expired legacy profile so billing can
-    // offer a clear renewal action. It never grants access by itself.
-    || getStoredPaidPlanTier(user)
-    || 'free';
+  const planTier = normalizeSubscriptionTier((user as any)?.plan_tier);
+  const subscriptionTier = normalizeSubscriptionTier(user?.subscription_tier);
+  const storedPaidTier = getStoredPaidPlanTier(user);
+  // If no valid tier found, return null (new/unpaid user has no active tier yet)
+  if (planTier) return planTier;
+  if (subscriptionTier) return subscriptionTier;
+  if (storedPaidTier) return storedPaidTier;
+  return null;
 }
 
 export function hasActiveSubscription(
@@ -152,6 +164,9 @@ export function hasActiveSubscription(
   const status = getProfileSubscriptionStatus(user);
   const normalizedTier = getSubscriptionTier(user);
 
+  // If user has no active subscription tier, they don't have paid access
+  if (normalizedTier === null) return false;
+
   // Paid access requires both a paid/active profile state and an unexpired
   // period when an end date is available. A legacy profile with no period end
   // retains its active status instead of being incorrectly locked.
@@ -159,11 +174,9 @@ export function hasActiveSubscription(
     return ['active', 'paid'].includes(status) && !isSubscriptionExpired(user, now);
   }
 
-  // Preserve the time-limited free/starter trial behaviour.
+  // No paid tier grants active paid access
   if (!['active', 'paid'].includes(status)) return false;
-  if (!['free', 'starter'].includes(normalizedTier)) return false;
-  const periodEnd = getSubscriptionPeriodEnd(user);
-  return periodEnd !== null && periodEnd > now;
+  return false;
 }
 
 export interface UserProfile {
@@ -695,10 +708,10 @@ function createProfileFromAuthUser(user: any): UserProfile {
     email,
     full_name: fullName,
     role: 'user',
-    plan_tier: 'free',
-    subscription_tier: 'free',
+    plan_tier: null,
+    subscription_tier: null,
     subscription_status: 'unpaid',
-    ...SUBSCRIPTION_TIER_LIMITS.free,
+    ...SUBSCRIPTION_TIER_LIMITS.basic, // default to basic limits until plan selected
     price_bdt: 0,
     created_at: user?.created_at || now,
     updated_at: user?.updated_at || now,

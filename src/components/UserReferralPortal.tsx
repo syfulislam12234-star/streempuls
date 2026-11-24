@@ -66,7 +66,7 @@ export const UserReferralPortal: React.FC<UserReferralPortalProps> = ({
   const [isWithdrawalModalOpen, setIsWithdrawalModalOpen] = useState<boolean>(false);
 
   const subscriptionTier = getSubscriptionTier(currentUser);
-  const isStarterFree = subscriptionTier === 'free' || !hasActiveSubscription(currentUser);
+  const isStarterFree = subscriptionTier === 'starter' || !hasActiveSubscription(currentUser);
 
   const availableBalance = summary?.reward_credits_bdt ?? currentUser.reward_credits_bdt ?? 0;
   const buyerDiscountPercent = summary?.affiliate_discount_percent ?? 15;

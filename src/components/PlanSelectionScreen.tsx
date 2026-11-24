@@ -26,8 +26,10 @@ interface PlanSelectionScreenProps {
 }
 
 const PLAN_STYLES: Record<PlanCatalogEntry['tier'], { label: string; card: string; badge: string; button: string }> = {
-  free: { label: 'text-slate-400', card: 'bg-slate-900/80 border-slate-800 hover:border-slate-700', badge: 'bg-slate-800 text-slate-300 border-slate-700', button: 'bg-slate-800 hover:bg-slate-700 text-slate-200' },
   basic: { label: 'text-blue-400', card: 'bg-slate-900/80 border-slate-800 hover:border-slate-700', badge: 'bg-blue-500/10 text-blue-300 border-blue-500/20', button: 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-blue-950/60' },
+  pro: { label: 'text-red-400', card: 'bg-slate-900 border-red-500 border-2 shadow-red-950/40 ring-4 ring-red-500/10', badge: 'bg-red-500/10 text-red-300 border-red-500/20', button: 'bg-gradient-to-r from-red-600 via-rose-600 to-red-600 hover:from-red-500 hover:to-rose-600 text-white shadow-red-950/80' },
+  business: { label: 'text-purple-400', card: 'bg-slate-900/80 border-slate-800 hover:border-slate-700', badge: 'bg-purple-500/10 text-purple-300 border-purple-500/20', button: 'bg-gradient-to-r from-purple-600 to-violet-600 hover:from-purple-500 hover:to-violet-500 text-white shadow-purple-950/60' },
+};
   pro: { label: 'text-red-400', card: 'bg-slate-900 border-red-500 border-2 shadow-red-950/40 ring-4 ring-red-500/10', badge: 'bg-red-500/10 text-red-300 border-red-500/20', button: 'bg-gradient-to-r from-red-600 via-rose-600 to-red-600 hover:from-red-500 hover:to-rose-500 text-white shadow-red-950/80' },
   business: { label: 'text-purple-400', card: 'bg-slate-900/80 border-slate-800 hover:border-slate-700', badge: 'bg-purple-500/10 text-purple-300 border-purple-500/20', button: 'bg-gradient-to-r from-purple-600 to-violet-600 hover:from-purple-500 hover:to-violet-500 text-white shadow-purple-950/60' },
 };
@@ -158,23 +160,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
     return () => clearInterval(timer);
   }, []);
 
-  // 1. Activate Free Trial
-  const handleSelectFreeTrial = async () => {
-    setIsProcessing(true);
-    setErrorMsg(null);
-    try {
-      const updated = await apiClient.selectPlan({
-        planTier: 'free',
-      });
-      onPlanActivated(updated);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to activate Free Trial. Please try again.');
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  // 2. Open Paid Checkout (Direct manual payment modal)
+  // 1. Open Paid Checkout (Direct manual payment modal)
   const handleOpenPaidCheckout = (tier: SubscriptionTier) => {
     setSelectedPlanForPayment(tier);
     setErrorMsg(null);
@@ -381,9 +367,8 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-12">
         {plans.map((plan) => {
           const style = PLAN_STYLES[plan.tier];
-          const isFree = plan.tier === 'free';
           const isCurrentPlan = plan.tier === activePlanTier;
-          const isExpiredPlan = !isFree && plan.tier === expiredPlanTier;
+          const isExpiredPlan = plan.tier === expiredPlanTier;
           const discountedPriceBdt = plan.discounted_price ?? Math.round(plan.price_bdt * 0.67);
           return (
             <div key={plan.tier} className={`relative rounded-3xl border p-6 flex flex-col justify-between transition-all duration-200 shadow-xl ${style.card}`}>
@@ -396,13 +381,11 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
                   </span>
                 </div>
                 <div>
-                  {!isFree && (
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="text-xs font-semibold text-slate-500 line-through">{plan.price_bdt.toLocaleString()} BDT</span>
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-extrabold tracking-wide">33% OFF</span>
-                    </div>
-                  )}
-                  <div className="flex items-baseline space-x-1"><span className="text-3xl font-extrabold text-white">{(isFree ? plan.price_bdt : discountedPriceBdt).toLocaleString()}</span><span className="text-sm font-semibold text-slate-400">BDT</span></div>
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="text-xs font-semibold text-slate-500 line-through">{plan.price_bdt.toLocaleString()} BDT</span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-extrabold tracking-wide">33% OFF</span>
+                  </div>
+                  <div className="flex items-baseline space-x-1"><span className="text-3xl font-extrabold text-white">{discountedPriceBdt.toLocaleString()}</span><span className="text-sm font-semibold text-slate-400">BDT</span></div>
                   <p className="text-xs text-slate-400 mt-1">{plan.price_note}</p>
                 </div>
                 <div className="pt-4 border-t border-slate-800 space-y-3 text-xs text-slate-300">
@@ -415,10 +398,10 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
                 </div>
               </div>
               <div className="pt-6">
-                <button onClick={isCurrentPlan ? onClose : isFree ? handleSelectFreeTrial : () => handleOpenPaidCheckout(plan.tier)} disabled={!isCurrentPlan && isProcessing} className={`w-full py-3.5 px-4 rounded-2xl text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md cursor-pointer flex items-center justify-center space-x-2 ${isCurrentPlan ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-950/60' : style.button}`}>
-                  {isProcessing && isFree ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  <span>{isCurrentPlan ? 'Return to Studio' : isFree ? 'Select Free Trial' : isExpiredPlan ? `Renew ${discountedPriceBdt.toLocaleString()} BDT` : `Pay ${discountedPriceBdt.toLocaleString()} BDT`}</span>
-                  {(isCurrentPlan || !isFree) && <ArrowRight className="w-3.5 h-3.5" />}
+                <button onClick={isCurrentPlan ? onClose : () => handleOpenPaidCheckout(plan.tier)} disabled={!isCurrentPlan && isProcessing} className={`w-full py-3.5 px-4 rounded-2xl text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md cursor-pointer flex items-center justify-center space-x-2 ${isCurrentPlan ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-950/60' : style.button}`}>
+                  {isProcessing ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  <span>{isCurrentPlan ? 'Return to Studio' : isExpiredPlan ? `Renew ${discountedPriceBdt.toLocaleString()} BDT` : `Pay ${discountedPriceBdt.toLocaleString()} BDT`}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>

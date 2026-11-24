@@ -509,7 +509,7 @@ function MainApp() {
                     email: 'streamer@streampulse.io',
                     full_name: 'Streamer',
                     role: 'user',
-                    subscription_tier: 'free',
+                    subscription_tier: 'starter',
                     subscription_status: 'unpaid',
                     channel_limit: 1,
                     video_limit: 1,

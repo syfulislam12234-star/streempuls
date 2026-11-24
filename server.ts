@@ -209,7 +209,7 @@ export function broadcastConfigUpdate(section: string, payload: any) {
   }
 }
 
-export type SubscriptionTier = 'free' | 'starter' | 'basic' | 'pro' | 'business';
+export type SubscriptionTier = 'starter' | 'basic' | 'pro' | 'business';
 export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'paid' | 'cancelled' | 'expired' | 'blocked';
 
 export interface PaymentRequest {
@@ -337,13 +337,13 @@ export interface StreamTelemetryData {
   timestamp: string;
 }
 
-const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'starter', 'basic', 'pro', 'business'];
+const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['basic', 'pro', 'business'];
 
-function normalizeSubscriptionTier(value: unknown): SubscriptionTier {
+function normalizeSubscriptionTier(value: unknown): SubscriptionTier | null {
   const tier = typeof value === 'string' ? value.trim().toLowerCase() : '';
   return VALID_SUBSCRIPTION_TIERS.includes(tier as SubscriptionTier)
     ? tier as SubscriptionTier
-    : 'free';
+    : null;
 }
 
 function getProfilePeriodEndMs(profile: any): number | null {
@@ -370,7 +370,7 @@ function normalizeProfileSubscription(profile: any): any {
   };
   const tier = normalizeKnownTier(profile.plan_tier)
     || normalizeKnownTier(profile.subscription_tier)
-    || 'free';
+    || 'starter';
   const reportedStatus = typeof profile.subscription_status === 'string'
     ? profile.subscription_status.trim().toLowerCase()
     : undefined;
@@ -390,16 +390,6 @@ function normalizeProfileSubscription(profile: any): any {
 
 function getTierConfig(tier: SubscriptionTier) {
   switch (normalizeSubscriptionTier(tier)) {
-    case 'free':
-      return {
-        channel_limit: 1,
-        video_limit: 1,
-        duration_days: 3,
-        hour_limit: 10,
-        has_watermark: true,
-        is_brand_free: false,
-        price_bdt: 0,
-      };
     case 'starter':
       return {
         channel_limit: 1,
@@ -528,7 +518,7 @@ function readLocalUsers(): UserProfile[] {
       password: 'password123',
       full_name: 'New Streamer',
       role: 'user',
-      subscription_tier: 'free',
+      subscription_tier: 'starter',
       subscription_status: 'unpaid',
       channel_limit: 1,
       video_limit: 1,
@@ -1450,14 +1440,15 @@ app.post('/api/auth/register', async (req, res) => {
       return res.status(400).json({ success: false, error: 'User already exists with this email address' });
     }
 
-    const tierConfig = getTierConfig('free');
+    // New users start with no active subscription tier - they must select a paid plan
+    const tierConfig = getTierConfig('basic'); // basic limits as default until plan selected
     const newProfile: UserProfile = {
       id: crypto.randomUUID(),
       email: cleanEmail,
       password: password || 'password123',
       full_name: full_name?.trim() || cleanEmail.split('@')[0],
       role: 'user',
-      subscription_tier: 'free',
+      subscription_tier: null, // No active tier until plan selected
       subscription_status: 'unpaid', // Verification: Default to 'unpaid' upon registration!
       ...tierConfig,
       created_at: new Date().toISOString(),
@@ -1498,14 +1489,15 @@ app.post('/api/auth/login', async (req, res) => {
 
     if (!user) {
       // Auto-register test user if logging in with new test email, defaulting to unpaid
-      const tierConfig = getTierConfig('free');
+      // New users start with no active subscription tier - they must select a paid plan
+      const tierConfig = getTierConfig('basic'); // basic limits as default until plan selected
       user = {
         id: crypto.randomUUID(),
         email: cleanEmail,
         password: password || 'password123',
         full_name: cleanEmail.split('@')[0],
         role: 'user',
-        subscription_tier: 'free',
+        subscription_tier: null, // No active tier until plan selected
         subscription_status: 'unpaid', // Defaults to unpaid
         ...tierConfig,
         created_at: new Date().toISOString(),
@@ -1589,7 +1581,7 @@ app.post('/api/subscription/select-plan', async (req, res) => {
     notifications.unshift({
       id: crypto.randomUUID(),
       user_id: updatedUser.id,
-      title: '🎉 Free Trial Activated',
+      title: '🎉 Plan Activated',
       message: `Your ${planTier.toUpperCase()} plan is active for ${durationDaysWithBonus} days. Automated broadcasting studio unlocked!`,
       type: 'system',
       is_read: false,
@@ -2394,8 +2386,8 @@ app.get('/api/v1/promocodes/user/:userId', async (req, res) => {
         affiliate_discount_percent: discountPercent,
         affiliate_commission_percentage: commissionPercentage,
         affiliate_reward_bdt_per_use: commissionPercentage,
-        can_generate_codes: tier !== 'free' && ['active', 'paid'].includes(user.subscription_status),
-        tier_restriction_reason: tier === 'free' || !['active', 'paid'].includes(user.subscription_status)
+        can_generate_codes: tier !== 'starter' && ['active', 'paid'].includes(user.subscription_status),
+        tier_restriction_reason: tier === 'starter' || !['active', 'paid'].includes(user.subscription_status)
           ? 'Referral cash rewards are available to eligible active paid-plan members.'
           : undefined,
         total_referral_earnings_bdt: promoCode.total_earned_bdt,
@@ -2427,8 +2419,8 @@ const handleCreatePromoCodeRoute = (req: express.Request, res: express.Response)
     }
 
     // SERVER-SIDE TIER RESTRICTION:
-    // Starter Free users are blocked with a clear upgrade prompt
-    if (user.subscription_tier === 'free' || user.subscription_status !== 'active') {
+    // Starter (no paid plan) users are blocked with a clear upgrade prompt
+    if (user.subscription_tier === 'starter' || user.subscription_status !== 'active') {
       return res.status(403).json({
         success: false,
         error: 'Starter Free users cannot create referral promo codes. Please upgrade to Creator Pro or Ultra to unlock affiliate referral codes and cash rewards.',
@@ -3103,11 +3095,11 @@ app.get('/api/v1/admin/stats', adminKeyAuthMiddleware, async (_req, res) => {
     const approvedPayments = payments.filter((p: any) => p.status === 'approved');
     const totalPaymentsRevenue = approvedPayments.reduce((sum, p) => sum + (p.amount_bdt || 0), 0);
 
-    const tierCounts: Record<SubscriptionTier, number> = { free: 0, starter: 0, basic: 0, pro: 0, business: 0 };
+    const tierCounts: Record<SubscriptionTier, number> = { starter: 0, basic: 0, pro: 0, business: 0 };
     const statusCounts: Record<string, number> = { active: 0, pending: 0, unpaid: 0, expired: 0, cancelled: 0, blocked: 0 };
 
     users.forEach((u: any) => {
-      const t = (u.subscription_tier as SubscriptionTier) || 'free';
+      const t = (u.subscription_tier as SubscriptionTier) || 'starter';
       const s = u.subscription_status || 'unpaid';
       if (tierCounts[t] !== undefined) tierCounts[t]++;
       statusCounts[s] = (statusCounts[s] || 0) + 1;
@@ -3552,8 +3544,8 @@ app.post('/api/streams', async (req, res) => {
     }
 
     let finalDescription = description ? String(description).slice(0, 500) : '';
-    // Free plan: automated "Power of StreamPulse" watermarking and forced app link
-    if (currentUser?.subscription_tier === 'free' || currentUser?.has_watermark) {
+    // No paid plan: automated "Power of StreamPulse" watermarking and forced app link
+    if (currentUser?.subscription_tier === 'starter' || currentUser?.has_watermark) {
       const watermark = '\n\n⚡ Power of StreamPulse - 24/7 Automated Live Broadcasting (https://streampulse.io)';
       if (!finalDescription.includes('StreamPulse')) {
         finalDescription = (finalDescription + watermark).slice(0, 500);
