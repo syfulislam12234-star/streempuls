@@ -33,6 +33,7 @@ test('plan catalog keeps defaults when Supabase is unavailable', async () => {
     [[720, 4000], [1080, 6000], [1080, 8000], [1080, 8000]],
   );
   assert.equal(DEFAULT_PLAN_CATALOG.length, 4);
+  assert.equal(DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === 'free').is_active, false);
   const planText = DEFAULT_PLAN_CATALOG.map((plan) => [plan.price_note, ...plan.features].join(' ')).join(' ');
   assert.doesNotMatch(planText, /2K|QHD/i);
   assert.match(DEFAULT_PLAN_CATALOG[1].price_note, /6 Mbps/);

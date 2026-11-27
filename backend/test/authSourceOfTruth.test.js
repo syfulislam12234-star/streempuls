@@ -37,6 +37,8 @@ test('subscription mutations require authentication and do not write users.json'
   const checkout = serverSource.slice(serverSource.indexOf("app.post('/api/subscription/checkout'"), serverSource.indexOf("// Every stream route"));
   assert.match(selectPlan, /requireStreamAuthentication/);
   assert.match(selectPlan, /const profile = req\.streamUser/);
+  assert.match(selectPlan, /!isStreamAdmin\(req\.streamUser\) && requestedTier === 'free'/);
+  assert.match(selectPlan, /Free plan is no longer available\. Please choose a paid plan\./);
   assert.doesNotMatch(selectPlan, /userId && userId !== req\.streamUser\.id/);
   assert.match(checkout, /requireStreamAuthentication/);
   assert.doesNotMatch(selectPlan, /readUsers\(|writeUsers\(/);

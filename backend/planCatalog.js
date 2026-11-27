@@ -25,7 +25,7 @@ export const DEFAULT_PLAN_CATALOG = [
     hour_limit: 3, max_height: 720, max_bitrate_kbps: 4000, has_watermark: true, is_brand_free: false, badge_text: '3 Days Trial',
     price_note: '3 days · 3-hour total limit · 720p · up to 4 Mbps', is_popular: false,
     features: ['1 Channel live broadcast', '1 Video live loop', '3 Days free trial · 3 hours total streaming', 'Crystal-clear 720p HD quality (up to 4 Mbps)', 'No live backup', 'Automated "Power of StreamPulse" watermark & forced app link in description'],
-    display_order: 1, is_active: true,
+    display_order: 1, is_active: false,
   },
   {
     tier: 'basic', display_name: 'Basic Plan', price_bdt: 1200, duration_days: 30, channel_limit: 1, video_limit: 1,

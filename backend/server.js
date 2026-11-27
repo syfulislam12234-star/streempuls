@@ -1863,6 +1863,9 @@ app.post('/api/subscription/select-plan', requireStreamAuthentication, async (re
     if (!['free', 'starter', 'basic', 'pro', 'business'].includes(requestedTier)) {
       return res.status(400).json({ success: false, error: 'A valid planTier is required' });
     }
+    if (!isStreamAdmin(req.streamUser) && requestedTier === 'free') {
+      return res.status(403).json({ success: false, error: 'Free plan is no longer available. Please choose a paid plan.' });
+    }
     const planTier = requestedTier === 'starter' ? 'free' : requestedTier;
     const tierConfig = getTierConfig(planTier);
     if (!tierConfig) {
