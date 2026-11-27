@@ -361,14 +361,14 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
       </div>
 
       {/* 4 Required Subscription Plan Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-12">
+      <div className="flex flex-wrap justify-center gap-6 mb-12">
         {plans.filter((plan) => plan.is_active && (plan.tier as string) !== 'free').map((plan) => {
           const style = PLAN_STYLES[plan.tier];
           const isCurrentPlan = plan.tier === activePlanTier;
           const isExpiredPlan = plan.tier === expiredPlanTier;
           const discountedPriceBdt = plan.discounted_price ?? Math.round(plan.price_bdt * 0.67);
           return (
-            <div key={plan.tier} className={`relative rounded-3xl border p-6 flex flex-col justify-between transition-all duration-200 shadow-xl ${style.card}`}>
+            <div key={plan.tier} className={`w-full max-w-[320px] relative rounded-3xl border p-6 flex flex-col justify-between transition-all duration-200 shadow-xl ${style.card}`}>
               {plan.is_popular && <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-gradient-to-r from-red-600 to-rose-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm">Most Popular</div>}
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
