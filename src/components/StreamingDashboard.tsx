@@ -871,6 +871,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                             <Trash2 className="w-3.5 h-3.5" />
                             <span>Delete</span>
                           </button>
+                        )}
                       </div>
                     </div>
                   </div>
