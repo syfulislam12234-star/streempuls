@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   User,
@@ -30,7 +30,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onAuthSuccess,
   onOpenLegal,
 }) => {
-  const [mode, setMode] = useState<'register' | 'login'>('register');
+  const [hasAccountOnDevice, setHasAccountOnDevice] = useState(() => {
+    try {
+      return localStorage.getItem('streempulse_has_account') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [mode, setMode] = useState<'register' | 'login'>(() => hasAccountOnDevice ? 'login' : 'register');
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
@@ -40,6 +47,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [localShowLegal, setLocalShowLegal] = useState(false);
   const [localInitialTab, setLocalInitialTab] = useState<'terms' | 'privacy'>('terms');
   const [localInitialSection, setLocalInitialSection] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    let hasAccount = false;
+    try {
+      hasAccount = localStorage.getItem('streempulse_has_account') === '1';
+    } catch {}
+    setHasAccountOnDevice(hasAccount);
+    setMode(hasAccount ? 'login' : 'register');
+  }, [isOpen]);
+
+  const rememberAccountOnDevice = () => {
+    try {
+      localStorage.setItem('streempulse_has_account', '1');
+    } catch {}
+    setHasAccountOnDevice(true);
+  };
 
   const handleOpenLegalClick = (tab?: 'terms' | 'privacy', sectionId?: string) => {
     if (onOpenLegal) {
@@ -88,6 +113,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           password,
         });
       }
+
+      if (mode === 'register' || user) rememberAccountOnDevice();
 
       if (!user) {
         setMode('login');
@@ -256,21 +283,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </form>
 
         {/* Toggle between Register & Login */}
-        <div className="text-center pt-2">
-          <button
-            type="button"
-            onClick={() => {
-              setMode(mode === 'register' ? 'login' : 'register');
-              setErrorMsg(null);
-              setNoticeMsg(null);
-            }}
-            className="text-xs text-slate-400 hover:text-white underline transition-all duration-300 ease-in-out cursor-pointer"
-          >
-            {mode === 'register'
-              ? 'Already have an account? Sign In'
-              : "Don't have an account? Create one"}
-          </button>
-        </div>
+        {!hasAccountOnDevice && (
+          <div className="text-center pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMode(mode === 'register' ? 'login' : 'register');
+                setErrorMsg(null);
+                setNoticeMsg(null);
+              }}
+              className="text-xs text-slate-400 hover:text-white underline transition-all duration-300 ease-in-out cursor-pointer"
+            >
+              {mode === 'register'
+                ? 'Already have an account? Sign In'
+                : "Don't have an account? Create one"}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Local Legal Terms Modal Fallback */}
