@@ -117,7 +117,10 @@ export async function fetchSupabaseProfileForBearerToken(authorization, client =
   if (!accessToken) return null;
 
   const { data: authData, error: authError } = await client.auth.getUser(accessToken);
-  if (authError || !authData.user?.id) return null;
+  if (authError || !authData.user?.id) {
+    console.warn('[Auth] getUser failed:', authError?.message || 'no user');
+    return null;
+  }
 
   const { data: profile, error: profileError } = await client
     .from('profiles')
@@ -125,6 +128,7 @@ export async function fetchSupabaseProfileForBearerToken(authorization, client =
     .eq('id', authData.user.id)
     .maybeSingle();
   if (profileError) throw profileError;
+  if (!profile) console.warn('[Auth] No profiles row for auth user id', authData.user.id);
   return profile || null;
 }
 
@@ -156,6 +160,7 @@ export function createStreamAuthMiddleware(getUsers = fetchUsersFromSupabase, {
   useSupabaseAuth = SUPABASE_ADMIN_CONFIGURED,
   getSupabaseProfile = fetchSupabaseProfileForBearerToken,
 } = {}) {
+  let legacyAuthWarningLogged = false;
   return async (req, res, next) => {
     const authenticate = (users) => {
       const user = authenticateBearerToken(req.get('authorization'), users);
@@ -170,6 +175,10 @@ export function createStreamAuthMiddleware(getUsers = fetchUsersFromSupabase, {
         if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
         req.streamUser = user;
         return next();
+      }
+      if (!legacyAuthWarningLogged) {
+        legacyAuthWarningLogged = true;
+        console.warn('[Auth] Supabase Auth is not configured; legacy token auth is active.');
       }
       const users = getUsers();
       return users && typeof users.then === 'function'
