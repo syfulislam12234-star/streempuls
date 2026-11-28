@@ -27,6 +27,17 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
   const backendDockerIgnore = readProjectFile('backend/.dockerignore');
 
   assert.match(rootApi, /COPY backend\/ \.\/backend\//, 'root API image copies the complete backend tree');
+  assertCopied(backendApi, [
+    'server.js',
+    'queue.js',
+    'streamDestinations.js',
+    'streamAccess.js',
+    'streamPersistence.js',
+    'streamStart.js',
+    'couponValidation.js',
+    'paymentScreenshotStorage.js',
+    'videoAssetCatalog.js',
+  ]);
   const workerSource = readProjectFile('backend/worker.js');
   assert.match(
     workerSource,
@@ -38,24 +49,7 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
     /buildStrictLiveVideoEncodingArgs\(/,
     'the isolated worker must not enable the live H.264 encoding profile',
   );
-  assertCopied(rootWorker, [
-    'backend/videoPreprocessor.js',
-    'backend/videoPreprocess.js',
-    'backend/videoAssetCatalog.js',
-    'backend/r2ObjectUrl.js',
-    'backend/streamDestinations.js',
-    'backend/redisLease.js',
-    'backend/streamLeaseRunner.js',
-    'backend/streamDiagnostics.js',
-    'backend/streamOwnership.js',
-    'backend/localVideoSource.js',
-    'backend/videoCache.js',
-    'backend/ffmpegProgress.js',
-    'backend/planVideoLimits.js',
-    'backend/workerShutdown.js',
-    'backend/ffmpegLifecycle.js',
-    'backend/cacheFallback.js',
-  ]);
+  assert.match(rootWorker, /COPY backend\/ \.\//, 'root worker image copies the complete backend tree');
   assert.match(rootWorker, /COPY uploads\/sample_lofi_broadcast_1080p60\.mp4 \.\/uploads\/sample_lofi_broadcast_1080p60\.mp4/);
   assertCopied(backendApi, [
     'streamDestinations.js',
@@ -71,24 +65,7 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
     'videoPreprocess.js',
     'videoAssetCatalog.js',
   ]);
-  assertCopied(backendWorker, [
-    'videoPreprocessor.js',
-    'videoPreprocess.js',
-    'videoAssetCatalog.js',
-    'r2ObjectUrl.js',
-    'streamDestinations.js',
-    'redisLease.js',
-    'streamLeaseRunner.js',
-    'streamDiagnostics.js',
-    'streamOwnership.js',
-    'localVideoSource.js',
-    'videoCache.js',
-    'ffmpegProgress.js',
-    'planVideoLimits.js',
-    'workerShutdown.js',
-    'ffmpegLifecycle.js',
-    'cacheFallback.js',
-  ]);
+  assert.match(backendWorker, /COPY \.\/ \.\//, 'backend worker image copies the complete backend source tree');
   assert.match(rootCompose, /UPLOADS_DIR=\/app\/uploads/);
   assert.match(backendCompose, /UPLOADS_DIR=\/app\/uploads/);
   assert.match(rootCompose, /stream-worker-node:[\s\S]*?no_cache:\s*true/);

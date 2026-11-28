@@ -20,8 +20,9 @@ RUN mkdir -p /app/video-cache /app/video-preprocess && chown node:node /app/vide
 COPY package*.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
-# Copy worker application source files
-COPY worker.js videoPreprocessor.js videoPreprocess.js videoAssetCatalog.js queue.js supabase.js storage.js healthcheck-worker.js r2ObjectUrl.js streamDestinations.js redisLease.js streamLeaseRunner.js streamDiagnostics.js streamOwnership.js localVideoSource.js videoCache.js ffmpegProgress.js planVideoLimits.js workerShutdown.js ffmpegLifecycle.js cacheFallback.js ./
+# Copy the complete backend source tree so the worker entrypoint and every
+# local module it imports are available in the image.
+COPY ./ ./
 
 # Set environment
 ENV NODE_ENV=production

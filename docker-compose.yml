@@ -69,8 +69,12 @@ services:
       - VIDEO_PREPROCESS_QUEUE_NAME=video-preprocess-queue
       - VIDEO_PREPROCESS_ENQUEUE_TIMEOUT_MS=${VIDEO_PREPROCESS_ENQUEUE_TIMEOUT_MS:-3000}
       - VIDEO_PREPROCESS_MAX_FILE_BYTES=${VIDEO_PREPROCESS_MAX_FILE_BYTES:-5000000000}
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+      - REDIS_HOST=${REDIS_HOST:-redis}
+      - REDIS_PORT=${REDIS_PORT:-6379}
+      - REDIS_USERNAME=${REDIS_USERNAME:-}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - REDIS_DB=${REDIS_DB:-0}
       # Modular Storage Provider: Supabase active by default, switchable to R2
       - STORAGE_PROVIDER=${STORAGE_PROVIDER:-supabase}
       - SUPABASE_URL=${SUPABASE_URL}
@@ -134,8 +138,12 @@ services:
     environment:
       - NODE_ENV=production
       - QUEUE_NAME=streaming-queue
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+      - REDIS_HOST=${REDIS_HOST:-redis}
+      - REDIS_PORT=${REDIS_PORT:-6379}
+      - REDIS_USERNAME=${REDIS_USERNAME:-}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - REDIS_DB=${REDIS_DB:-0}
       - MAX_CONCURRENT_STREAMS=10
       - MAX_RESTART_RETRIES=5
       - WORKER_CONCURRENCY=10

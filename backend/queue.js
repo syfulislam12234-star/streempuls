@@ -8,12 +8,31 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-// Redis connection options optimized for BullMQ requirements
+// Redis connection options optimized for BullMQ requirements. REDIS_URL takes
+// precedence for hosted Redis; individual REDIS_* variables remain supported.
+const redisUrl = process.env.REDIS_URL?.trim();
+const redisUrlConfig = redisUrl ? (() => {
+  const url = new URL(redisUrl);
+  if (!['redis:', 'rediss:'].includes(url.protocol)) {
+    throw new Error('REDIS_URL must use the redis:// or rediss:// protocol.');
+  }
+  return {
+    host: url.hostname,
+    port: Number(url.port) || (url.protocol === 'rediss:' ? 6380 : 6379),
+    username: url.username ? decodeURIComponent(url.username) : undefined,
+    password: url.password ? decodeURIComponent(url.password) : undefined,
+    db: url.pathname.length > 1 ? Number.parseInt(url.pathname.slice(1), 10) : 0,
+    ...(url.protocol === 'rediss:' ? { tls: {} } : {}),
+  };
+})() : {};
+
 export const redisConfig = {
-  host: process.env.REDIS_HOST || '127.0.0.1',
-  port: parseInt(process.env.REDIS_PORT || '6379', 10),
-  password: process.env.REDIS_PASSWORD || undefined,
-  db: parseInt(process.env.REDIS_DB || '0', 10),
+  host: redisUrlConfig.host || process.env.REDIS_HOST || '127.0.0.1',
+  port: redisUrlConfig.port || Number.parseInt(process.env.REDIS_PORT || '6379', 10),
+  username: redisUrlConfig.username || process.env.REDIS_USERNAME || undefined,
+  password: redisUrlConfig.password || process.env.REDIS_PASSWORD || undefined,
+  db: Number.isInteger(redisUrlConfig.db) ? redisUrlConfig.db : Number.parseInt(process.env.REDIS_DB || '0', 10),
+  ...(redisUrlConfig.tls ? { tls: redisUrlConfig.tls } : {}),
   maxRetriesPerRequest: null, // REQUIRED by BullMQ to prevent request timeout errors
   enableReadyCheck: false,
   retryStrategy(times) {
