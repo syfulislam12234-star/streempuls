@@ -138,6 +138,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
   // 1. Fetch Streams from backend
   const loadStreams = async (showLoadingSpinner = false) => {
+    if (!currentUser?.id) return;
     if (isPollingRef.current) return;
     isPollingRef.current = true;
     if (showLoadingSpinner) setIsLoading(true);
@@ -170,7 +171,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
     }, 2000);
 
     return () => clearInterval(pollId);
-  }, []);
+  }, [currentUser?.id]);
 
   // 2. Start Live Stream action
   const handleStartLive = async (stream: StreamRecord) => {

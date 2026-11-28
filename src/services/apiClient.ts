@@ -607,6 +607,7 @@ function getStoredAuthToken(): string | null {
 }
 
 let supabaseSessionClient: SupabaseClient | null = null;
+let authPromptDispatched = false;
 
 function normalizeAuthEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -658,6 +659,7 @@ async function getCurrentSupabaseAccessToken(forceRefresh = false, clearOnRefres
     const token = session?.access_token?.trim() || null;
     if (token && session?.user) {
       saveSupabaseSession(session, session.user);
+      authPromptDispatched = false;
       return token;
     }
     return null;
@@ -677,9 +679,15 @@ function clearStaleAuthState(): void {
   try {
     void getSupabaseSessionClient().auth.signOut({ scope: 'local' }).catch(() => {});
   } catch {}
-  if (typeof window !== 'undefined') {
+  if (!authPromptDispatched && typeof window !== 'undefined') {
+    authPromptDispatched = true;
     window.dispatchEvent(new CustomEvent('streempulse:authentication-required'));
   }
+}
+
+/** Reset the unauthenticated/401 latch after an explicit successful sign-in. */
+export function resetAuthenticationFailureState(): void {
+  authPromptDispatched = false;
 }
 
 function normalizeUserProfile(user: any): UserProfile {
@@ -847,6 +855,8 @@ async function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
   try {
     const resolvedInput = resolveApiUrl(input);
     const isApiRequest = typeof input === 'string' && input.startsWith('/api/');
+    const requiresAuthentication = typeof input === 'string'
+      && (input === '/api/streams' || input.startsWith('/api/streams?') || input === '/api/auth/me');
     const headers = new Headers(init?.headers);
 
     // All requests dispatched by this API client must reflect the live
@@ -855,6 +865,16 @@ async function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
     const accessToken = await getCurrentSupabaseAccessToken();
     headers.delete('Authorization');
     if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
+
+    // Pollers and profile lookups can run while the sign-in modal is displayed.
+    // Do not send requests the server is guaranteed to reject when no session
+    // exists; return a normal 401-shaped response without dispatching an event.
+    if (requiresAuthentication && !accessToken) {
+      return new Response(JSON.stringify({ success: false, error: 'Authentication required.' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
 
     if (isApiRequest) {
       if (!headers.has('Accept')) headers.set('Accept', 'application/json');
