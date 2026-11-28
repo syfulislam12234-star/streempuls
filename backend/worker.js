@@ -276,8 +276,14 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           }
         }
       }
-    } catch {
+    } catch (err) {
       if (identifiedR2Source) {
+        const status = err?.$metadata?.httpStatusCode ?? err?.statusCode ?? err?.status ?? 'unknown';
+        console.error('[FFmpeg Engine] R2 source preparation failed:', {
+          name: err?.name || 'Error',
+          message: err?.cause?.message || err?.message || 'Unknown error',
+          httpStatus: status,
+        });
         throw new Error('R2 video could not be prepared for local worker storage.');
       }
       console.warn('[FFmpeg Engine] Remote video source could not be resolved for stream ' + streamId);

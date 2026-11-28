@@ -219,8 +219,12 @@ export class CloudflareR2StorageAdapter {
     try {
       const { HeadObjectCommand } = await import('@aws-sdk/client-s3');
       return await this.s3Client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: cleanPath }));
-    } catch {
-      throw new Error('Cloudflare R2 source object could not be verified in the configured bucket.');
+    } catch (err) {
+      const error = new Error('Cloudflare R2 source object could not be verified in the configured bucket.');
+      error.name = err?.name || error.name;
+      error.httpStatus = err?.$metadata?.httpStatusCode ?? err?.statusCode ?? err?.status;
+      error.cause = err;
+      throw error;
     }
   }
 
