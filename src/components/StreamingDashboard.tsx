@@ -780,7 +780,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                     {/* Buttons Section (Large, Friendly, Touch-First) */}
                     <div className="space-y-2 pt-2 border-t border-slate-800/80">
                       {/* Primary Toggle: Start Live / Stop Live */}
-                      {isLive ? (
+                      {isLive || (isTransitioning && stream.status !== 'stopping') ? (
                         <button
                           onClick={() => handleStopLive(stream)}
                           disabled={isActionLoading}
