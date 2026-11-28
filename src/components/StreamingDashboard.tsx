@@ -691,6 +691,12 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                           {stream.description}
                         </p>
                       ) : null}
+                      {stream.status === 'failed' && stream.last_error ? (
+                        <div role="alert" className="mt-3 flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-950/30 p-3 text-xs text-rose-200">
+                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                          <span>{stream.last_error}</span>
+                        </div>
+                      ) : null}
                       <p className="text-xs text-slate-400">
                         Destination: <span className="text-slate-300 font-medium">{platformInfo.label}</span> &middot;{' '}
                         <span>{stream.is_looping ? '24/7 Auto-Repeat' : 'Single Play'}</span> &middot;{' '}

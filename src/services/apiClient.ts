@@ -484,6 +484,7 @@ export interface StreamRecord {
   visibility?: StreamVisibility;
   scheduled_for?: string;
   status: 'idle' | 'starting' | 'live' | 'reconnecting' | 'failed' | 'stopping' | 'stopped';
+  last_error?: string | null;
   direct_copy_mode: boolean;
   video_mode?: 'copy' | 'transcode';
   transcode_reason?: string | null;

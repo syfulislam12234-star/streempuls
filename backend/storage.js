@@ -222,8 +222,17 @@ export class CloudflareR2StorageAdapter {
     } catch (err) {
       const error = new Error('Cloudflare R2 source object could not be verified in the configured bucket.');
       error.name = err?.name || error.name;
+      error.Code = err?.Code || err?.code;
+      error.code = err?.code || err?.Code;
       error.httpStatus = err?.$metadata?.httpStatusCode ?? err?.statusCode ?? err?.status;
+      error.$metadata = err?.$metadata;
       error.cause = err;
+      if (error.name === 'NotFound' || error.Code === 'NoSuchKey'
+        || error.$metadata?.httpStatusCode === 404 || error.httpStatus === 404) {
+        error.name = 'NotFound';
+        error.Code = error.Code || 'NoSuchKey';
+        error.code = error.code || error.Code;
+      }
       throw error;
     }
   }

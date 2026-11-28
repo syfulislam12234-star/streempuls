@@ -30,6 +30,7 @@ import { redisConfig, redisClient, QUEUE_NAME } from './queue.js';
 import { supabase, SUPABASE_STORAGE_BUCKET, STORAGE_PROVIDER, getPublicStorageUrl, getSignedStorageUrl } from './supabase.js';
 import { getStorageProvider } from './storage.js';
 import { parseR2ObjectUrl, normalizeR2ObjectKey } from './r2ObjectUrl.js';
+import { isR2ObjectNotFound, recordMissingR2Source, classifyR2SourceError, r2ObjectMissingMessage, logR2ObjectRequest } from './r2MissingSource.js';
 import { buildStreamDestinationPlan, selectStreamDestinationsForAttempt } from './streamDestinations.js';
 import { runWithStreamLease } from './streamLeaseRunner.js';
 import { sanitizeChildProcessError, sanitizeFfmpegDiagnostic } from './streamDiagnostics.js';
@@ -270,6 +271,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         ? normalizeR2ObjectKey(videoUrl, r2Provider.bucket)
         : videoUrl.replace(/^(stream-assets|live-stream-assets)\//, '').replace(/^\/+/, '');
       if (r2Provider) {
+        logR2ObjectRequest({ operation: 'HeadObject', bucket: r2Provider.bucket, key: cleanPath });
         const metadata = await r2Provider.headObject(cleanPath);
         r2SourceToCache = {
           provider: r2Provider,
@@ -314,6 +316,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         const objectKey = isR2Url ? r2Object.key : supabaseStorageMatch[1];
         const provider = isR2Url ? r2Provider : getStorageProvider('supabase');
         if (isR2Url) {
+          logR2ObjectRequest({ operation: 'HeadObject', bucket: r2Object.bucket, key: objectKey });
           const metadata = await provider.headObject(objectKey);
           r2SourceToCache = {
             provider,
@@ -335,12 +338,41 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       }
     } catch (err) {
       if (identifiedR2Source) {
+        const provider = getStorageProvider('r2');
+        const object = parseR2ObjectUrl(videoUrl, {
+          bucket: provider.bucket,
+          endpoint: provider.endpoint,
+          publicDomain: provider.publicDomain,
+        });
+        logR2ObjectRequest({
+          operation: 'HeadObject',
+          bucket: object?.bucket || provider.bucket,
+          key: object?.key || 'unknown',
+        });
         const status = err?.$metadata?.httpStatusCode ?? err?.statusCode ?? err?.status ?? 'unknown';
         console.error('[FFmpeg Engine] R2 source preparation failed:', {
           name: err?.name || 'Error',
           message: err?.cause?.message || err?.message || 'Unknown error',
           httpStatus: status,
         });
+        if (isR2ObjectNotFound(err)) {
+          await recordMissingR2Source({
+            streamId,
+            persist: (id, updates, release) => updateStreamWhenOwned(supabase, {
+              streamId: id,
+              token: lease?.token,
+              updates,
+              release,
+            }),
+            publish: async (payload) => {
+              try {
+                await redisClient.publish(`stream:telemetry:${streamId}`, JSON.stringify(payload));
+                await redisClient.publish('stream-telemetry-events', JSON.stringify(payload));
+              } catch {}
+            },
+          });
+          throw await classifyR2SourceError(err);
+        }
         throw new Error('R2 video could not be prepared for local worker storage.');
       }
       console.warn('[FFmpeg Engine] Remote video source could not be resolved for stream ' + streamId);
@@ -566,61 +598,91 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         const minFreeBytes = Number(process.env.VIDEO_CACHE_MIN_FREE_BYTES) || 1024 * 1024 * 1024;
         try { await cleanupOrphanedVideoCacheFiles(cacheDir, { redis: redisClient }); } catch {}
 
-        const cachePreparation = await retryCachePreparation({
-          attempts: 2,
-          shouldAbort: () => streamStartController.signal.aborted || Boolean(lease?.lost),
-          prepare: async () => {
-            const signedUrl = await r2SourceToCache.provider.getSignedUrl(
-              r2SourceToCache.objectKey,
-              SIGNED_SOURCE_URL_TTL_MS / 1000,
-            );
-            if (!signedUrl) throw new Error('Storage URL unavailable.');
-            let lastProgressAt = 0;
-            let lastProgressBytes = 0;
-            let lastProgressTime = Date.now();
-            return acquireVideoCache({
-              redis: redisClient,
-              cacheDir,
-              identity: {
-                provider: 'r2',
-                bucket: r2SourceToCache.provider.bucket,
-                objectKey: r2SourceToCache.objectKey,
-                etag: r2SourceToCache.etag,
-                lastModified: r2SourceToCache.lastModified,
+        let cachePreparation;
+        try {
+          cachePreparation = await retryCachePreparation({
+            attempts: 2,
+            shouldAbort: () => streamStartController.signal.aborted || Boolean(lease?.lost),
+            prepare: async () => {
+              const signedUrl = await r2SourceToCache.provider.getSignedUrl(
+                r2SourceToCache.objectKey,
+                SIGNED_SOURCE_URL_TTL_MS / 1000,
+              );
+              if (!signedUrl) throw new Error('Storage URL unavailable.');
+              let lastProgressAt = 0;
+              let lastProgressBytes = 0;
+              let lastProgressTime = Date.now();
+              return acquireVideoCache({
+                redis: redisClient,
+                cacheDir,
+                identity: {
+                  provider: 'r2',
+                  bucket: r2SourceToCache.provider.bucket,
+                  objectKey: r2SourceToCache.objectKey,
+                  etag: r2SourceToCache.etag,
+                  lastModified: r2SourceToCache.lastModified,
+                  expectedBytes,
+                },
                 expectedBytes,
-              },
-              expectedBytes,
-              maxFileBytes,
-              minFreeBytes,
-              signal: streamStartController.signal,
-              verify: probeFfmpegVideoMetadata,
-              onProgress: (receivedBytes, totalBytes) => {
-                const now = Date.now();
-                if (now - lastProgressAt < 1000) return;
-                const elapsedSeconds = Math.max((now - lastProgressTime) / 1000, 0.001);
-                const downloadMbps = ((receivedBytes - lastProgressBytes) * 8) / elapsedSeconds / 1_000_000;
-                lastProgressAt = now;
-                lastProgressBytes = receivedBytes;
-                lastProgressTime = now;
-                cacheTelemetry = {
-                  cache_status: 'downloading',
-                  cache_bytes_downloaded: receivedBytes,
-                  cache_total_bytes: totalBytes || expectedBytes,
-                  cache_progress_pct: totalBytes || expectedBytes
-                    ? Math.min(100, (receivedBytes / (totalBytes || expectedBytes)) * 100)
-                    : null,
-                  input_download_mbps: +downloadMbps.toFixed(2),
-                };
-                void publishTelemetry({ streamId, ...cacheTelemetry, timestamp: new Date().toISOString() });
-              },
-              download: (destinationPath, { signal, onProgress }) => downloadVideoToLocalFile(
-                signedUrl,
-                destinationPath,
-                { expectedBytes, maxBytes: maxFileBytes, signal, onProgress },
-              ),
+                maxFileBytes,
+                minFreeBytes,
+                signal: streamStartController.signal,
+                verify: probeFfmpegVideoMetadata,
+                onProgress: (receivedBytes, totalBytes) => {
+                  const now = Date.now();
+                  if (now - lastProgressAt < 1000) return;
+                  const elapsedSeconds = Math.max((now - lastProgressTime) / 1000, 0.001);
+                  const downloadMbps = ((receivedBytes - lastProgressBytes) * 8) / elapsedSeconds / 1_000_000;
+                  lastProgressAt = now;
+                  lastProgressBytes = receivedBytes;
+                  lastProgressTime = now;
+                  cacheTelemetry = {
+                    cache_status: 'downloading',
+                    cache_bytes_downloaded: receivedBytes,
+                    cache_total_bytes: totalBytes || expectedBytes,
+                    cache_progress_pct: totalBytes || expectedBytes
+                      ? Math.min(100, (receivedBytes / (totalBytes || expectedBytes)) * 100)
+                      : null,
+                    input_download_mbps: +downloadMbps.toFixed(2),
+                  };
+                  void publishTelemetry({ streamId, ...cacheTelemetry, timestamp: new Date().toISOString() });
+                },
+                download: (destinationPath, { signal, onProgress }) => {
+                  logR2ObjectRequest({
+                    operation: 'GetObject',
+                    bucket: r2SourceToCache.provider.bucket,
+                    key: r2SourceToCache.objectKey,
+                  });
+                  return downloadVideoToLocalFile(signedUrl, destinationPath, {
+                    expectedBytes, maxBytes: maxFileBytes, signal, onProgress,
+                  });
+                },
+              });
+            },
+          });
+        } catch (error) {
+          if (!isR2ObjectNotFound(error)) throw error;
+          const unrecoverable = await classifyR2SourceError(error);
+          const missingMessage = r2ObjectMissingMessage();
+          const recorded = await updateOwnedStream({
+            status: 'failed',
+            ffmpeg_pid: null,
+            last_error: missingMessage,
+            updated_at: new Date().toISOString(),
+          }, true).catch(() => false);
+          if (recorded) {
+            await publishTelemetry({
+              streamId,
+              status: 'failed',
+              health_status: 'error',
+              last_error: missingMessage,
+              timestamp: new Date().toISOString(),
             });
-          },
-        });
+          }
+          await releaseCachedR2Source();
+          reject(unrecoverable);
+          return;
+        }
         const cachedVideo = cachePreparation.value;
         if (cachePreparation.cancelled) {
           await cachedVideo?.release();
@@ -1078,6 +1140,31 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         return;
       }
 
+      if (error?.name === 'UnrecoverableError' || isR2ObjectNotFound(error)) {
+        isTerminated = true;
+        activeStreams.delete(streamId);
+        abortSignal?.removeEventListener('abort', handleAbort);
+        const message = error?.name === 'UnrecoverableError'
+          ? error.message
+          : 'Source video is missing from R2. Re-upload the video, then edit the stream to select the new upload.';
+        if (isR2ObjectNotFound(error)) {
+          await recordMissingR2Source({
+            streamId,
+            persist: (id, updates, release) => updateStreamWhenOwned(supabase, {
+              streamId: id, token: ownershipToken, updates, release,
+            }),
+            publish: (payload) => publishTelemetry(payload),
+          });
+        } else {
+          await updateOwnedStream({
+            status: 'failed', ffmpeg_pid: null, last_error: message, updated_at: new Date().toISOString(),
+          }, true).catch(() => false);
+          await publishTelemetry({ streamId, status: 'failed', health_status: 'error', last_error: message, timestamp: new Date().toISOString() });
+        }
+        await releaseCachedR2Source();
+        reject(error);
+        return;
+      }
       if (reconnectAttempts < MAX_RESTART_RETRIES) {
         reconnectAttempts++;
 

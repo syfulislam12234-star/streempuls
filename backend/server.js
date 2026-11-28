@@ -2881,9 +2881,14 @@ async function attachStreamStatusBridge() {
           next.ffmpeg_pid = current.ffmpeg_pid || null;
         } else if (nextStatus === 'reconnecting') {
           next.last_error = payload.last_error || null;
-        } else if (nextStatus === 'ERROR') {
+        } else if (nextStatus === 'ERROR' || nextStatus === 'failed') {
+          next.status = 'failed';
           next.last_error = payload.last_error || null;
           next.ffmpeg_pid = null;
+          next.current_bitrate_kbps = 0;
+          next.fps = 0;
+          next.cpu_usage_pct = 0;
+          next.mem_usage_mb = 0;
         } else if (nextStatus === 'idle' || nextStatus === 'stopped') {
           next.status = nextStatus;
           next.ffmpeg_pid = null;
