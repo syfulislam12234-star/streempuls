@@ -5,6 +5,7 @@ services:
   # 1. REDIS CACHE & BULLMQ MESSAGE BROKER (Alpine)
   # --------------------------------------------------------------------------
   redis:
+    profiles: ["separate-services"]
     image: redis:7.2-alpine
     container_name: streampulse-redis
     restart: always
@@ -96,9 +97,6 @@ services:
       - "4001"
     volumes:
       - app-data:/app/data
-    depends_on:
-      redis:
-        condition: service_healthy
     deploy:
       resources:
         limits:
@@ -125,6 +123,7 @@ services:
   # 3. ISOLATED STREAMING WORKER
   # --------------------------------------------------------------------------
   stream-worker-node:
+    profiles: ["separate-services"]
     build:
       context: .
       dockerfile: Dockerfile.worker
@@ -168,9 +167,6 @@ services:
       - CLOUDFLARE_R2_PUBLIC_DOMAIN=${CLOUDFLARE_R2_PUBLIC_DOMAIN:-}
       - STREAM_TIER=free
       - USERS_PER_CONTAINER=10
-    depends_on:
-      redis:
-        condition: service_healthy
     volumes:
       - video-cache:/app/video-cache
     healthcheck:

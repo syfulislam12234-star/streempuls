@@ -70,6 +70,11 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
   assert.match(backendCompose, /UPLOADS_DIR=\/app\/uploads/);
   assert.match(rootCompose, /stream-worker-node:[\s\S]*?no_cache:\s*true/);
   assert.match(backendCompose, /stream-worker-node:[\s\S]*?no_cache:\s*true/);
+  for (const [composePath, composeSource] of [['docker-compose.yml', rootCompose], ['backend/docker-compose.yml', backendCompose]]) {
+    assert.match(composeSource, /^  redis:\r?\n    profiles: \["separate-services"\]/m, `${composePath} keeps Redis opt-in`);
+    assert.match(composeSource, /^  stream-worker-node:\r?\n    profiles: \["separate-services"\]/m, `${composePath} keeps workers opt-in`);
+    assert.doesNotMatch(composeSource, /backend-api:[\s\S]*?\n    depends_on:\n      redis:/, `${composePath} does not make the API depend on the opt-in Redis service`);
+  }
   assert.match(rootCompose, /stream-worker-node:[\s\S]*?pull_policy:\s*build/);
   assert.match(backendCompose, /stream-worker-node:[\s\S]*?pull_policy:\s*build/);
   assert.match(rootCompose, /video-cache:\/app\/video-cache/);
