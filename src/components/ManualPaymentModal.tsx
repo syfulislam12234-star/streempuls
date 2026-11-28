@@ -33,6 +33,7 @@ interface ManualPaymentModalProps {
   onPaymentSubmitted: (payment: PaymentRequest) => void;
   onPlanActivated?: (user: UserProfile) => void;
   onOpenLegal?: (tab: 'terms' | 'privacy', sectionId?: string) => void;
+  onRequestSignIn?: () => void;
 }
 
 export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
@@ -45,6 +46,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   onPaymentSubmitted,
   onPlanActivated,
   onOpenLegal,
+  onRequestSignIn,
 }) => {
   const [paymentMethod, setPaymentMethod] = useState<'bkash' | 'nagad' | 'rocket'>('bkash');
   const [accountType, setAccountType] = useState<'personal' | 'merchant'>('personal');
@@ -288,6 +290,9 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
           ? error.message
           : 'Unable to upload the receipt image.';
         const message = `Receipt upload failed: ${detail} No payment request was created.`;
+        if (/sign-in is missing or expired|authentication required/i.test(detail)) {
+          onRequestSignIn?.();
+        }
         setErrorMessage(message);
         setUploadErrorToast(message);
         return;

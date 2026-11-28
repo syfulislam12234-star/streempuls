@@ -24,6 +24,7 @@ interface PlanSelectionScreenProps {
   onClose?: () => void;
   onOpenLegal?: (tab?: 'terms' | 'privacy', sectionId?: string) => void;
   isVisitor?: boolean;
+  onRequestSignIn?: () => void;
 }
 
 const PLAN_STYLES: Record<PlanCatalogEntry['tier'], { label: string; card: string; badge: string; button: string }> = {
@@ -54,6 +55,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
   onClose,
   onOpenLegal,
   isVisitor = false,
+  onRequestSignIn,
 }) => {
   // Real-Time auto-sync & fail-safe background invalidation
   const { platformSettings } = useConfigInvalidation(true, 'all');
@@ -420,6 +422,10 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
           priceBdt={plans.find((plan) => plan.tier === selectedPlanForPayment)?.discounted_price ?? Math.round((plans.find((plan) => plan.tier === selectedPlanForPayment)?.price_bdt ?? 0) * 0.67)}
           originalPriceBdt={plans.find((plan) => plan.tier === selectedPlanForPayment)?.price_bdt ?? 0}
           onPlanActivated={onPlanActivated}
+          onRequestSignIn={() => {
+            setSelectedPlanForPayment(null);
+            onRequestSignIn?.();
+          }}
           onPaymentSubmitted={(payment) => {
             if (payment.status === 'pending') {
               setMyPaymentRequests((previous) => [payment, ...previous.filter((item) => item.id !== payment.id)]);

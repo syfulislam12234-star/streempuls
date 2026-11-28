@@ -1989,16 +1989,24 @@ export const apiClient = {
   },
 
   async uploadPaymentScreenshot(file: File): Promise<string> {
+    let accessToken = await getCurrentSupabaseAccessToken();
+    if (!accessToken) throw new Error(AUTH_REQUIRED_MESSAGE);
+
     const formData = new FormData();
     formData.append('screenshot', file);
-    const headers = getAuthHeaders();
-    delete headers['Content-Type'];
-    const res = await fetch('/api/upload/payment-screenshot', {
+    const sendUpload = (token: string) => fetch('/api/upload/payment-screenshot', {
       method: 'POST',
-      headers,
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
       body: formData,
     });
-    const data = await res.json();
+    let res = await sendUpload(accessToken);
+    if (res.status === 401) {
+      accessToken = await getCurrentSupabaseAccessToken(true);
+      if (!accessToken) throw new Error(AUTH_REQUIRED_MESSAGE);
+      res = await sendUpload(accessToken);
+    }
+    if (res.status === 401) throw new Error(AUTH_REQUIRED_MESSAGE);
+    const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.success) throw new Error(data.error || 'Failed to upload screenshot');
     const url = typeof data.url === 'string' ? data.url.trim() : '';
     try {

@@ -335,6 +335,7 @@ function MainApp() {
                 created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
               }}
               isVisitor
+              onRequestSignIn={() => openAuthModal('login')}
               onPlanActivated={() => openAuthModal('register')}
               onLogout={() => openAuthModal('login')}
               onOpenLegal={handleOpenLegal}
