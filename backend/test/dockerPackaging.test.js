@@ -73,6 +73,7 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
   for (const [composePath, composeSource] of [['docker-compose.yml', rootCompose], ['backend/docker-compose.yml', backendCompose]]) {
     assert.match(composeSource, /^  redis:\r?\n    profiles: \["separate-services"\]/m, `${composePath} keeps Redis opt-in`);
     assert.match(composeSource, /^  stream-worker-node:\r?\n    profiles: \["separate-services"\]/m, `${composePath} keeps workers opt-in`);
+    assert.doesNotMatch(composeSource, /^  backend-api:\r?\n    profiles:/m, `${composePath} keeps the API in the default profile`);
     assert.doesNotMatch(composeSource, /backend-api:[\s\S]*?\n    depends_on:\n      redis:/, `${composePath} does not make the API depend on the opt-in Redis service`);
   }
   assert.match(rootCompose, /stream-worker-node:[\s\S]*?pull_policy:\s*build/);

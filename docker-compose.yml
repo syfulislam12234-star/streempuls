@@ -36,7 +36,6 @@ services:
   # 2. EXPRESS API GATEWAY (HTTP REST API)
   # --------------------------------------------------------------------------
   backend-api:
-    profiles: ["standalone-app"]
     build:
       context: .
       dockerfile: Dockerfile.api
