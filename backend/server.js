@@ -1701,7 +1701,11 @@ app.post('/api/upload/payment-screenshot', requireStreamAuthentication, (req, re
         return res.status(400).json({ success: false, error: error.message });
       }
       console.error('[Upload] Payment screenshot failed:', error);
-      return res.status(503).json({ success: false, error: error.message || 'Unable to upload the payment screenshot.' });
+      return res.status(503).json({
+        success: false,
+        code: error?.code || 'PAYMENT_SCREENSHOT_STORAGE_FAILED',
+        error: error?.message || 'Payment screenshot storage is temporarily unavailable. No payment request was created. Please retry shortly.',
+      });
     }
   });
 });

@@ -96,8 +96,11 @@ export async function uploadPaymentScreenshot(file, {
       Body: file.buffer,
       ContentType: file.mimetype,
     }));
-  } catch {
-    throw new Error('Payment screenshot could not be uploaded to secure storage. Please try again.');
+  } catch (error) {
+    const storageError = new Error('Payment screenshot could not be uploaded to secure storage. Please try again.');
+    storageError.code = 'PAYMENT_SCREENSHOT_STORAGE_FAILED';
+    storageError.cause = error;
+    throw storageError;
   }
 
   const publicUrl = `${settings.publicBase}/${objectKey}`;

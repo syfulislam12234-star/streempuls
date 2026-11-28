@@ -140,15 +140,12 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   // 60-minute countdown timer effect upon submission
   useEffect(() => {
     if (!submittedPayment) return;
-    setCountdownSeconds(3600);
+    const createdAtMs = Date.parse(submittedPayment.created_at || '');
+    const deadlineMs = Number.isFinite(createdAtMs) ? createdAtMs + 60 * 60 * 1000 : Date.now() + 60 * 60 * 1000;
+    const updateCountdown = () => setCountdownSeconds(Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000)));
+    updateCountdown();
     const interval = setInterval(() => {
-      setCountdownSeconds((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
-        return prev - 1;
-      });
+      updateCountdown();
     }, 1000);
     return () => clearInterval(interval);
   }, [submittedPayment]);
@@ -312,6 +309,9 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
         discountBdt,
       });
 
+      if (!res?.paymentRequest || res.paymentRequest.status !== 'pending') {
+        throw new Error('The receipt uploaded, but the payment request was not confirmed as pending. Please contact support before retrying.');
+      }
       setSubmittedPayment(res.paymentRequest);
       if (res.updatedUser) {
         setActivatedUser(res.updatedUser);
@@ -322,7 +322,8 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
         onPlanActivated(res.updatedUser);
       }
     } catch (err: any) {
-      setErrorMessage(err.message || 'Failed to submit payment request. Please check details or reach out on WhatsApp.');
+      const message = err.message || 'Failed to submit payment request. Please check details or reach out on WhatsApp.';
+      setErrorMessage(message);
     } finally {
       setIsSubmitting(false);
     }
@@ -410,6 +411,14 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                 Studio quotas updated &middot; Ready for live broadcasting
               </div>
             </div>
+
+            {submittedPayment.status === 'pending' && (
+              <div role="timer" aria-live="polite" className="mx-auto max-w-md rounded-2xl border border-amber-500/40 bg-amber-950/30 p-4 text-center">
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-300">Estimated Approval Time</span>
+                <span className="mt-1 block font-mono text-2xl font-black tracking-widest text-white">{formatCountdown(countdownSeconds)}</span>
+                <span className="mt-1 block text-[11px] text-amber-100/80">Your payment receipt is pending administrator verification.</span>
+              </div>
+            )}
 
             <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 text-left space-y-2.5 text-xs max-w-md mx-auto">
               <div className="flex justify-between items-center pb-2 border-b border-slate-800/80">
@@ -904,7 +913,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
 
             {/* Error Message */}
             {errorMessage && (
-              <div className="p-3 rounded-xl bg-red-950/40 border border-red-800/60 text-xs text-red-200 flex items-start space-x-2">
+              <div role="alert" className="p-3 rounded-xl bg-red-950/40 border border-red-800/60 text-xs text-red-200 flex items-start space-x-2">
                 <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
                 <span>{errorMessage}</span>
               </div>

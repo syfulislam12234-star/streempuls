@@ -113,6 +113,7 @@ test('reports R2 upload failures without exposing provider diagnostics', async (
     }),
     (error) => {
       assert.equal(error.message, 'Payment screenshot could not be uploaded to secure storage. Please try again.');
+      assert.equal(error.code, 'PAYMENT_SCREENSHOT_STORAGE_FAILED');
       assert.doesNotMatch(error.message, /secret signer detail/);
       return true;
     },
