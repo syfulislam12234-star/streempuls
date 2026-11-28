@@ -638,32 +638,47 @@ function getSupabaseSessionClient(): SupabaseClient {
   return supabaseSessionClient;
 }
 
-async function refreshStoredAuthToken(): Promise<string | null> {
-  if (typeof window === 'undefined') return getStoredAuthToken();
+async function getCurrentSupabaseAccessToken(forceRefresh = false, clearOnRefreshFailure = false): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
   try {
-    const { data } = await getSupabaseSessionClient().auth.getSession();
-    const token = data.session?.access_token?.trim() || null;
-    if (token) localStorage.setItem('streempulse_auth_token', token);
-    return token || getStoredAuthToken();
+    const auth = getSupabaseSessionClient().auth;
+    const { data, error } = await auth.getSession();
+    if (error) throw error;
+    let session = data.session;
+    if (!session) return null;
+
+    // Supabase normally auto-refreshes shortly before expiry. Refresh eagerly
+    // here as well so each API request starts with a token the backend can use.
+    const expiresAtMs = Number(session.expires_at || 0) * 1000;
+    if (forceRefresh || !session.access_token || (expiresAtMs > 0 && expiresAtMs <= Date.now() + 30_000)) {
+      const { data: refreshed, error: refreshError } = await auth.refreshSession();
+      if (refreshError) throw refreshError;
+      session = refreshed.session;
+    }
+    const token = session?.access_token?.trim() || null;
+    if (token && session?.user) {
+      saveSupabaseSession(session, session.user);
+      return token;
+    }
+    return null;
   } catch {
-    return getStoredAuthToken();
+    if (clearOnRefreshFailure) clearStaleAuthState();
+    return null;
   }
 }
 
-/**
- * Reads the token from Supabase's active session instead of trusting a value
- * cached in localStorage. The cache is only retained for legacy callers that
- * need synchronous access; API requests must use this value.
- */
-async function getCurrentSupabaseAccessToken(): Promise<string | null> {
-  if (typeof window === 'undefined') return null;
+function clearStaleAuthState(): void {
   try {
-    const { data } = await getSupabaseSessionClient().auth.getSession();
-    const token = data.session?.access_token?.trim() || null;
-    if (token) localStorage.setItem('streempulse_auth_token', token);
-    return token;
-  } catch {
-    return null;
+    localStorage.removeItem('streempulse_auth_token');
+    localStorage.removeItem('auth_token');
+    localStorage.removeItem('streempulse_user_id');
+    localStorage.removeItem('user_id');
+  } catch {}
+  try {
+    void getSupabaseSessionClient().auth.signOut({ scope: 'local' }).catch(() => {});
+  } catch {}
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('streempulse:authentication-required'));
   }
 }
 
@@ -847,11 +862,12 @@ async function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
 
     let response = await globalThis.fetch(resolvedInput, { ...init, headers });
     if (isApiRequest && response.status === 401) {
-      const refreshedToken = await getCurrentSupabaseAccessToken();
+      const refreshedToken = await getCurrentSupabaseAccessToken(true, true);
       if (refreshedToken) {
         headers.set('Authorization', `Bearer ${refreshedToken}`);
         response = await globalThis.fetch(resolvedInput, { ...init, headers });
       }
+      if (response.status === 401) clearStaleAuthState();
     }
     if (isApiRequest && response.headers.get('content-type')?.includes('text/html')) {
       throw new Error(`API request ${input} returned HTML instead of JSON.`);
@@ -1034,9 +1050,35 @@ export const apiClient = {
             reject(e);
           }
         } else {
-          reject(new Error(xhr.status === 401
-            ? AUTH_REQUIRED_MESSAGE
-            : `Server error ${xhr.status}: ${xhr.statusText}`));
+          if (xhr.status === 401) {
+              void getCurrentSupabaseAccessToken(true, true).then((refreshedToken) => {
+                if (!refreshedToken) {
+                  reject(new Error(AUTH_REQUIRED_MESSAGE));
+                  return;
+                }
+                const retry = new XMLHttpRequest();
+                retry.open('POST', resolveApiUrl('/api/upload') as string);
+                retry.setRequestHeader('Accept', 'application/json');
+                retry.setRequestHeader('Authorization', `Bearer ${refreshedToken}`);
+                retry.onload = () => {
+                  if (retry.status >= 200 && retry.status < 300) {
+                    try {
+                      const retryData = JSON.parse(retry.responseText);
+                      retryData.success && retryData.asset
+                        ? resolve(retryData.asset)
+                        : reject(new Error(retryData.error || 'Upload failed'));
+                    } catch (error) { reject(error); }
+                  } else {
+                    if (retry.status === 401) clearStaleAuthState();
+                    reject(new Error(retry.status === 401 ? AUTH_REQUIRED_MESSAGE : `Server error ${retry.status}: ${retry.statusText}`));
+                  }
+                };
+                retry.onerror = () => reject(new Error('Network upload failed'));
+                retry.send(formData);
+              });
+              return;
+          }
+          reject(new Error(`Server error ${xhr.status}: ${xhr.statusText}`));
         }
       };
 
@@ -1713,7 +1755,7 @@ export const apiClient = {
     // Ownership comes exclusively from the current Supabase Auth session. Do
     // not send a mutable user ID that can get out of sync with that session.
     const headers = getAuthHeaders();
-    const accessToken = await refreshStoredAuthToken();
+    const accessToken = await getCurrentSupabaseAccessToken();
     if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
     const res = await fetch('/api/subscription/select-plan', {
       method: 'POST',
@@ -1742,7 +1784,7 @@ export const apiClient = {
     message: string;
   }> {
     const headers = getAuthHeaders();
-    const accessToken = await refreshStoredAuthToken();
+    const accessToken = await getCurrentSupabaseAccessToken();
     if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
     const res = await fetch('/api/subscription/checkout', {
       method: 'POST',

@@ -32,6 +32,14 @@ test('storage and notification routes use Supabase-backed stream authentication'
   assert.doesNotMatch(serverSource, /app\.get\('\/api\/users'/);
 });
 
+test('payment screenshot upload authenticates Bearer token before parsing multipart content', () => {
+  const routeStart = serverSource.indexOf("app.post('/api/upload/payment-screenshot'");
+  const routeEnd = serverSource.indexOf("app.post('/api/auth/register'", routeStart);
+  const route = serverSource.slice(routeStart, routeEnd);
+  assert.match(route, /app\.post\('\/api\/upload\/payment-screenshot',\s*requireStreamAuthentication,\s*\(req, res\)\s*=>\s*\{[\s\S]*?screenshotUpload\.single\('screenshot'\)/);
+  assert.match(serverSource, /allowedHeaders:\s*\[[^\]]*'Authorization'/);
+});
+
 test('subscription mutations require authentication and do not write users.json', () => {
   const selectPlan = serverSource.slice(serverSource.indexOf("app.post('/api/subscription/select-plan'"), serverSource.indexOf("app.post('/api/subscription/checkout'"));
   const checkout = serverSource.slice(serverSource.indexOf("app.post('/api/subscription/checkout'"), serverSource.indexOf("// Every stream route"));

@@ -151,6 +151,18 @@ function MainApp() {
     refreshUser();
   }, [refreshUser]);
 
+  // The API client emits this only after Supabase cannot refresh a rejected
+  // access token. Clear the displayed user and reopen sign-in instead of
+  // leaving the user in a broken authenticated-looking state.
+  useEffect(() => {
+    const handleAuthenticationRequired = () => {
+      setCurrentUser(null);
+      setIsAuthModalOpen(true);
+    };
+    window.addEventListener('streempulse:authentication-required', handleAuthenticationRequired);
+    return () => window.removeEventListener('streempulse:authentication-required', handleAuthenticationRequired);
+  }, []);
+
   // Re-evaluate the guard exactly when the current billing period ends, even
   // if the expiry worker has not yet written an `expired` status to the row.
   useEffect(() => {
