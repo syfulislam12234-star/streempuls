@@ -19,6 +19,7 @@ import { LegalTermsModal } from './LegalTermsModal';
 
 interface AuthModalProps {
   isOpen: boolean;
+  initialMode?: 'register' | 'login';
   onClose: () => void;
   onAuthSuccess: (user: UserProfile) => void;
   onOpenLegal?: (tab?: 'terms' | 'privacy', sectionId?: string) => void;
@@ -26,6 +27,7 @@ interface AuthModalProps {
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
+  initialMode,
   onClose,
   onAuthSuccess,
   onOpenLegal,
@@ -37,7 +39,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       return false;
     }
   });
-  const [mode, setMode] = useState<'register' | 'login'>(() => hasAccountOnDevice ? 'login' : 'register');
+  const [mode, setMode] = useState<'register' | 'login'>(() => initialMode || (hasAccountOnDevice ? 'login' : 'register'));
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
@@ -56,8 +58,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       hasAccount = localStorage.getItem('streempulse_has_account') === '1';
     } catch {}
     setHasAccountOnDevice(hasAccount);
-    setMode(hasAccount ? 'login' : 'register');
-  }, [isOpen]);
+    setMode(initialMode || (hasAccount ? 'login' : 'register'));
+    setErrorMsg(null);
+    setNoticeMsg(null);
+  }, [isOpen, initialMode]);
 
   const rememberAccountOnDevice = () => {
     try {
@@ -283,7 +287,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </form>
 
         {/* Toggle between Register & Login */}
-        {!hasAccountOnDevice && (
+        <>
           <div className="text-center pt-2">
             <button
               type="button"
@@ -296,10 +300,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             >
               {mode === 'register'
                 ? 'Already have an account? Sign In'
-                : "Don't have an account? Create one"}
+                : 'New to StreamPulse? Create Account / Sign Up'}
             </button>
           </div>
-        )}
+        </>
       </div>
 
       {/* Local Legal Terms Modal Fallback */}

@@ -669,7 +669,7 @@ async function getCurrentSupabaseAccessToken(forceRefresh = false, clearOnRefres
   }
 }
 
-function clearStaleAuthState(): void {
+function clearStaleAuthState(dispatchAuthenticationRequired = true): void {
   try {
     localStorage.removeItem('streempulse_auth_token');
     localStorage.removeItem('auth_token');
@@ -679,7 +679,7 @@ function clearStaleAuthState(): void {
   try {
     void getSupabaseSessionClient().auth.signOut({ scope: 'local' }).catch(() => {});
   } catch {}
-  if (!authPromptDispatched && typeof window !== 'undefined') {
+  if (dispatchAuthenticationRequired && !authPromptDispatched && typeof window !== 'undefined') {
     authPromptDispatched = true;
     window.dispatchEvent(new CustomEvent('streempulse:authentication-required'));
   }
@@ -881,7 +881,7 @@ async function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
     }
 
     let response = await globalThis.fetch(resolvedInput, { ...init, headers });
-    if (isApiRequest && response.status === 401) {
+    if (isApiRequest && response.status === 401 && accessToken) {
       const refreshedToken = await getCurrentSupabaseAccessToken(true, true);
       if (refreshedToken) {
         headers.set('Authorization', `Bearer ${refreshedToken}`);
@@ -1622,7 +1622,7 @@ export const apiClient = {
   // 10b. Safe destination connection test
   async testConnection(rtmpServerUrl: string, streamKey: string): Promise<{ success: boolean; message: string }> {
     const token = getStoredAuthToken();
-    if (!token) throw new Error('Authentication required. Please sign in again.');
+    if (!token) throw new Error('Authentication required. Please sign in and try again.');
 
     const headers = getAuthHeaders();
     headers.Authorization = `Bearer ${token}`;

@@ -18,6 +18,8 @@ import { apiClient, getSubscriptionPeriodEnd, hasActiveSubscription, resetAuthen
 import { Loader2, X, CreditCard, Volume2, Youtube, Facebook, Send, MessageCircle } from 'lucide-react';
 import { RealtimeSyncProvider, useRealtimeSync } from './context/RealtimeSyncContext';
 
+type AuthMode = 'login' | 'register';
+
 /**
  * Custom hook that plays a subtle, pleasant notification chime
  * whenever RealtimeSyncProvider receives a new broadcast notice.
@@ -106,6 +108,7 @@ function MainApp() {
   const [isPlanModalOpen, setIsPlanModalOpen] = useState<boolean>(false);
   const [isReferralModalOpen, setIsReferralModalOpen] = useState<boolean>(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [authModalMode, setAuthModalMode] = useState<AuthMode>('login');
   const [isNotificationsModalOpen, setIsNotificationsModalOpen] = useState<boolean>(false);
   const [isTutorialsModalOpen, setIsTutorialsModalOpen] = useState<boolean>(false);
   const [isGmailModalOpen, setIsGmailModalOpen] = useState<boolean>(false);
@@ -147,9 +150,15 @@ function MainApp() {
     }
   }, []);
 
+  const hadAuthenticatedUser = useRef(false);
+
   useEffect(() => {
     refreshUser();
   }, [refreshUser]);
+
+  useEffect(() => {
+    if (currentUser) hadAuthenticatedUser.current = true;
+  }, [currentUser]);
 
   useEffect(() => {
     if (!currentUser?.id) {
@@ -163,12 +172,19 @@ function MainApp() {
   // leaving the user in a broken authenticated-looking state.
   useEffect(() => {
     const handleAuthenticationRequired = () => {
+      if (!hadAuthenticatedUser.current) return;
       setCurrentUser(null);
+      setAuthModalMode('login');
       setIsAuthModalOpen(true);
     };
     window.addEventListener('streempulse:authentication-required', handleAuthenticationRequired);
     return () => window.removeEventListener('streempulse:authentication-required', handleAuthenticationRequired);
   }, []);
+
+  const openAuthModal = (mode: AuthMode = 'login') => {
+    setAuthModalMode(mode);
+    setIsAuthModalOpen(true);
+  };
 
   // Re-evaluate the guard exactly when the current billing period ends, even
   // if the expiry worker has not yet written an `expired` status to the row.
@@ -271,7 +287,7 @@ function MainApp() {
     setCurrentUser(null);
     setIsPlanModalOpen(false);
     setIsMobileSidebarOpen(false);
-    setIsAuthModalOpen(true);
+    openAuthModal('login');
   };
 
   return (
@@ -290,7 +306,7 @@ function MainApp() {
         isPlanModalOpen={isPlanModalOpen}
         onOpenCreateModal={() => setIsCreateModalOpen(true)}
         onOpenPlanModal={() => setIsPlanModalOpen(true)}
-        onOpenAuthModal={() => setIsAuthModalOpen(true)}
+        onOpenAuthModal={() => openAuthModal('login')}
         onOpenReferralModal={() => setIsReferralModalOpen(true)}
         onOpenTutorials={() => setIsTutorialsModalOpen(true)}
         onOpenNotificationsModal={() => setIsNotificationsModalOpen(true)}
@@ -317,7 +333,7 @@ function MainApp() {
           isPlanModalOpen={isPlanModalOpen}
           onOpenCreateModal={() => setIsCreateModalOpen(true)}
           onOpenPlanModal={() => setIsPlanModalOpen(true)}
-          onOpenAuthModal={() => setIsAuthModalOpen(true)}
+          onOpenAuthModal={() => openAuthModal('login')}
           onOpenReferralModal={() => setIsReferralModalOpen(true)}
           onOpenTutorials={() => setIsTutorialsModalOpen(true)}
           onOpenNotificationsModal={() => setIsNotificationsModalOpen(true)}
@@ -329,6 +345,20 @@ function MainApp() {
               <Loader2 className="w-8 h-8 text-red-500 animate-spin" />
               <p className="text-sm text-slate-400">Loading user profile and studio permissions...</p>
             </div>
+          ) : !currentUser ? (
+            <PlanSelectionScreen
+              currentUser={{
+                id: 'visitor', email: 'visitor@streampulse.io', full_name: 'Visitor', role: 'user',
+                subscription_tier: 'basic', subscription_status: 'unpaid',
+                channel_limit: 1, video_limit: 1, duration_days: 3, hour_limit: 3,
+                has_watermark: true, is_brand_free: false, price_bdt: 0,
+                created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+              }}
+              isVisitor
+              onPlanActivated={() => openAuthModal('register')}
+              onLogout={() => openAuthModal('login')}
+              onOpenLegal={handleOpenLegal}
+            />
           ) : !isPlanActive ? (
             /* ==================================================================== */
             /* POST-LOGIN PLAN GUARD: LOCKED VIEW (Subscription Selection Screen)   */
@@ -444,6 +474,7 @@ function MainApp() {
       <AuthModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
+        initialMode={authModalMode}
         onAuthSuccess={async (user) => {
           resetAuthenticationFailureState();
           setCurrentUser(user);

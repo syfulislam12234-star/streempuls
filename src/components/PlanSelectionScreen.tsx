@@ -23,6 +23,7 @@ interface PlanSelectionScreenProps {
   onLogout: () => void;
   onClose?: () => void;
   onOpenLegal?: (tab?: 'terms' | 'privacy', sectionId?: string) => void;
+  isVisitor?: boolean;
 }
 
 const PLAN_STYLES: Record<PlanCatalogEntry['tier'], { label: string; card: string; badge: string; button: string }> = {
@@ -52,6 +53,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
   onLogout,
   onClose,
   onOpenLegal,
+  isVisitor = false,
 }) => {
   // Real-Time auto-sync & fail-safe background invalidation
   const { platformSettings } = useConfigInvalidation(true, 'all');
@@ -188,7 +190,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
       )}
 
       {/* Account Guard / Plan Management Banner */}
-      <div
+      {!isVisitor && <div
         className={`mb-8 p-4 sm:p-5 rounded-3xl border shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
           isPlanActive
             ? 'bg-emerald-950/30 border-emerald-800/40 text-emerald-200'
@@ -280,7 +282,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
             <span>Switch</span>
           </button>
         </div>
-      </div>
+      </div>}
 
       {/* User's Pending Payment Request Status Banner with 1-Hour Live Countdown */}
       {(() => {
