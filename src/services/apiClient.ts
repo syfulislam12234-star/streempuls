@@ -483,7 +483,7 @@ export interface StreamRecord {
   audience?: StreamAudience;
   visibility?: StreamVisibility;
   scheduled_for?: string;
-  status: 'idle' | 'starting' | 'live' | 'reconnecting' | 'failed' | 'stopping';
+  status: 'idle' | 'starting' | 'live' | 'reconnecting' | 'failed' | 'stopping' | 'stopped';
   direct_copy_mode: boolean;
   video_mode?: 'copy' | 'transcode';
   transcode_reason?: string | null;
@@ -1547,6 +1547,12 @@ export const apiClient = {
     const res = await fetch(`/api/streams/${id}/stop`, { method: 'POST', headers: getAuthHeaders() });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.error || 'Failed to stop stream');
+  },
+
+  async forceStopStream(id: string): Promise<void> {
+    const res = await fetch(`/api/streams/${id}/force-stop`, { method: 'POST', headers: getAuthHeaders() });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.error || 'Failed to force stop stream');
   },
 
   // 7. Stream logs (resilient fallback if restarting or polling)

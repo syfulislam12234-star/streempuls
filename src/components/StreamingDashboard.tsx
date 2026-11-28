@@ -135,6 +135,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   const [selectedTelemetryStream, setSelectedTelemetryStream] = useState<StreamRecord | null>(null);
 
   const isPollingRef = useRef(false);
+  const stoppingSinceRef = useRef(new Map<string, number>());
 
   // 1. Fetch Streams from backend
   const loadStreams = async (showLoadingSpinner = false) => {
@@ -146,6 +147,17 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
     try {
       const data = await apiClient.getStreams();
       if (Array.isArray(data)) {
+        const activeStoppingIds = new Set(data.filter((stream) => stream.status === 'stopping').map((stream) => stream.id));
+        for (const stream of data) {
+          if (stream.status === 'stopping' && !stoppingSinceRef.current.has(stream.id)) {
+            stoppingSinceRef.current.set(stream.id, Date.now());
+          } else if (stream.status !== 'stopping') {
+            stoppingSinceRef.current.delete(stream.id);
+          }
+        }
+        for (const id of stoppingSinceRef.current.keys()) {
+          if (!activeStoppingIds.has(id)) stoppingSinceRef.current.delete(id);
+        }
         setStreams(data);
         const liveCount = data.filter((s) => ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping'].includes(s.status)).length;
         if (onActiveStreamsChange) {
@@ -198,6 +210,19 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       await loadStreams(false);
     } catch (err: any) {
       setActionError(err.message || 'Unable to stop live stream. Please try again.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleForceStop = async (stream: StreamRecord) => {
+    setActionLoadingId(stream.id);
+    setActionError(null);
+    try {
+      await apiClient.forceStopStream(stream.id);
+      await loadStreams(false);
+    } catch (err: any) {
+      setActionError(err.message || 'Unable to force stop stream. Please try again.');
     } finally {
       setActionLoadingId(null);
     }
@@ -521,6 +546,10 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
               const friendlyThumb = customThumb || getFriendlyThumbnail(stream.video_url);
               const isActionLoading = actionLoadingId === stream.id;
               const catBadge = getCategoryBadge(stream.category);
+              const stoppingAt = stoppingSinceRef.current.get(stream.id);
+              const canForceStop = stream.status === 'stopping'
+                && Number.isFinite(stoppingAt)
+                && Date.now() - stoppingAt > 60_000;
 
               return (
                 <div
@@ -799,13 +828,25 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                           )}
                         </button>
                       ) : isTransitioning ? (
-                        <button
-                          disabled
-                          className="w-full flex items-center justify-center space-x-2 py-3 rounded-2xl bg-slate-700/70 text-slate-300 font-bold text-sm cursor-not-allowed"
-                        >
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>{stream.status === 'stopping' ? 'Stopping stream safely...' : 'Stream status is being confirmed...'}</span>
-                        </button>
+                        <div className="space-y-2">
+                          <button
+                            disabled
+                            className="w-full flex items-center justify-center space-x-2 py-3 rounded-2xl bg-slate-700/70 text-slate-300 font-bold text-sm cursor-not-allowed"
+                          >
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>{stream.status === 'stopping' ? 'Stopping stream safely...' : 'Stream status is being confirmed...'}</span>
+                          </button>
+                          {canForceStop && (
+                            <button
+                              type="button"
+                              onClick={() => handleForceStop(stream)}
+                              disabled={isActionLoading}
+                              className="w-full py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-bold"
+                            >
+                              {isActionLoading ? 'Force stopping...' : 'Force Stop'}
+                            </button>
+                          )}
+                        </div>
                       ) : (
                         <button
                           onClick={() => handleStartLive(stream)}

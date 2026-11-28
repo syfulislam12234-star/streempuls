@@ -2478,30 +2478,89 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
   }
 });
 
-app.post('/api/streams/:id/stop', async (req, res, next) => {
+app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, next) => {
   try {
     const streams = readStreams();
     const authorized = getAuthorizedStream(req.streamUser, streams, req.params.id);
     const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
 
-    const { redisClient } = await import('./queue.js');
-    await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId: req.params.id }));
     streams[index] = {
       ...streams[index],
-      // The worker owns the process and confirms the final idle state. Keeping
+      // The worker owns the process and confirms the final stopped state. Keeping
       // this transitional value prevents a start/sync request from racing the
       // still-running FFmpeg process.
       status: 'stopping',
       updated_at: new Date().toISOString(),
     };
     writeStreams(streams);
+    try {
+      const { redisClient } = await import('./queue.js');
+      await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId: req.params.id }));
+    } catch (error) {
+      console.error(`[Stream Stop] Could not publish stop request for ${req.params.id}:`, error?.message || error);
+    }
+    if (SUPABASE_ADMIN_CONFIGURED) {
+      const { error } = await supabase.from('streams').update({
+        status: 'stopping', updated_at: streams[index].updated_at,
+      }).eq('id', req.params.id).eq('user_id', req.streamUser.id);
+      if (error) return next(error);
+    }
     return res.status(202).json({
       success: true,
       status: 'stopping',
       message: 'Stream stop requested. Waiting for the worker to confirm that it is fully stopped.',
     });
   } catch (error) {
+    return next(error);
+  }
+});
+
+app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req, res, next) => {
+  try {
+    const streams = readStreams();
+    const authorized = getAuthorizedStream(req.streamUser, streams, req.params.id);
+    const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
+    if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
+
+    const now = new Date().toISOString();
+    const streamId = req.params.id;
+    if (SUPABASE_ADMIN_CONFIGURED) {
+      const { data: persisted, error: lookupError } = await supabase.from('streams')
+        .select('id,user_id,worker_node_id')
+        .eq('id', streamId)
+        .eq('user_id', req.streamUser.id)
+        .maybeSingle();
+      if (lookupError) throw lookupError;
+      if (!persisted) return res.status(404).json({ success: false, error: 'Stream not found' });
+      streams[index].worker_node_id = persisted.worker_node_id;
+    }
+    try {
+      const { redisClient } = await import('./queue.js');
+      await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId }));
+    } catch (error) {
+      console.error(`[Force Stop] Could not signal worker for ${streamId}:`, error?.message || error);
+    }
+    if (SUPABASE_ADMIN_CONFIGURED) {
+      let update = supabase.from('streams').update({
+        status: 'stopped', ffmpeg_pid: null, worker_node_id: null,
+        last_heartbeat: null, updated_at: now, last_stopped_at: now,
+      }).eq('id', streamId).eq('user_id', req.streamUser.id);
+      update = streams[index].worker_node_id
+        ? update.eq('worker_node_id', streams[index].worker_node_id)
+        : update.is('worker_node_id', null);
+      update = update.in('status', ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping', 'stopped', 'idle', 'failed', 'ERROR']);
+      const { error } = await update;
+      if (error) throw error;
+    }
+    streams[index] = {
+      ...streams[index], status: 'stopped', ffmpeg_pid: null,
+      updated_at: now, last_stopped_at: now,
+    };
+    writeStreams(streams);
+    return res.status(200).json({ success: true, status: 'stopped' });
+  } catch (error) {
+    console.error(`[Force Stop] Failed for ${req.params.id}:`, error?.message || error);
     return next(error);
   }
 });
@@ -2779,7 +2838,7 @@ async function attachStreamStatusBridge() {
         }
 
         // Never revive a stream that was explicitly stopped by a late worker event.
-        if ((current.status === 'idle' || current.status === 'stopping') && payload.status === 'live') return;
+        if ((current.status === 'idle' || current.status === 'stopping' || current.status === 'stopped') && payload.status === 'live') return;
 
         if (eventTs > 0) latestEventTime.set(payload.streamId, eventTs);
         const nextStatus = payload.status || current.status;
@@ -2826,7 +2885,7 @@ async function attachStreamStatusBridge() {
           next.last_error = payload.last_error || null;
           next.ffmpeg_pid = null;
         } else if (nextStatus === 'idle' || nextStatus === 'stopped') {
-          next.status = 'idle';
+          next.status = nextStatus;
           next.ffmpeg_pid = null;
           next.current_bitrate_kbps = 0;
           next.fps = 0;
@@ -2847,16 +2906,16 @@ async function attachStreamStatusBridge() {
 
 attachStreamStatusBridge().catch(() => {});
 
-// Boot-time reset: clear any streams stuck in 'starting' status
-// This prevents streams from remaining in 'starting' indefinitely if the worker crashed before FFmpeg started
+// Boot-time reset of transitional local catalog states. Worker-owned database
+// state is reconciled independently using its heartbeat and ownership token.
 try {
   const streams = readStreams();
-  const resetStreams = streams.filter((s) => s.status !== 'starting');
+  const resetStreams = streams.filter((s) => !['starting', 'stopping'].includes(s.status));
   const restartedCount = streams.length - resetStreams.length;
   if (restartedCount > 0) {
     for (const s of streams) {
-      if (s.status === 'starting') {
-        s.status = 'idle';
+      if (s.status === 'starting' || s.status === 'stopping') {
+        s.status = 'stopped';
         s.ffmpeg_pid = null;
         s.last_error = null;
         s.updated_at = new Date().toISOString();

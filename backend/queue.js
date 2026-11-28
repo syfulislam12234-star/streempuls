@@ -49,11 +49,10 @@ export const streamQueue = new Queue(QUEUE_NAME, {
       delay: 3000,
     },
     removeOnComplete: {
-      count: 100, // Keep last 100 completed jobs for audit
-      age: 24 * 3600, // 24 hours
+      count: 100,
     },
     removeOnFail: {
-      count: 200,
+      count: 100,
     },
   },
 });
