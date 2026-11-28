@@ -100,6 +100,10 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
   const expiryLabel = subscriptionPeriodEnd === null
     ? null
     : new Date(subscriptionPeriodEnd).toLocaleString();
+  const remainingPlanSeconds = subscriptionPeriodEnd === null
+    ? 0
+    : Math.max(0, Math.floor((subscriptionPeriodEnd - now) / 1000));
+  const remainingPlanCountdown = `${Math.floor(remainingPlanSeconds / 86_400)}d ${Math.floor((remainingPlanSeconds % 86_400) / 3_600)}h ${Math.floor((remainingPlanSeconds % 3_600) / 60)}m ${remainingPlanSeconds % 60}s`;
 
   React.useEffect(() => {
     let active = true;
@@ -283,6 +287,12 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
             <LogOut className="w-3.5 h-3.5" />
             <span>Switch</span>
           </button>
+          {isPlanActive && subscriptionPeriodEnd !== null && remainingPlanSeconds > 0 && (
+            <div className="rounded-xl border border-emerald-800/60 bg-emerald-950/50 px-3 py-1.5 text-right">
+              <div className="font-mono text-xs font-bold text-emerald-300">{remainingPlanCountdown}</div>
+              <div className="text-[10px] text-emerald-400/80">Expires {expiryLabel}</div>
+            </div>
+          )}
         </div>
       </div>}
 
