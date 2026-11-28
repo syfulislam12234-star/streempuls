@@ -230,7 +230,7 @@ class ClusterRegistry {
       cgroupLimits: { cpu: string; memoryMb: number; nice: number };
     };
   } {
-    const profile = TIER_RESOURCE_PROFILES[tier] || TIER_RESOURCE_PROFILES.free;
+    const profile = TIER_RESOURCE_PROFILES[tier] || TIER_RESOURCE_PROFILES.basic;
     const candidates = this.getInstancesByTier(profile.tier).filter((c) => c.status === 'active');
 
     // Pick least loaded instance or bootstrap one if none available
@@ -295,7 +295,7 @@ class ClusterRegistry {
     tierStreamCounts: Record<SubscriptionTier, number>
   ): AutoScaleEvent[] {
     const events: AutoScaleEvent[] = [];
-    const tiers: SubscriptionTier[] = ['free', 'starter', 'basic', 'pro', 'business'];
+    const tiers: SubscriptionTier[] = ['basic', 'pro', 'business'];
 
     tiers.forEach((tier) => {
       const profile = TIER_RESOURCE_PROFILES[tier];

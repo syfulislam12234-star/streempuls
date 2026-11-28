@@ -2049,11 +2049,14 @@ app.post('/api/streams', async (req, res) => {
     // channel_limit column no longer overrides the plan entitlement.
     if (SUPABASE_ADMIN_CONFIGURED) {
       const usage = await getSupabaseStreamChannelUsage(supabase, userId);
-      if (usage.activeCount >= channelLimit) {
-        return res.status(403).json({
+    if (usage.activeCount >= channelLimit) {
+        return res.status(409).json({
       success: false,
-      code: 'STREAM_CHANNEL_LIMIT_REACHED',
-      error: `Your plan allows up to ${channelLimit} live stream(s) at the same time and ${usage.activeCount} are running. Stop one before creating a new stream.`,
+      code: 'STREAM_SLOT_LIMIT_REACHED',
+      activeCount: usage.activeCount,
+      maxAllowed: channelLimit,
+      planTier: getProfileTier(user),
+      error: `Your plan allows up to ${channelLimit} active stream(s); ${usage.activeCount} are currently active. Stop a stream before starting another.`,
     });
       }
     } else {
@@ -2449,9 +2452,13 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
       return res.status(409).json({ success: false, error: 'A start request for this stream is already being processed.' });
     }
     if (result.kind === 'plan-limit-exceeded') {
-      return res.status(403).json({
+      return res.status(409).json({
         success: false,
-        error: `Your plan allows up to ${result.planMaxStreams} active stream(s). You already have ${result.activeCount} active stream(s).`,
+        code: 'STREAM_SLOT_LIMIT_REACHED',
+        activeCount: result.activeCount,
+        maxAllowed: result.planMaxStreams,
+        planTier: result.planTier,
+        error: `Your ${result.planTier || 'current'} plan allows ${result.planMaxStreams} concurrent active stream(s); ${result.activeCount} are already active. Stop one to free a slot.`,
       });
     }
 

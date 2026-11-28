@@ -120,9 +120,9 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   onOpenNotificationsModal,
 }) => {
   const subscriptionTier = getSubscriptionTier(currentUser);
-  const tierLimits = SUBSCRIPTION_TIER_LIMITS[subscriptionTier];
+  const tierLimits = SUBSCRIPTION_TIER_LIMITS[subscriptionTier ?? 'basic'];
   const isBrandFree = Boolean(currentUser?.is_brand_free)
-    || (hasActiveSubscription(currentUser) && subscriptionTier !== 'starter');
+    || (hasActiveSubscription(currentUser) && subscriptionTier !== null);
   const [streams, setStreams] = useState<StreamRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
@@ -146,7 +146,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       const data = await apiClient.getStreams();
       if (Array.isArray(data)) {
         setStreams(data);
-        const liveCount = data.filter((s) => ['active', 'live', 'reconnecting'].includes(s.status)).length;
+        const liveCount = data.filter((s) => ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping'].includes(s.status)).length;
         if (onActiveStreamsChange) {
           onActiveStreamsChange(liveCount);
         }
@@ -180,7 +180,9 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       await apiClient.startStream(stream.id);
       await loadStreams(false);
     } catch (err: any) {
-      setActionError(err.message || 'Unable to start live stream. Please check your destination key.');
+      setActionError(err.code === 'STREAM_SLOT_LIMIT_REACHED'
+        ? `${err.message} Active: ${err.activeCount} / ${err.maxAllowed}.`
+        : err.message || 'Unable to start live stream. Please check your destination key.');
     } finally {
       setActionLoadingId(null);
     }
@@ -224,8 +226,10 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
     }
   };
 
-  const liveStreams = streams.filter((s) => ['active', 'live', 'reconnecting'].includes(s.status));
-  const readyStreams = streams.filter((s) => !['active', 'live', 'reconnecting'].includes(s.status));
+  const activeStatuses = ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping'];
+  const liveStreams = streams.filter((s) => activeStatuses.includes(s.status));
+  const readyStreams = streams.filter((s) => !activeStatuses.includes(s.status));
+  const maxActiveStreams = subscriptionTier === 'business' ? 5 : subscriptionTier === 'pro' ? 3 : 1;
 
   const renderDashboard = () => (
     <div className="space-y-8">
@@ -282,7 +286,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
           <div className="text-lg font-bold text-white font-mono flex items-center space-x-2">
             <span>{liveStreams.length}</span>
             <span className="text-xs font-normal text-slate-500">
-              / {tierLimits.channel_limit} Channels
+              / {maxActiveStreams} Slots
             </span>
           </div>
           <div className="text-[11px] text-emerald-400 flex items-center space-x-1">
@@ -364,7 +368,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-extrabold text-white tracking-tight">
-                  {subscriptionTier.toUpperCase()} PLAN
+                  {subscriptionTier?.toUpperCase() ?? 'BASIC'} PLAN
                 </span>
                 <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-800/60 font-bold">
                   Status: Active (Unlocked)
@@ -382,8 +386,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
                 <span className="flex items-center space-x-1">
-                  <span className="text-slate-200 font-semibold">{streams.length} / {tierLimits.channel_limit}</span>
-                  <span>Channels</span>
+                  <span className="text-slate-200 font-semibold">Active: {liveStreams.length} / {maxActiveStreams}</span>
+                  <span>Streams</span>
                 </span>
                 <span>&middot;</span>
                 <span className="flex items-center space-x-1">

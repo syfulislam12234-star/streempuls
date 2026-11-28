@@ -11,7 +11,7 @@ const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['basic', 'pro', 'business'
 const PAID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['basic', 'pro', 'business'];
 
 export interface PlanCatalogEntry {
-  tier: Exclude<SubscriptionTier, 'starter'>;
+  tier: SubscriptionTier;
   display_name: string;
   price_bdt: number;
   discounted_price?: number;
@@ -53,7 +53,7 @@ export function applyPlanCatalog(plans: PlanCatalogEntry[]): void {
     (key) => VALID_SUBSCRIPTION_TIERS.includes(key as SubscriptionTier)
   );
   // Rebuild limits object with only valid tiers
-  const filteredLimits: Record<SubscriptionTier, any> = {};
+  const filteredLimits: Partial<Record<SubscriptionTier, any>> = {};
   validKeys.forEach((key) => {
     filteredLimits[key as SubscriptionTier] = SUBSCRIPTION_TIER_LIMITS[key as SubscriptionTier];
   });
@@ -70,7 +70,6 @@ export const SUBSCRIPTION_TIER_LIMITS: Record<SubscriptionTier, {
   basic: { channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true },
   pro: { channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true },
   business: { channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true },
-  starter: { channel_limit: 1, video_limit: 1, hour_limit: 3, has_watermark: true, is_brand_free: false },
 };
 
 function normalizeSubscriptionTier(value: unknown): SubscriptionTier | null {
@@ -510,6 +509,13 @@ export interface StreamRecord {
   updated_at: string;
 }
 
+export interface StreamSlotLimitError extends Error {
+  code?: string;
+  activeCount?: number;
+  maxAllowed?: number;
+  planTier?: string;
+}
+
 /** Operational columns persisted in Supabase public.streams. */
 export interface PersistedStreamRow {
   id: string;
@@ -679,7 +685,8 @@ function normalizeUserProfile(user: any): UserProfile {
   const normalizedStatus = isSubscriptionExpired(entitlementProfile)
     ? 'expired' as SubscriptionStatus
     : reportedStatus;
-  const hasActivePaidPlan = PAID_SUBSCRIPTION_TIERS.includes(normalizedTier)
+  const hasActivePaidPlan = normalizedTier !== null
+    && PAID_SUBSCRIPTION_TIERS.includes(normalizedTier)
     && hasActiveSubscription({ ...entitlementProfile, subscription_status: normalizedStatus });
   return {
     ...user,
@@ -687,7 +694,7 @@ function normalizeUserProfile(user: any): UserProfile {
     subscription_tier: normalizedTier,
     subscription_status: normalizedStatus,
     ...(paidPlan && !user?.expires_at ? { expires_at: new Date(paidPlan.expiresAt).toISOString() } : {}),
-    ...SUBSCRIPTION_TIER_LIMITS[normalizedTier],
+    ...SUBSCRIPTION_TIER_LIMITS[normalizedTier ?? 'basic'],
     ...(hasActivePaidPlan ? {
       hour_limit: null,
       has_watermark: false,
@@ -1477,7 +1484,14 @@ export const apiClient = {
   async startStream(id: string): Promise<{ pid: number; status: string }> {
     const res = await fetch(`/api/streams/${id}/start`, { method: 'POST', headers: getAuthHeaders() });
     const data = await res.json();
-    if (!res.ok || !data.success) throw new Error(data.error || 'Failed to start stream');
+    if (!res.ok || !data.success) {
+      const error = new Error(data.error || 'Failed to start stream') as StreamSlotLimitError;
+      error.code = data.code;
+      error.activeCount = data.activeCount;
+      error.maxAllowed = data.maxAllowed;
+      error.planTier = data.planTier;
+      throw error;
+    }
     return { pid: data.pid, status: data.status };
   },
 

@@ -656,6 +656,8 @@ test('missing streams table returns actionable schema migration guidance', async
     'STREAM_LOOKUP_FAILED',
   );
   assert.equal(error.databaseCode, '42P01');
+  assert.match(error.message, /missing a required table.*supabase_enterprise_schema\.sql/i);
+});
 
 test('unclassified database errors surface the raw code, message, details and hint', async () => {
   const database = new FakeDatabase();
@@ -687,11 +689,6 @@ test('unclassified database errors surface the raw code, message, details and hi
     console.error = originalConsoleError;
   }
 });
-
-
-  assert.match(error.message, /missing a required table.*supabase_enterprise_schema\.sql/i);
-});
-
 test('RLS permission failures identify the required service-role configuration', async () => {
   const database = new FakeDatabase();
   database.profileInsertError = { code: '42501' };

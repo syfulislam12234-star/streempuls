@@ -39,20 +39,22 @@ class FakeDatabase {
   }
 }
 
-test('counts both configured and active Supabase streams against the profile channel limit', async () => {
+test('counts only active Supabase streams and excludes stopped/terminal states', async () => {
   const database = new FakeDatabase({
     profiles: [{ id: 'owner', channel_limit: 3 }],
     streams: [
       { id: 'idle', user_id: 'owner', status: 'idle' },
       { id: 'active', user_id: 'owner', status: 'active' },
       { id: 'live', user_id: 'owner', status: 'live' },
+      { id: 'stopping', user_id: 'owner', status: 'stopping' },
+      { id: 'stopped', user_id: 'owner', status: 'stopped' },
       { id: 'other', user_id: 'other', status: 'active' },
     ],
   });
 
   const usage = await getSupabaseStreamChannelUsage(database, 'owner');
 
-  assert.deepEqual(usage, { channelLimit: 3, configuredCount: 3, activeCount: 1 });
+  assert.deepEqual(usage, { channelLimit: 3, configuredCount: 5, activeCount: 3 });
 });
 
 test('fails closed when Supabase cannot provide a valid profile channel limit', async () => {

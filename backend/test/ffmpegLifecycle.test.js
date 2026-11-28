@@ -3,6 +3,11 @@ import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import { scheduleRestartAfterExit, terminateChildAndReleaseCache } from '../ffmpegLifecycle.js';
 
+function keepAlive(t) {
+  const interval = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(interval));
+}
+
 class FakeChild extends EventEmitter {
   exitCode = null;
   signalCode = null;
@@ -45,7 +50,8 @@ test('cache usage is retained until a running FFmpeg child emits exit', async ()
   assert.equal(released, 1);
 });
 
-test('SIGKILL fallback still waits for confirmed child exit before cache release', async () => {
+test('SIGKILL fallback still waits for confirmed child exit before cache release', async (t) => {
+  keepAlive(t);
   let released = 0;
   const child = new FakeChild((signal, current) => {
     if (signal === 'SIGKILL') setTimeout(() => current.exit(null, 'SIGKILL'), 10);
@@ -60,7 +66,8 @@ test('SIGKILL fallback still waits for confirmed child exit before cache release
   assert.equal(released, 1);
 });
 
-test('unconfirmed termination retains cache use and releases only on a later exit event', async () => {
+test('unconfirmed termination retains cache use and releases only on a later exit event', async (t) => {
+  keepAlive(t);
   let released = 0;
   const child = new FakeChild();
   const termination = terminateChildAndReleaseCache(child, async () => { released++; }, {
@@ -75,7 +82,8 @@ test('unconfirmed termination retains cache use and releases only on a later exi
   assert.equal(released, 1);
 });
 
-test('recovery waits for the prior FFmpeg child and never overlaps processes', async () => {
+test('recovery waits for the prior FFmpeg child and never overlaps processes', async (t) => {
+  keepAlive(t);
   const previous = new FakeChild();
   let activeProcesses = 1;
   let started = 0;
@@ -105,7 +113,8 @@ test('recovery waits for the prior FFmpeg child and never overlaps processes', a
   assert.equal(activeProcesses, 1);
 });
 
-test('recovery is suppressed when stop wins during reconnect backoff', async () => {
+test('recovery is suppressed when stop wins during reconnect backoff', async (t) => {
+  keepAlive(t);
   const previous = new FakeChild();
   previous.exit(1);
   let stopped = true;

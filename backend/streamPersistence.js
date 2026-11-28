@@ -9,7 +9,7 @@ const DESTINATION_PLATFORMS = new Set(['youtube', 'twitch', 'kick', 'custom']);
 // A stream record must not be changed while a worker may still be using its
 // source or destination configuration. `active` is retained for compatibility
 // with older deployments that used it instead of `live`.
-const RUNNING_STREAM_STATUSES = new Set(['queued', 'starting', 'active', 'live', 'reconnecting', 'stopping']);
+const RUNNING_STREAM_STATUSES = new Set(['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping']);
 
 export class StreamPersistenceError extends Error {
   constructor(code, message, databaseCode = null, diagnostics = null) {

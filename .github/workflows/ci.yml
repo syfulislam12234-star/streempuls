@@ -16,14 +16,22 @@ jobs:
       - name: Setup Node.js Runtime
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Install Dependencies
-        run: npm ci
+        run: npm ci --legacy-peer-deps
 
       - name: Typecheck Codebase
         run: npm run lint
 
       - name: Build Production Bundle
         run: npm run build
+
+      - name: Install Backend Dependencies
+        run: npm ci
+        working-directory: backend
+
+      - name: Test Backend
+        run: npm test
+        working-directory: backend

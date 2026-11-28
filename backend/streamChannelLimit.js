@@ -1,5 +1,5 @@
 const RUNNING_STREAM_STATUSES = new Set([
-  'queued', 'starting', 'live', 'reconnecting', 'stopping',
+  'queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping',
 ]);
 
 export class StreamChannelLimitError extends Error {

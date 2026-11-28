@@ -25,9 +25,19 @@ function writeJsonFile(filePath, value) {
 
 const START_REQUEST_LOCK_TTL_MS = 30_000;
 const STALE_START_TIMEOUT_MS = 30_000 // 30 seconds - same as lock TTL, can be configured separately
-const ACTIVE_STREAM_STATUSES = new Set(['queued', 'starting', 'active', 'live', 'reconnecting', 'stopping']);
+const ACTIVE_STREAM_STATUSES = new Set(['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping']);
 const ACTIVE_JOB_STATES = new Set(['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized']);
 const TERMINAL_JOB_STATES = new Set(['completed', 'failed']);
+
+function isActiveHeartbeat(row, now) {
+  const status = String(row?.status || '').toLowerCase();
+  if (status === 'queued' || status === 'starting') {
+    const updatedAt = typeof row.updated_at === 'string' ? Date.parse(row.updated_at) : NaN;
+    return Number.isFinite(updatedAt) && updatedAt >= now - STALE_START_TIMEOUT_MS;
+  }
+  const heartbeat = typeof row?.last_heartbeat === 'string' ? Date.parse(row.last_heartbeat) : NaN;
+  return Number.isFinite(heartbeat) && heartbeat >= now - 30_000;
+}
 
 export function getStreamStartJobId(streamId) {
   return `stream-start-${streamId}`;
@@ -62,7 +72,9 @@ export async function enqueueStreamStart({
   maxHeight,
   maxBitrateKbps,
 }) {
-  const lockKey = `streempulse:start-request:${streamId}`;
+  // Serialize every start for one owner, not merely duplicate starts for one
+  // stream. This makes the active-count check and reservation atomic per user.
+  const lockKey = `streempulse:start-request:user:${userId || streamId}`;
   const result = await withRedisLease(redis, lockKey, async () => {
     const stream = await getStream();
     if (!stream) return { kind: 'not-found' };
@@ -122,22 +134,21 @@ if (stream && stream.status === 'starting') {
     }
 
     // --- Plan limit: count the user's fresh active streams (excluding this one) ---
-    const planLimit = typeof planMaxStreams === 'number' && Number.isFinite(planMaxStreams)
+    const planLimit = Number.isSafeInteger(planMaxStreams) && planMaxStreams >= 0
       ? planMaxStreams
-      : Infinity;
+      : 1;
     if (database && typeof userId === 'string' && userId && planLimit !== Infinity) {
       const { data: activeRows, error: activeError } = await database
         .from('streams')
-        .select('id,last_heartbeat')
+        .select('id,last_heartbeat,updated_at')
         .eq('user_id', userId)
         .neq('id', streamId)
-        .in('status', ['queued', 'starting', 'active', 'live', 'reconnecting', 'stopping']);
+        .in('status', ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping']);
       if (activeError) throw activeError;
 
       const now = Date.now();
       const activeCount = (Array.isArray(activeRows) ? activeRows : []).filter((row) => {
-        const ts = typeof row.last_heartbeat === 'string' ? Date.parse(row.last_heartbeat) : null;
-        return ts !== null && ts >= now - 30_000;
+        return isActiveHeartbeat(row, now);
       }).length;
 
       if (activeCount >= planLimit) {
@@ -145,6 +156,7 @@ if (stream && stream.status === 'starting') {
           kind: 'plan-limit-exceeded',
           activeCount,
           planMaxStreams: planLimit,
+          planTier: await getSubscriptionTier(stream),
         };
       }
     }

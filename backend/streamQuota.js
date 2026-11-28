@@ -1,4 +1,4 @@
-const ACTIVE_STREAM_STATUSES = new Set(['queued', 'starting', 'active', 'live', 'reconnecting', 'stopping']);
+const ACTIVE_STREAM_STATUSES = new Set(['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping']);
 const DEFAULT_STALE_AFTER_MS = 30_000;
 
 function parseTimestamp(value) {

@@ -20,6 +20,7 @@
     "@vitejs/plugin-react": "^6.1.1",
     "cors": "^2.8.6",
     "dotenv": "^17.2.3",
+    "exa-js": "^2.29.0",
     "express": "^4.21.2",
     "firebase": "^13.0.0",
     "lucide-react": "^0.546.0",
