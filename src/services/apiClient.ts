@@ -607,7 +607,6 @@ function getStoredAuthToken(): string | null {
 }
 
 let supabaseSessionClient: SupabaseClient | null = null;
-let authPromptDispatched = false;
 
 function normalizeAuthEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -635,11 +634,19 @@ function getSupabaseSessionClient(): SupabaseClient {
     throw new Error('Supabase authentication is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
   }
 
-  supabaseSessionClient ||= createClient(supabaseUrl, supabaseAnonKey);
+  supabaseSessionClient ||= createClient(supabaseUrl, supabaseAnonKey, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+      storageKey: 'streempulse-auth',
+      storage: typeof window !== 'undefined' ? window.localStorage : undefined,
+    },
+  });
   return supabaseSessionClient;
 }
 
-async function getCurrentSupabaseAccessToken(forceRefresh = false, clearOnRefreshFailure = false): Promise<string | null> {
+async function getCurrentSupabaseAccessToken(forceRefresh = false): Promise<string | null> {
   if (typeof window === 'undefined') return null;
   try {
     const auth = getSupabaseSessionClient().auth;
@@ -659,35 +666,12 @@ async function getCurrentSupabaseAccessToken(forceRefresh = false, clearOnRefres
     const token = session?.access_token?.trim() || null;
     if (token && session?.user) {
       saveSupabaseSession(session, session.user);
-      authPromptDispatched = false;
       return token;
     }
     return null;
   } catch {
-    if (clearOnRefreshFailure) clearStaleAuthState();
     return null;
   }
-}
-
-function clearStaleAuthState(dispatchAuthenticationRequired = true): void {
-  try {
-    localStorage.removeItem('streempulse_auth_token');
-    localStorage.removeItem('auth_token');
-    localStorage.removeItem('streempulse_user_id');
-    localStorage.removeItem('user_id');
-  } catch {}
-  try {
-    void getSupabaseSessionClient().auth.signOut({ scope: 'local' }).catch(() => {});
-  } catch {}
-  if (dispatchAuthenticationRequired && !authPromptDispatched && typeof window !== 'undefined') {
-    authPromptDispatched = true;
-    window.dispatchEvent(new CustomEvent('streempulse:authentication-required'));
-  }
-}
-
-/** Reset the unauthenticated/401 latch after an explicit successful sign-in. */
-export function resetAuthenticationFailureState(): void {
-  authPromptDispatched = false;
 }
 
 function normalizeUserProfile(user: any): UserProfile {
@@ -770,9 +754,9 @@ async function getSupabaseUserProfile(user: any): Promise<UserProfile> {
     .eq('id', user.id)
     .maybeSingle();
 
-  if (error) {
-    throw new Error(`Unable to load your Supabase profile: ${error.message}`);
-  }
+  // Keep a valid Auth session usable when the profile query is temporarily
+  // unavailable; profile reads must never invalidate or sign out the session.
+  if (error) return fallbackProfile;
 
   // The on_auth_user_created trigger creates this row. Falling back keeps the
   // completed Supabase session usable if a deployment is briefly catching up.
@@ -882,12 +866,14 @@ async function fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Resp
 
     let response = await globalThis.fetch(resolvedInput, { ...init, headers });
     if (isApiRequest && response.status === 401 && accessToken) {
-      const refreshedToken = await getCurrentSupabaseAccessToken(true, true);
+      const refreshedToken = await getCurrentSupabaseAccessToken(true);
       if (refreshedToken) {
         headers.set('Authorization', `Bearer ${refreshedToken}`);
         response = await globalThis.fetch(resolvedInput, { ...init, headers });
       }
-      if (response.status === 401) clearStaleAuthState();
+      // A rejected request can indicate a transient backend/auth outage. Leave
+      // the persisted Supabase refresh token untouched; only explicit sign-out
+      // should clear it.
     }
     if (isApiRequest && response.headers.get('content-type')?.includes('text/html')) {
       throw new Error(`API request ${input} returned HTML instead of JSON.`);
@@ -1071,7 +1057,7 @@ export const apiClient = {
           }
         } else {
           if (xhr.status === 401) {
-              void getCurrentSupabaseAccessToken(true, true).then((refreshedToken) => {
+                  void getCurrentSupabaseAccessToken(true).then((refreshedToken) => {
                 if (!refreshedToken) {
                   reject(new Error(AUTH_REQUIRED_MESSAGE));
                   return;
@@ -1089,7 +1075,6 @@ export const apiClient = {
                         : reject(new Error(retryData.error || 'Upload failed'));
                     } catch (error) { reject(error); }
                   } else {
-                    if (retry.status === 401) clearStaleAuthState();
                     reject(new Error(retry.status === 401 ? AUTH_REQUIRED_MESSAGE : `Server error ${retry.status}: ${retry.statusText}`));
                   }
                 };

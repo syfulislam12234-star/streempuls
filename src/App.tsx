@@ -14,7 +14,7 @@ import { LegalTermsModal } from './components/LegalTermsModal';
 import { TutorialsModal } from './components/TutorialsModal';
 import { GmailManagerModal } from './components/GmailManagerModal';
 import { UserReferralPortal } from './components/UserReferralPortal';
-import { apiClient, getSubscriptionPeriodEnd, hasActiveSubscription, resetAuthenticationFailureState, subscribeToCurrentUserProfile, UserProfile } from './services/apiClient';
+import { apiClient, getSubscriptionPeriodEnd, hasActiveSubscription, subscribeToCurrentUserProfile, UserProfile } from './services/apiClient';
 import { Loader2, X, CreditCard, Volume2, Youtube, Facebook, Send, MessageCircle } from 'lucide-react';
 import { RealtimeSyncProvider, useRealtimeSync } from './context/RealtimeSyncContext';
 
@@ -150,15 +150,9 @@ function MainApp() {
     }
   }, []);
 
-  const hadAuthenticatedUser = useRef(false);
-
   useEffect(() => {
     refreshUser();
   }, [refreshUser]);
-
-  useEffect(() => {
-    if (currentUser) hadAuthenticatedUser.current = true;
-  }, [currentUser]);
 
   useEffect(() => {
     if (!currentUser?.id) {
@@ -166,20 +160,6 @@ function MainApp() {
       setUnreadNotificationsCount(0);
     }
   }, [currentUser?.id]);
-
-  // The API client emits this only after Supabase cannot refresh a rejected
-  // access token. Clear the displayed user and reopen sign-in instead of
-  // leaving the user in a broken authenticated-looking state.
-  useEffect(() => {
-    const handleAuthenticationRequired = () => {
-      if (!hadAuthenticatedUser.current) return;
-      setCurrentUser(null);
-      setAuthModalMode('login');
-      setIsAuthModalOpen(true);
-    };
-    window.addEventListener('streempulse:authentication-required', handleAuthenticationRequired);
-    return () => window.removeEventListener('streempulse:authentication-required', handleAuthenticationRequired);
-  }, []);
 
   const openAuthModal = (mode: AuthMode = 'login') => {
     setAuthModalMode(mode);
@@ -476,7 +456,6 @@ function MainApp() {
         onClose={() => setIsAuthModalOpen(false)}
         initialMode={authModalMode}
         onAuthSuccess={async (user) => {
-          resetAuthenticationFailureState();
           setCurrentUser(user);
           setIsPlanModalOpen(false);
           const latestUser = await apiClient.getCurrentUser();
