@@ -40,6 +40,7 @@ services:
   # 2. EXPRESS API GATEWAY (HTTP REST API)
   # --------------------------------------------------------------------------
   backend-api:
+    profiles: ["standalone-app"]
     build:
       context: .
       dockerfile: Dockerfile.api
@@ -176,8 +177,6 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-      backend-api:
-        condition: service_started
     volumes:
       - ../uploads/sample_lofi_broadcast_1080p60.mp4:/app/uploads/sample_lofi_broadcast_1080p60.mp4:ro
       - video-cache:/app/video-cache
