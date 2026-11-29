@@ -148,6 +148,23 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       const data = await apiClient.getStreams();
       if (Array.isArray(data)) {
         const activeStoppingIds = new Set(data.filter((stream) => stream.status === 'stopping').map((stream) => stream.id));
+        const timedOutStops = data.filter((stream) => {
+          const stoppingAt = stoppingSinceRef.current.get(stream.id);
+          return stream.status === 'stopping' && stoppingAt && Date.now() - stoppingAt >= 30_000;
+        });
+        const forceStoppedIds = new Set<string>();
+        await Promise.all(timedOutStops.map(async (stream) => {
+          try {
+            await apiClient.forceStopStream(stream.id);
+            forceStoppedIds.add(stream.id);
+          } catch {
+            // Keep showing the pending state if the server cannot confirm/release it.
+          }
+        }));
+        const reconciledData = data.map((stream) => forceStoppedIds.has(stream.id)
+          ? { ...stream, status: 'stopped' as StreamRecord['status'] }
+          : stream);
+        for (const id of forceStoppedIds) stoppingSinceRef.current.delete(id);
         for (const stream of data) {
           if (stream.status === 'stopping' && !stoppingSinceRef.current.has(stream.id)) {
             stoppingSinceRef.current.set(stream.id, Date.now());
@@ -158,8 +175,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
         for (const id of stoppingSinceRef.current.keys()) {
           if (!activeStoppingIds.has(id)) stoppingSinceRef.current.delete(id);
         }
-        setStreams(data);
-        const liveCount = data.filter((s) => ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping'].includes(s.status)).length;
+        setStreams(reconciledData);
+        const liveCount = reconciledData.filter((s) => ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping'].includes(s.status)).length;
         if (onActiveStreamsChange) {
           onActiveStreamsChange(liveCount);
         }

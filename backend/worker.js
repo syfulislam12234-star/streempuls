@@ -116,6 +116,8 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
   }
 
   console.log('[Process Tracker] Terminating stream ' + streamId + ' (Reason: ' + reason + ')');
+  // Stop is authoritative: mark intentional and cancel any scheduled reconnect
+  // before awaiting process termination, so crash handling cannot restart it.
   streamInstance.isIntentionalStop = true;
 
   if (typeof streamInstance.stop === 'function') {
@@ -158,6 +160,12 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
 }
 
 async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', cutoff = null) {
+  const streamInstance = activeStreams.get(streamId);
+  const leaseToken = streamInstance?.leaseToken;
+  if (streamInstance) {
+    streamInstance.isIntentionalStop = true;
+    if (typeof streamInstance.cancelRestart === 'function') streamInstance.cancelRestart();
+  }
   try {
     await stopStreamProcess(streamId, reason);
   } catch (error) {
@@ -166,11 +174,10 @@ async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', 
     try {
       if (reason.includes('STOP command')) {
         const now = new Date().toISOString();
-        const token = activeStreams.get(streamId)?.leaseToken;
-        if (token) {
+        if (leaseToken) {
           const released = await updateStreamWhenOwned(supabase, {
             streamId,
-            token,
+            token: leaseToken,
             updates: {
               status: 'stopped', ffmpeg_pid: null, last_error: null,
               updated_at: now, last_stopped_at: now,
@@ -505,6 +512,13 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         console.log("[Process Tracker] Stream " + streamId + " cleanly stopped ( " + reason + " ). Active: " + activeStreams.size + " / " + MAX_CONCURRENT_STREAMS);
         if (leaseLostError) reject(new Error('Distributed stream lock was lost; FFmpeg was stopped.'));
         else resolve(true);
+      },
+      cancelRestart: () => {
+        if (reconnectTimeout) {
+          clearTimeout(reconnectTimeout);
+          reconnectTimeout = null;
+        }
+        isTerminated = true;
       },
     };
 
@@ -1393,7 +1407,7 @@ export const streamWorker = new Worker(
   }
 );
 
-const STOP_STALE_AFTER_MS = 30_000;
+const STOP_STALE_AFTER_MS = 10_000;
 const stopWatchdogTimer = setInterval(async () => {
   try {
     const cutoff = new Date(Date.now() - STOP_STALE_AFTER_MS).toISOString();
