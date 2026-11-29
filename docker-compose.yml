@@ -70,7 +70,9 @@ services:
       - VIDEO_PREPROCESS_QUEUE_NAME=video-preprocess-queue
       - VIDEO_PREPROCESS_ENQUEUE_TIMEOUT_MS=${VIDEO_PREPROCESS_ENQUEUE_TIMEOUT_MS:-3000}
       - VIDEO_PREPROCESS_MAX_FILE_BYTES=${VIDEO_PREPROCESS_MAX_FILE_BYTES:-5000000000}
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
+      # Defaults are for the opt-in Compose Redis service. For external Redis,
+      # provide REDIS_URL or REDIS_HOST/REDIS_PORT in the deployment environment.
+      - REDIS_URL=${REDIS_URL:-}
       - REDIS_HOST=${REDIS_HOST:-redis}
       - REDIS_PORT=${REDIS_PORT:-6379}
       - REDIS_USERNAME=${REDIS_USERNAME:-}

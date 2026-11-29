@@ -9,8 +9,8 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 // REDIS_URL takes precedence for hosted Redis; individual REDIS_* variables
-// remain supported. Do not silently target localhost in deployed services:
-// the worker and API may run outside the Redis service's private network.
+// remain supported. The localhost default is for development only; deployed
+// services must supply an endpoint reachable on their own network.
 const redisUrl = process.env.REDIS_URL?.trim();
 const redisUrlConfig = redisUrl ? (() => {
   let url;
@@ -38,9 +38,6 @@ const redisUrlConfig = redisUrl ? (() => {
 })() : {};
 
 const redisHost = redisUrlConfig.host || process.env.REDIS_HOST?.trim();
-if (!redisHost && process.env.NODE_ENV === 'production') {
-  throw new Error('Redis is not configured. Set REDIS_URL or REDIS_HOST and REDIS_PORT for this service.');
-}
 const redisPort = redisUrlConfig.port || Number(process.env.REDIS_PORT || 6379);
 const redisDb = redisUrlConfig.host ? redisUrlConfig.db : Number(process.env.REDIS_DB || 0);
 if (!Number.isInteger(redisPort) || redisPort < 1 || redisPort > 65535) {
@@ -51,7 +48,7 @@ if (!Number.isSafeInteger(redisDb) || redisDb < 0) {
 }
 
 export const redisConfig = {
-  host: redisHost || '127.0.0.1', // local development only; production requires explicit Redis config
+  host: redisHost || '127.0.0.1', // local development fallback; set Redis explicitly in deployments
   port: redisPort,
   username: redisUrlConfig.username || process.env.REDIS_USERNAME || undefined,
   password: redisUrlConfig.password || process.env.REDIS_PASSWORD || undefined,
