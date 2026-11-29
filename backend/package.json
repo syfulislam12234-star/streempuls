@@ -9,6 +9,7 @@
     "dev": "node --watch server.js",
     "test": "node --test",
     "worker": "node worker.js",
+    "start:worker": "node worker.js",
     "worker:dev": "node --watch worker.js",
     "preprocess": "node videoPreprocessor.js"
   },

@@ -46,4 +46,4 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=25s --retries=5 \
 ENTRYPOINT ["/sbin/tini", "--"]
 
 # Start BullMQ isolated streaming worker
-CMD ["node", "worker.js"]
+CMD ["npm", "run", "start:worker"]

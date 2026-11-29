@@ -25,6 +25,7 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
   const backendCompose = readProjectFile('backend/docker-compose.yml');
   const rootDockerIgnore = readProjectFile('.dockerignore');
   const backendDockerIgnore = readProjectFile('backend/.dockerignore');
+  const backendPackage = JSON.parse(readProjectFile('backend/package.json'));
 
   assert.match(rootApi, /COPY backend\/ \.\/backend\//, 'root API image copies the complete backend tree');
   assertCopied(backendApi, [
@@ -50,6 +51,10 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
     'the isolated worker must not enable the live H.264 encoding profile',
   );
   assert.match(rootWorker, /COPY backend\/ \.\//, 'root worker image copies the complete backend tree');
+  assert.equal(backendPackage.scripts.start, 'node server.js', 'the existing backend start command remains the API');
+  assert.equal(backendPackage.scripts['start:worker'], 'node worker.js', 'the explicit worker command starts only worker.js');
+  assert.match(rootWorker, /CMD \["npm", "run", "start:worker"\]/, 'root worker image uses the worker-only command');
+  assert.match(backendWorker, /CMD \["npm", "run", "start:worker"\]/, 'backend worker image uses the worker-only command');
   assert.match(rootWorker, /COPY uploads\/sample_lofi_broadcast_1080p60\.mp4 \.\/uploads\/sample_lofi_broadcast_1080p60\.mp4/);
   assertCopied(backendApi, [
     'streamDestinations.js',
