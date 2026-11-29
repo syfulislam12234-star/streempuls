@@ -137,8 +137,10 @@ services:
     environment:
       - NODE_ENV=production
       - QUEUE_NAME=streaming-queue
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
-      - REDIS_HOST=${REDIS_HOST:-redis}
+      # Configure REDIS_URL or REDIS_HOST/REDIS_PORT on this worker resource.
+      # Do not assume the Compose service name resolves in standalone hosting.
+      - REDIS_URL=${REDIS_URL:-}
+      - REDIS_HOST=${REDIS_HOST:-}
       - REDIS_PORT=${REDIS_PORT:-6379}
       - REDIS_USERNAME=${REDIS_USERNAME:-}
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
