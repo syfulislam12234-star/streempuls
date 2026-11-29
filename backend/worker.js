@@ -33,6 +33,7 @@ import { parseR2ObjectUrl, normalizeR2ObjectKey } from './r2ObjectUrl.js';
 import { isR2ObjectNotFound, recordMissingR2Source, classifyR2SourceError, r2ObjectMissingMessage, logR2ObjectRequest } from './r2MissingSource.js';
 import { buildStreamDestinationPlan, selectStreamDestinationsForAttempt } from './streamDestinations.js';
 import { runWithStreamLease } from './streamLeaseRunner.js';
+import { reconcileWorkerStartup as reconcileWorkerStartupState } from './workerStartupReconciliation.js';
 import { sanitizeChildProcessError, sanitizeFfmpegDiagnostic } from './streamDiagnostics.js';
 import { claimStreamOwnership, updateStreamWhenOwned } from './streamOwnership.js';
 import { cleanupOrphanedVideoCacheFiles, acquireVideoCache, getVideoCacheStats } from './videoCache.js';
@@ -461,7 +462,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       get pid() { return currentChild?.pid || null; },
       get reconnectAttempts() { return reconnectAttempts; },
       isIntentionalStop: false,
-      stop: async (reason = 'User requested stop') => {
+      stop: async (reason = 'User requested stop', { startupReconciliation = false } = {}) => {
         isTerminated = true;
         streamController.isIntentionalStop = true;
         streamStartController.abort();
@@ -483,18 +484,20 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             child.once('exit', () => { clearTimeout(timer); resolve(); });
           });
         }
+        if (startupReconciliation && (activeStreams.get(streamId) !== streamController
+          || (currentChild && currentChild.exitCode == null && currentChild.signalCode == null))) return false;
         if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
         if (progressWatchdogTimer) { clearInterval(progressWatchdogTimer); progressWatchdogTimer = null; }
-        activeStreams.delete(streamId);
+        if (activeStreams.get(streamId) === streamController) activeStreams.delete(streamId);
 
-        const released = await updateOwnedStream({
+        const released = startupReconciliation ? true : await updateOwnedStream({
           status: 'stopped',
           ffmpeg_pid: null,
           last_error: null,
           updated_at: new Date().toISOString(),
           last_stopped_at: new Date().toISOString(),
         }, true).catch(() => false);
-        if (!released && !leaseLostError) {
+        if (!released && !leaseLostError && !startupReconciliation) {
           console.warn('[Process Tracker] Ownership changed while stopping stream ' + streamId + '; not overwriting the current owner.');
           if (childStopped) return false;
         }
@@ -502,12 +505,14 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         // The API marks a requested stop as `stopping` until a worker confirms
         // it. Publish that confirmation even when the child-close callback
         // raced ahead, so the dashboard can safely re-enable sync/edit actions.
-        await publishTelemetry({
-          streamId,
-          status: 'stopped',
-          health_status: 'warning',
-          timestamp: new Date().toISOString(),
-        });
+        if (!startupReconciliation) {
+          await publishTelemetry({
+            streamId,
+            status: 'stopped',
+            health_status: 'warning',
+            timestamp: new Date().toISOString(),
+          });
+        }
 
         console.log("[Process Tracker] Stream " + streamId + " cleanly stopped ( " + reason + " ). Active: " + activeStreams.size + " / " + MAX_CONCURRENT_STREAMS);
         if (leaseLostError) reject(new Error('Distributed stream lock was lost; FFmpeg was stopped.'));
@@ -1423,67 +1428,23 @@ const stopWatchdogTimer = setInterval(async () => {
 }, 15_000);
 stopWatchdogTimer.unref?.();
 
-async function reconcileWorkerStartup() {
-  try {
-    const nowMs = Date.now();
-    const now = new Date(nowMs).toISOString();
-    const staleCutoff = new Date(nowMs - STOP_STALE_AFTER_MS).toISOString();
-    const { data: transitional, error: transitionalError } = await supabase.from('streams')
-      .select('id,status,worker_node_id,last_heartbeat,updated_at,ffmpeg_pid')
-      .in('status', ['stopping', 'starting']);
-    if (transitionalError) throw transitionalError;
-    for (const row of transitional || []) {
-      const heartbeat = Date.parse(row.last_heartbeat || '');
-      const updatedAt = Date.parse(row.updated_at || '');
-      if ((Number.isFinite(heartbeat) && heartbeat >= nowMs - STOP_STALE_AFTER_MS)
-        || (row.status === 'starting' && (!Number.isFinite(heartbeat)) && Number.isFinite(updatedAt) && updatedAt >= nowMs - STOP_STALE_AFTER_MS)) continue;
-      if (row.status === 'stopping' && row.ffmpeg_pid) {
-        console.warn(`[Worker Boot] Previous FFmpeg PID ${row.ffmpeg_pid} for ${row.id} cannot be inspected across containers; reclaiming only its stale database ownership.`);
-      }
-      try {
-        if (row.status === 'stopping') {
-          await reconcileStoppedStream(row.id, 'Boot reconciliation', staleCutoff);
-          continue;
-        }
-        let update = supabase.from('streams').update({
-          status: 'stopped', ffmpeg_pid: null, worker_node_id: null,
-          last_heartbeat: null, updated_at: now, last_stopped_at: now,
-        }).eq('id', row.id).eq('status', row.status);
-        if (row.updated_at) update = update.eq('updated_at', row.updated_at);
-        else update = update.is('updated_at', null);
-        update = row.worker_node_id
-          ? update.eq('worker_node_id', row.worker_node_id)
-          : update.is('worker_node_id', null);
-        await update;
-      } catch (error) {
-        console.error(`[Worker Boot] Could not reconcile ${row.status} stream ${row.id}:`, error?.message || error);
-      }
-    }
-
-    const { data: liveRows, error: liveError } = await supabase.from('streams')
-      .select('id,ffmpeg_pid,worker_node_id,last_heartbeat')
-      .in('status', ['live', 'active', 'reconnecting']);
-    if (liveError) throw liveError;
-    for (const row of liveRows || []) {
-      const heartbeat = Date.parse(row.last_heartbeat || '');
-      if (!Number.isFinite(heartbeat) || heartbeat < nowMs - STOP_STALE_AFTER_MS) {
-        const timestamp = new Date().toISOString();
-        let update = supabase.from('streams').update({
-          status: 'stopped', ffmpeg_pid: null, worker_node_id: null,
-          last_heartbeat: null, updated_at: timestamp, last_stopped_at: timestamp,
-        }).eq('id', row.id).in('status', ['live', 'active', 'reconnecting']).lt('last_heartbeat', staleCutoff);
-        update = row.worker_node_id
-          ? update.eq('worker_node_id', row.worker_node_id)
-          : update.is('worker_node_id', null);
-        await update;
-      }
-    }
-  } catch (error) {
-    console.error('[Worker Boot] Stream reconciliation failed:', error?.message || error);
-  }
-}
-
-await reconcileWorkerStartup();
+await reconcileWorkerStartupState({
+  database: supabase,
+  redis: redisClient,
+  activeStreams,
+  stopLocalStream: async (controller, row) => {
+    if (activeStreams.get(row.id) !== controller || controller.leaseToken !== row.worker_node_id) return false;
+    const observedChild = controller.child;
+    if (!observedChild || !Number.isInteger(observedChild.pid)
+      || observedChild.exitCode != null || observedChild.signalCode != null) return false;
+    const stopped = await controller.stop('Boot reconciliation', { startupReconciliation: true });
+    return stopped
+      && activeStreams.get(row.id) !== controller
+      && (observedChild.exitCode != null || observedChild.signalCode != null);
+  },
+  staleAfterMs: STOP_STALE_AFTER_MS,
+  onStaleStopping: undefined,
+});
 
 console.log('[BullMQ Worker] Listening on "' + QUEUE_NAME + '" with active concurrency: ' + currentConcurrency + ' (Max Cap: ' + MAX_CONCURRENT_STREAMS + ')');
 
