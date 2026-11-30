@@ -471,7 +471,7 @@ function MainApp() {
           currentUser={currentUser}
           isOpen={isNotificationsModalOpen}
           onClose={() => setIsNotificationsModalOpen(false)}
-          onUserUpdated={(updated) => setCurrentUser(updated)}
+          onRenewSubscription={() => setIsPlanModalOpen(true)}
         />
       )}
 

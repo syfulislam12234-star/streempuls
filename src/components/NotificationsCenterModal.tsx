@@ -6,9 +6,7 @@ import {
   Gift,
   CheckCircle2,
   X,
-  Zap,
-  ArrowRight,
-  Loader2,
+  CreditCard,
   RefreshCw,
   Tag,
 } from 'lucide-react';
@@ -18,20 +16,18 @@ interface NotificationsCenterModalProps {
   currentUser: UserProfile;
   isOpen: boolean;
   onClose: () => void;
-  onUserUpdated?: (user: UserProfile) => void;
+  onRenewSubscription?: () => void;
 }
 
 export const NotificationsCenterModal: React.FC<NotificationsCenterModalProps> = ({
   currentUser,
   isOpen,
   onClose,
-  onUserUpdated,
+  onRenewSubscription,
 }) => {
   const [notifications, setNotifications] = useState<InAppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [isRenewing, setIsRenewing] = useState<boolean>(false);
-  const [renewFeedback, setRenewFeedback] = useState<string | null>(null);
 
   const fetchNotifs = async () => {
     setIsLoading(true);
@@ -49,7 +45,6 @@ export const NotificationsCenterModal: React.FC<NotificationsCenterModalProps> =
   useEffect(() => {
     if (isOpen) {
       fetchNotifs();
-      setRenewFeedback(null);
     }
   }, [isOpen, currentUser.id]);
 
@@ -60,26 +55,9 @@ export const NotificationsCenterModal: React.FC<NotificationsCenterModalProps> =
     fetchNotifs();
   };
 
-  // 1-Click Renewal
-  const handleOneClickRenew = async () => {
-    setIsRenewing(true);
-    setRenewFeedback(null);
-    try {
-      const res = await apiClient.renewPlan({
-        userId: currentUser.id,
-      });
-
-      setRenewFeedback(`🎉 ${res.message} Paid ${res.amountBdt} BDT.`);
-      if (onUserUpdated && res.user) {
-        onUserUpdated(res.user);
-      }
-      fetchNotifs();
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : '';
-      setRenewFeedback(message || 'We couldn’t renew your subscription right now. Please try again shortly.');
-    } finally {
-      setIsRenewing(false);
-    }
+  const handleOneClickRenew = () => {
+    onClose();
+    onRenewSubscription?.();
   };
 
   return (
@@ -103,7 +81,7 @@ export const NotificationsCenterModal: React.FC<NotificationsCenterModalProps> =
                 )}
               </div>
               <p className="text-xs text-slate-400">
-                Automated 24h &amp; 2h background cron triggers with seamless 1-click renewal
+                Automated 24h &amp; 2h subscription expiry alerts
               </p>
             </div>
           </div>
@@ -131,32 +109,18 @@ export const NotificationsCenterModal: React.FC<NotificationsCenterModalProps> =
           </div>
 
           <p className="text-[11px] text-slate-300 leading-relaxed">
-            Ensure non-stop 24/7 streaming without manual setup or disconnection. 1-click renews for an additional 30 days instantly.
+            Renew your current plan for another 30 days. Submit payment for administrator verification; your expiry is extended after approval.
           </p>
 
           <button
             onClick={handleOneClickRenew}
-            disabled={isRenewing}
+            disabled={!onRenewSubscription}
             className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-extrabold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md shadow-emerald-950/60 hover:shadow-lg hover:shadow-emerald-500/25 cursor-pointer flex items-center justify-center space-x-2"
           >
-            {isRenewing ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Renewing 30 Days...</span>
-              </>
-            ) : (
-              <>
-                <Zap className="w-4 h-4 fill-current" />
-                <span>Seamless 1-Click Renew (+30 Days)</span>
-              </>
-            )}
+            <CreditCard className="w-4 h-4" />
+            <span>Continue to Paid Renewal (+30 Days)</span>
           </button>
 
-          {renewFeedback && (
-            <p className={`text-xs ${renewFeedback.startsWith('🎉') ? 'text-emerald-300 bg-emerald-950/60 border-emerald-800' : 'text-amber-200 bg-amber-950/60 border-amber-800'} p-2.5 rounded-xl border`} role="status" aria-live="polite">
-              {renewFeedback}
-            </p>
-          )}
         </div>
 
         {/* In-Dashboard Alerts History */}

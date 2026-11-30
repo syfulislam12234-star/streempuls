@@ -54,28 +54,44 @@ test('subscription mutations require authentication and do not write users.json'
   assert.doesNotMatch(checkout, /readUsers\(|writeUsers\(/);
 });
 
-test('one-click renewal is authenticated, owner-scoped, and persists the 30-day extension to Supabase', () => {
+test('renewal route is authenticated and never grants paid time without payment approval', () => {
   const routeStart = serverSource.indexOf("app.post('/api/subscription/renew'");
   const routeEnd = serverSource.indexOf("app.get('/api/subscription/manual-payments/me'", routeStart);
   const renewal = serverSource.slice(routeStart, routeEnd);
   assert.match(renewal, /requireStreamAuthentication/);
   assert.match(renewal, /userId !== user\.id/);
+  assert.match(renewal, /userId !== undefined/);
   assert.match(renewal, /isPaidPlanTier\(tier\)/);
-  assert.match(renewal, /Math\.max\(now, Number\.isFinite\(currentExpiry\) \? currentExpiry : now\)/);
-  assert.match(renewal, /\.from\('profiles'\)[\s\S]*?\.update\(\{ expires_at: expiresAt, subscription_status: 'active'/);
-  assert.match(renewal, /amountBdt: 0,[\s\S]*?discountBdt: 0,[\s\S]*?creditsUsed: 0,[\s\S]*?message:/);
+  assert.match(renewal, /payment and administrator approval/i);
+  assert.match(renewal, /paymentRequired: true,[\s\S]*?approvalRequired: true/);
+  assert.match(renewal, /\.status\(409\)/);
+  assert.doesNotMatch(renewal, /\.from\('profiles'\)[\s\S]*?\.update\(/);
 });
 
-test('TypeScript server entrypoint registers the authenticated Supabase renewal route', () => {
+test('TypeScript server entrypoint does not grant free paid renewals', () => {
   const routeStart = typescriptServerSource.indexOf("app.post('/api/subscription/renew'");
   const routeEnd = typescriptServerSource.indexOf("app.get('/api/subscription/manual-payments/me'", routeStart);
   const renewal = typescriptServerSource.slice(routeStart, routeEnd);
   assert.match(renewal, /requireSupabaseUser/);
   assert.match(renewal, /userId !== profile\.id/);
+  assert.match(renewal, /userId !== undefined/);
   assert.match(renewal, /VALID_SUBSCRIPTION_TIERS\.includes\(tier\)/);
-  assert.match(renewal, /Math\.max\(now, currentExpiry \?\? now\)/);
-  assert.match(renewal, /\.from\('profiles'\)[\s\S]*?\.update\(\{ expires_at: expiresAt, subscription_status: 'active'/);
-  assert.match(renewal, /amountBdt: 0,[\s\S]*?discountBdt: 0,[\s\S]*?creditsUsed: 0,[\s\S]*?message:/);
+  assert.match(renewal, /payment and administrator approval/i);
+  assert.match(renewal, /paymentRequired: true,[\s\S]*?approvalRequired: true/);
+  assert.match(renewal, /\.status\(409\)/);
+  assert.doesNotMatch(renewal, /\.from\('profiles'\)[\s\S]*?\.update\(/);
+});
+
+test('renewal UI routes users to the paid billing flow instead of granting days directly', () => {
+  const notificationsSource = fs.readFileSync(path.join(projectRoot, 'src/components/NotificationsCenterModal.tsx'), 'utf8');
+  const planSelectionSource = fs.readFileSync(path.join(projectRoot, 'src/components/PlanSelectionScreen.tsx'), 'utf8');
+  const appSource = fs.readFileSync(path.join(projectRoot, 'src/App.tsx'), 'utf8');
+  assert.match(notificationsSource, /Continue to Paid Renewal/);
+  assert.match(notificationsSource, /onRenewSubscription\?\.\(\)/);
+  assert.doesNotMatch(notificationsSource, /apiClient\.renewPlan/);
+  assert.match(appSource, /onRenewSubscription=\{\(\) => setIsPlanModalOpen\(true\)\}/);
+  assert.match(planSelectionSource, /onClick=\{\(\) => handleOpenPaidCheckout\(plan\.tier\)\}/);
+  assert.match(planSelectionSource, /isCurrentPlan \|\| isExpiredPlan \? `Renew/);
 });
 
 test('authentication rate limiting and plaintext-password removal are wired', () => {

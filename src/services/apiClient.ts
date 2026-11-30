@@ -1808,12 +1808,13 @@ export const apiClient = {
     return { ...data, user: normalizeUserProfile(data.user) };
   },
 
-  // 18b. 1-Click Renewal of current plan
-  async renewPlan(payload: {
-    userId: string;
-    couponCode?: string;
-    useReferralCredits?: boolean;
-  }): Promise<{ user: UserProfile; amountBdt: number; discountBdt: number; creditsUsed: number; message: string }> {
+  // 18b. Compatibility request for legacy renewal clients. Paid renewal is
+  // submitted through the existing manual-payment flow; this cannot grant time.
+  async renewPlan(payload: { userId: string }): Promise<{
+    success: false;
+    error: string;
+    renewal?: { planTier: SubscriptionTier; expiresAt: string | null; paymentRequired: boolean; approvalRequired: boolean };
+  }> {
     const headers = getAuthHeaders();
     const accessToken = await getCurrentSupabaseAccessToken();
     if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
@@ -1836,7 +1837,7 @@ export const apiClient = {
         : (typeof data.error === 'string' && data.error.trim() ? data.error : 'We couldn’t renew your subscription right now. Please try again shortly.');
       throw new Error(message);
     }
-    return { ...data, user: normalizeUserProfile(data.user) };
+    throw new Error('The renewal service returned an unexpected response. Please continue from Plans & Billing.');
   },
 
   // 19. Validate Coupon Promo Code

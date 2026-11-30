@@ -841,8 +841,8 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
   }
 });
 
-// Renew the authenticated user's current plan for another 30 days. A renewal
-// takes effect immediately and never discards time remaining on an active plan.
+// Paid renewals use the manual payment request + administrator approval flow.
+// Never extend a paid subscription from this route without a verified payment.
 app.post('/api/subscription/renew', requireStreamAuthentication, async (req, res, next) => {
   try {
     if (!SUPABASE_ADMIN_CONFIGURED) {
@@ -851,10 +851,9 @@ app.post('/api/subscription/renew', requireStreamAuthentication, async (req, res
 
     const user = req.streamUser;
     const { userId } = req.body || {};
-    if (typeof userId !== 'string' || !userId.trim()) {
-      return res.status(400).json({ success: false, error: 'userId is required.' });
-    }
-    if (userId !== user.id) {
+    // The verified session is authoritative. Accept a missing userId for
+    // session-based clients, but reject any attempted cross-account renewal.
+    if (userId !== undefined && userId !== user.id) {
       return res.status(403).json({ success: false, error: 'You can only renew your own subscription.' });
     }
 
@@ -863,29 +862,17 @@ app.post('/api/subscription/renew', requireStreamAuthentication, async (req, res
       return res.status(400).json({ success: false, error: 'A paid subscription plan is required to renew.' });
     }
 
-    const now = Date.now();
     const currentExpiryValue = user.current_period_end ?? user.expires_at ?? user.paid_plan_expires_at;
     const currentExpiry = currentExpiryValue ? Date.parse(currentExpiryValue) : NaN;
-    const expiresAt = new Date(Math.max(now, Number.isFinite(currentExpiry) ? currentExpiry : now) + 30 * 24 * 60 * 60 * 1000).toISOString();
-    const updatedAt = new Date(now).toISOString();
-    const { data: updatedProfile, error } = await supabase
-      .from('profiles')
-      .update({ expires_at: expiresAt, subscription_status: 'active', updated_at: updatedAt })
-      .eq('id', user.id)
-      .select('*')
-      .single();
-    if (error) throw error;
-
-    const safeProfile = safeUser(updatedProfile);
-    // Preserve the legacy response fields expected by apiClient.renewPlan and
-    // the renewal UI. This one-click renewal does not charge or consume credits.
-    return res.status(200).json({
-      success: true,
-      user: safeProfile,
-      amountBdt: 0,
-      discountBdt: 0,
-      creditsUsed: 0,
-      message: `${tier.toUpperCase()} plan renewed successfully for 30 days!`,
+    return res.status(409).json({
+      success: false,
+      error: 'Renewals require payment and administrator approval. Please submit a payment request from Plans & Billing; your plan will be extended after approval.',
+      renewal: {
+        planTier: tier,
+        expiresAt: Number.isFinite(currentExpiry) ? new Date(currentExpiry).toISOString() : null,
+        paymentRequired: true,
+        approvalRequired: true,
+      },
     });
   } catch (error) {
     return next(error);

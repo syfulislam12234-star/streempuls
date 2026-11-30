@@ -409,9 +409,9 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
                 </div>
               </div>
               <div className="pt-6">
-                <button onClick={isCurrentPlan ? onClose : () => handleOpenPaidCheckout(plan.tier)} disabled={!isCurrentPlan && isProcessing} className={`w-full py-3.5 px-4 rounded-2xl text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md cursor-pointer flex items-center justify-center space-x-2 ${isCurrentPlan ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-950/60' : style.button}`}>
+                <button onClick={() => handleOpenPaidCheckout(plan.tier)} disabled={isProcessing} className={`w-full py-3.5 px-4 rounded-2xl text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md cursor-pointer flex items-center justify-center space-x-2 ${isCurrentPlan ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-950/60' : style.button}`}>
                   {isProcessing ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  <span>{isCurrentPlan ? 'Return to Studio' : isExpiredPlan ? `Renew ${discountedPriceBdt.toLocaleString()} BDT` : `Pay ${discountedPriceBdt.toLocaleString()} BDT`}</span>
+                  <span>{isCurrentPlan || isExpiredPlan ? `Renew ${discountedPriceBdt.toLocaleString()} BDT` : `Pay ${discountedPriceBdt.toLocaleString()} BDT`}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>

@@ -1725,15 +1725,13 @@ app.post('/api/subscription/checkout', async (req, res) => {
   }
 });
 
-// G2. POST /api/subscription/renew (1-Click Renewal)
+// G2. POST /api/subscription/renew. Paid renewal activation is handled only
+// after payment verification; never extend a subscription on this request.
 app.post('/api/subscription/renew', requireSupabaseUser, async (req, res) => {
   try {
     const { userId } = req.body || {};
     const profile = (req as any).profile;
-    if (typeof userId !== 'string' || !userId.trim()) {
-      return res.status(400).json({ success: false, error: 'userId is required.' });
-    }
-    if (userId !== profile.id) {
+    if (userId !== undefined && userId !== profile.id) {
       return res.status(403).json({ success: false, error: 'You can only renew your own subscription.' });
     }
     const tier = profile.subscription_tier;
@@ -1741,25 +1739,16 @@ app.post('/api/subscription/renew', requireSupabaseUser, async (req, res) => {
       return res.status(400).json({ success: false, error: 'A paid subscription plan is required to renew.' });
     }
 
-    const now = Date.now();
     const currentExpiry = getProfilePeriodEndMs(profile);
-    const expiresAt = new Date(Math.max(now, currentExpiry ?? now) + 30 * 24 * 60 * 60 * 1000).toISOString();
-    const updatedProfile = await runAdminQuery(
-      supabase!
-        .from('profiles')
-        .update({ expires_at: expiresAt, subscription_status: 'active', updated_at: new Date(now).toISOString() })
-        .eq('id', profile.id)
-        .select('*')
-        .single(),
-      'renew authenticated subscription',
-    );
-    return res.status(200).json({
-      success: true,
-      user: normalizeProfileSubscription(updatedProfile),
-      amountBdt: 0,
-      discountBdt: 0,
-      creditsUsed: 0,
-      message: `${tier.toUpperCase()} plan renewed successfully for 30 days!`,
+    return res.status(409).json({
+      success: false,
+      error: 'Renewals require payment and administrator approval. Please submit a payment request from Plans & Billing; your plan will be extended after approval.',
+      renewal: {
+        planTier: tier,
+        expiresAt: currentExpiry ? new Date(currentExpiry).toISOString() : null,
+        paymentRequired: true,
+        approvalRequired: true,
+      },
     });
   } catch (err: any) {
     console.error('[Subscription Renewal] Failed:', err);
