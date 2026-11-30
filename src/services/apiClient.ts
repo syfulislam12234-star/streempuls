@@ -1814,9 +1814,12 @@ export const apiClient = {
     couponCode?: string;
     useReferralCredits?: boolean;
   }): Promise<{ user: UserProfile; amountBdt: number; discountBdt: number; creditsUsed: number; message: string }> {
+    const headers = getAuthHeaders();
+    const accessToken = await getCurrentSupabaseAccessToken();
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
     const res = await fetch('/api/subscription/renew', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     });
     const data = await res.json();

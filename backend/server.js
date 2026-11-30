@@ -18,6 +18,7 @@ import {
 } from './streamPersistence.js';
 import { createStreamAuthMiddleware, getAccessibleStreams, getAuthorizedStream, isStreamAdmin, upsertUserToSupabase } from './streamAccess.js';
 import { enqueueStreamStart } from './streamStart.js';
+import { applyOwnershipFilters, updateStreamFromObservedOwnership } from './streamOwnership.js';
 import { getSupabaseStreamChannelUsage, StreamChannelLimitError, RUNNING_STREAM_STATUSES } from './streamChannelLimit.js';
 import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
@@ -834,6 +835,56 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
       paymentRequest: payment,
       updatedUser: null,
       message: 'Payment submitted successfully and is pending administrator verification.',
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Renew the authenticated user's current plan for another 30 days. A renewal
+// takes effect immediately and never discards time remaining on an active plan.
+app.post('/api/subscription/renew', requireStreamAuthentication, async (req, res, next) => {
+  try {
+    if (!SUPABASE_ADMIN_CONFIGURED) {
+      return res.status(503).json({ success: false, error: 'Subscription renewal is unavailable because Supabase is not configured.' });
+    }
+
+    const user = req.streamUser;
+    const { userId } = req.body || {};
+    if (typeof userId !== 'string' || !userId.trim()) {
+      return res.status(400).json({ success: false, error: 'userId is required.' });
+    }
+    if (userId !== user.id) {
+      return res.status(403).json({ success: false, error: 'You can only renew your own subscription.' });
+    }
+
+    const tier = getProfileBillingTier(user);
+    if (!isPaidPlanTier(tier)) {
+      return res.status(400).json({ success: false, error: 'A paid subscription plan is required to renew.' });
+    }
+
+    const now = Date.now();
+    const currentExpiry = user.expires_at ? Date.parse(user.expires_at) : NaN;
+    const expiresAt = new Date(Math.max(now, Number.isFinite(currentExpiry) ? currentExpiry : now) + 30 * 24 * 60 * 60 * 1000).toISOString();
+    const updatedAt = new Date(now).toISOString();
+    const { data: updatedProfile, error } = await supabase
+      .from('profiles')
+      .update({ expires_at: expiresAt, subscription_status: 'active', updated_at: updatedAt })
+      .eq('id', user.id)
+      .select('*')
+      .single();
+    if (error) throw error;
+
+    const safeProfile = safeUser(updatedProfile);
+    // Preserve the legacy response fields expected by apiClient.renewPlan and
+    // the renewal UI. This one-click renewal does not charge or consume credits.
+    return res.status(200).json({
+      success: true,
+      user: safeProfile,
+      amountBdt: 0,
+      discountBdt: 0,
+      creditsUsed: 0,
+      message: `${tier.toUpperCase()} plan renewed successfully for 30 days!`,
     });
   } catch (error) {
     return next(error);
@@ -2186,6 +2237,23 @@ app.put('/api/streams/:id', async (req, res, next) => {
     const streams = readStreams();
     const authorized = getAuthorizedStream(req.streamUser, streams, req.params.id);
     const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
+    if (SUPABASE_ADMIN_CONFIGURED) {
+      const { data: persisted, error: lookupError } = await supabase.from('streams')
+        .select('id,user_id,status,worker_node_id,fencing_generation,ffmpeg_pid')
+        .eq('id', req.params.id).eq('user_id', req.streamUser.id).maybeSingle();
+      if (lookupError) return next(lookupError);
+      if (!persisted) return res.status(404).json({ success: false, error: 'Stream not found' });
+      if (persisted.worker_node_id != null) {
+        try {
+          const { redisClient } = await import('./queue.js');
+          await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId: req.params.id }));
+        } catch (error) {
+          return res.status(503).json({ success: false, error: 'Could not deliver stop request; stream ownership was preserved.' });
+        }
+        return res.status(202).json({ success: true, status: 'stopping', message: 'Stop requested; the owning worker must verify process exit.' });
+      }
+    }
+
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
 
     // Do not let an edit race an active worker. The database check covers the
@@ -2493,7 +2561,21 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
       status: 'stopping',
       updated_at: new Date().toISOString(),
     };
-    writeStreams(streams);
+    if (SUPABASE_ADMIN_CONFIGURED) {
+      const { data: observed, error: observeError } = await supabase.from('streams')
+        .select('id,status,worker_node_id,fencing_generation,last_heartbeat,updated_at')
+        .eq('id', req.params.id).eq('user_id', req.streamUser.id).maybeSingle();
+      if (observeError) return next(observeError);
+      if (observed?.worker_node_id != null) {
+        try {
+          const { redisClient } = await import('./queue.js');
+          await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId: req.params.id }));
+        } catch (error) {
+          return res.status(503).json({ success: false, error: 'Could not deliver stop request; publisher ownership was preserved.' });
+        }
+        return res.status(202).json({ success: true, status: 'stopping', message: 'Stop requested; the owning worker must confirm process exit.' });
+      }
+    }
     try {
       const { redisClient } = await import('./queue.js');
       await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId: req.params.id }));
@@ -2501,10 +2583,17 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
       console.error(`[Stream Stop] Could not publish stop request for ${req.params.id}:`, error?.message || error);
     }
     if (SUPABASE_ADMIN_CONFIGURED) {
-      const { error } = await supabase.from('streams').update({
-        status: 'stopping', updated_at: streams[index].updated_at,
-      }).eq('id', req.params.id).eq('user_id', req.streamUser.id);
-      if (error) return next(error);
+      const { data: observed, error: observeError } = await supabase.from('streams')
+        .select('id,status,worker_node_id,fencing_generation,last_heartbeat,updated_at')
+        .eq('id', req.params.id).eq('user_id', req.streamUser.id).maybeSingle();
+      if (observeError) return next(observeError);
+      if (observed) {
+        const updated = await updateStreamFromObservedOwnership(supabase, {
+          row: observed,
+          updates: { status: 'stopping', updated_at: streams[index].updated_at },
+        });
+        if (!updated) return res.status(409).json({ success: false, error: 'Stream ownership changed before the stop request was recorded.' });
+      }
     }
     return res.status(202).json({
       success: true,
@@ -2527,13 +2616,26 @@ app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req,
     const streamId = req.params.id;
     if (SUPABASE_ADMIN_CONFIGURED) {
       const { data: persisted, error: lookupError } = await supabase.from('streams')
-        .select('id,user_id,worker_node_id')
+        .select('id,user_id,status,worker_node_id,fencing_generation,last_heartbeat,updated_at')
         .eq('id', streamId)
         .eq('user_id', req.streamUser.id)
         .maybeSingle();
       if (lookupError) throw lookupError;
       if (!persisted) return res.status(404).json({ success: false, error: 'Stream not found' });
       streams[index].worker_node_id = persisted.worker_node_id;
+      streams[index].fencing_generation = persisted.fencing_generation;
+      streams[index].status = persisted.status;
+      streams[index].last_heartbeat = persisted.last_heartbeat;
+      streams[index].updated_at = persisted.updated_at;
+    }
+    if (SUPABASE_ADMIN_CONFIGURED && streams[index].worker_node_id != null) {
+      try {
+        const { redisClient } = await import('./queue.js');
+        await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId }));
+      } catch (error) {
+        return res.status(503).json({ success: false, error: 'Could not deliver stop request; stream ownership was preserved.' });
+      }
+      return res.status(202).json({ success: true, status: 'stopping', message: 'Stop requested; the owning worker must confirm process exit.' });
     }
     try {
       const { redisClient } = await import('./queue.js');
@@ -2541,17 +2643,27 @@ app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req,
     } catch (error) {
       console.error(`[Force Stop] Could not signal worker for ${streamId}:`, error?.message || error);
     }
+    if (SUPABASE_ADMIN_CONFIGURED && Number(streams[index].fencing_generation ?? 0) > 0) {
+      return res.status(409).json({ success: false, error: 'A fenced publisher claim remains; stream state was preserved for process verification.' });
+    }
     if (SUPABASE_ADMIN_CONFIGURED) {
       let update = supabase.from('streams').update({
         status: 'stopped', ffmpeg_pid: null, worker_node_id: null,
         last_heartbeat: null, updated_at: now, last_stopped_at: now,
       }).eq('id', streamId).eq('user_id', req.streamUser.id);
-      update = streams[index].worker_node_id
-        ? update.eq('worker_node_id', streams[index].worker_node_id)
-        : update.is('worker_node_id', null);
+      if (streams[index].worker_node_id && Number.isSafeInteger(streams[index].fencing_generation)) {
+        update = applyOwnershipFilters(update, {
+          token: streams[index].worker_node_id,
+          generation: streams[index].fencing_generation,
+        });
+      } else {
+        // Keep an unowned row unchanged: force-stop is not takeover authority.
+        update = update.is('worker_node_id', null).eq('fencing_generation', streams[index].fencing_generation ?? 0);
+      }
       update = update.in('status', ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping', 'stopped', 'idle', 'failed', 'ERROR']);
-      const { error } = await update;
+      const { data, error } = await update.select('id').maybeSingle();
       if (error) throw error;
+      if (!data) return res.status(409).json({ success: false, error: 'Stream ownership changed; the stop request was not applied.' });
     }
     streams[index] = {
       ...streams[index], status: 'stopped', ffmpeg_pid: null,
