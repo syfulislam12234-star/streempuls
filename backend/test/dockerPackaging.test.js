@@ -27,6 +27,8 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
   const backendDockerIgnore = readProjectFile('backend/.dockerignore');
 
   assert.match(rootApi, /COPY backend\/ \.\/backend\//, 'root API image copies the complete backend tree');
+  assert.match(rootApi, /CMD \["node", "backend\/server\.js"\]/, 'root API image starts the backend entrypoint containing the renewal route');
+  assert.match(readProjectFile('backend/server.js'), /app\.post\('\/api\/subscription\/renew',\s*requireStreamAuthentication/);
   assertCopied(backendApi, [
     'server.js',
     'queue.js',

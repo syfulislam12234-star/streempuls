@@ -1817,13 +1817,25 @@ export const apiClient = {
     const headers = getAuthHeaders();
     const accessToken = await getCurrentSupabaseAccessToken();
     if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-    const res = await fetch('/api/subscription/renew', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success) throw new Error(data.error || 'Plan renewal failed');
+    let res: Response;
+    try {
+      res = await fetch('/api/subscription/renew', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      throw new Error('We couldn’t reach the renewal service. Please check your connection and try again shortly.');
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.success) {
+      const endpointMissing = res.status === 404
+        || (typeof data.error === 'string' && /API endpoint POST \/api\/subscription\/renew not found/i.test(data.error));
+      const message = endpointMissing
+        ? 'Subscription renewal is temporarily unavailable because the server has not been updated yet. Please contact support or try again later.'
+        : (typeof data.error === 'string' && data.error.trim() ? data.error : 'We couldn’t renew your subscription right now. Please try again shortly.');
+      throw new Error(message);
+    }
     return { ...data, user: normalizeUserProfile(data.user) };
   },
 

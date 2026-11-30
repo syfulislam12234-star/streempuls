@@ -74,8 +74,9 @@ export const NotificationsCenterModal: React.FC<NotificationsCenterModalProps> =
         onUserUpdated(res.user);
       }
       fetchNotifs();
-    } catch (err: any) {
-      setRenewFeedback(err.message || 'Renewal failed');
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : '';
+      setRenewFeedback(message || 'We couldn’t renew your subscription right now. Please try again shortly.');
     } finally {
       setIsRenewing(false);
     }
@@ -152,7 +153,7 @@ export const NotificationsCenterModal: React.FC<NotificationsCenterModalProps> =
           </button>
 
           {renewFeedback && (
-            <p className="text-xs text-emerald-300 bg-emerald-950/60 p-2.5 rounded-xl border border-emerald-800">
+            <p className={`text-xs ${renewFeedback.startsWith('🎉') ? 'text-emerald-300 bg-emerald-950/60 border-emerald-800' : 'text-amber-200 bg-amber-950/60 border-amber-800'} p-2.5 rounded-xl border`} role="status" aria-live="polite">
               {renewFeedback}
             </p>
           )}

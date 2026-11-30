@@ -864,7 +864,8 @@ app.post('/api/subscription/renew', requireStreamAuthentication, async (req, res
     }
 
     const now = Date.now();
-    const currentExpiry = user.expires_at ? Date.parse(user.expires_at) : NaN;
+    const currentExpiryValue = user.current_period_end ?? user.expires_at ?? user.paid_plan_expires_at;
+    const currentExpiry = currentExpiryValue ? Date.parse(currentExpiryValue) : NaN;
     const expiresAt = new Date(Math.max(now, Number.isFinite(currentExpiry) ? currentExpiry : now) + 30 * 24 * 60 * 60 * 1000).toISOString();
     const updatedAt = new Date(now).toISOString();
     const { data: updatedProfile, error } = await supabase

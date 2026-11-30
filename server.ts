@@ -25,6 +25,9 @@ import { fileURLToPath } from 'url';
 import { extractFfmpegErrorLines, sanitizeChildProcessError, sanitizeFfmpegDiagnostic } from './backend/streamDiagnostics.js';
 import { buildStreamDestinationPlan, selectStreamDestinationsForAttempt, validateStreamConfiguration } from './backend/streamDestinations.js';
 import { claimStreamOwnership, isStaleHeartbeat, reconcileStaleStreamRecords, updateStreamWhenOwned } from './backend/streamOwnership.js';
+import { acquireRedisLease } from './backend/redisLease.js';
+import { redisClient } from './backend/queue.js';
+import { getStreamLeaseKey, STREAM_LEASE_RENEW_INTERVAL_MS, STREAM_LEASE_TTL_MS } from './backend/streamLeaseRunner.js';
 import { countActiveStreams, reconcileLocalStreamState } from './backend/streamQuota.js';
 import { parseR2ObjectUrl, normalizeR2ObjectKey } from './backend/r2ObjectUrl.js';
 import { acquireVideoCache, cleanupOrphanedVideoCacheFiles, createInProcessCacheLockProvider, getVideoCacheStats } from './backend/videoCache.js';
@@ -946,6 +949,8 @@ interface ActiveWorkerProcess {
   child: ChildProcess | null;
   pid: number | null;
   claimToken?: string;
+  fencingGeneration?: number;
+  lease?: Awaited<ReturnType<typeof acquireRedisLease>>;
   startedAt: Date;
   logs: string[];
   intervalId?: NodeJS.Timeout;
@@ -1008,6 +1013,7 @@ async function terminateAndReleaseCache(process: ActiveWorkerProcess) {
 async function updateClaimedStream(
   streamId: string,
   claimToken: string,
+  fencingGeneration: number,
   updates: Record<string, unknown>,
   release = false,
 ): Promise<boolean> {
@@ -1015,6 +1021,7 @@ async function updateClaimedStream(
     return updateStreamWhenOwned(supabase, {
       streamId,
       token: claimToken,
+      generation: fencingGeneration,
       updates,
       release,
     });
@@ -1022,7 +1029,9 @@ async function updateClaimedStream(
 
   const payload = release ? { ...updates, worker_node_id: null } : updates;
   const streams = readLocalStreams();
-  const index = streams.findIndex((stream) => stream.id === streamId && stream.worker_node_id === claimToken);
+  const index = streams.findIndex((stream) => stream.id === streamId
+    && stream.worker_node_id === claimToken
+    && stream.fencing_generation === fencingGeneration);
   if (index === -1) return false;
   streams[index] = { ...streams[index], ...payload };
   writeLocalStreams(streams);
@@ -1037,8 +1046,23 @@ function stopProcessAfterOwnershipLoss(streamId: string, process: ActiveWorkerPr
   if (process.reconnectTimeout) clearTimeout(process.reconnectTimeout);
   if (process.intervalId) clearInterval(process.intervalId);
   if (process.containerId) clusterRegistry.releaseStreamJob(process.containerId);
-  activeWorkerProcesses.delete(streamId);
-  void terminateAndReleaseCache(process);
+  const child = process.child;
+  void terminateAndReleaseCache(process).then(async (exited) => {
+    if (!exited || (child && child.exitCode == null && child.signalCode == null)) {
+      console.error(`[Stream ${streamId}] Ownership lost but FFmpeg exit is unconfirmed; preserving the database claim and Redis lease.`);
+      return;
+    }
+    if (activeWorkerProcesses.get(streamId) !== process) return;
+    try {
+      await updateActiveClaimedStream(streamId, process, {
+        status: 'ERROR', ffmpeg_pid: null, last_heartbeat: null,
+        last_error: 'Ownership verification failed; local publisher was stopped.',
+        updated_at: new Date().toISOString(),
+      }, true);
+    } catch {}
+    await process.lease?.release();
+    activeWorkerProcesses.delete(streamId);
+  });
   console.warn(`[Stream ${streamId}] ${reason}; FFmpeg was stopped before it could overwrite another owner.`);
 }
 
@@ -1048,12 +1072,12 @@ async function updateActiveClaimedStream(
   updates: Record<string, unknown>,
   release = false,
 ): Promise<boolean> {
-  if (!process.claimToken) {
-    stopProcessAfterOwnershipLoss(streamId, process, 'Ownership token was missing');
+  if (!process.claimToken || !Number.isSafeInteger(process.fencingGeneration)) {
+    stopProcessAfterOwnershipLoss(streamId, process, 'Fenced ownership identity was missing');
     return false;
   }
   try {
-    const updated = await updateClaimedStream(streamId, process.claimToken, updates, release);
+    const updated = await updateClaimedStream(streamId, process.claimToken, process.fencingGeneration!, updates, release);
     if (!updated) stopProcessAfterOwnershipLoss(streamId, process, 'Ownership was lost');
     return updated;
   } catch {
@@ -1702,74 +1726,44 @@ app.post('/api/subscription/checkout', async (req, res) => {
 });
 
 // G2. POST /api/subscription/renew (1-Click Renewal)
-app.post('/api/subscription/renew', async (req, res) => {
+app.post('/api/subscription/renew', requireSupabaseUser, async (req, res) => {
   try {
-    const { userId, couponCode, useReferralCredits } = req.body;
-    const users = readLocalUsers();
-    const idx = users.findIndex((u) => u.id === (userId || users[0]?.id));
-    if (idx === -1) return res.status(404).json({ success: false, error: 'User not found' });
-
-    const user = users[idx];
-    const tierConfig = getTierConfig(user.subscription_tier);
-    const originalPrice = tierConfig.price_bdt;
-    let finalAmount = getDiscountedPrice(user.subscription_tier);
-    let couponDiscountBdt = 0;
-
-    if (couponCode && typeof couponCode === 'string' && couponCode.trim()) {
-      const coupons = readLocalCoupons();
-      const match = coupons.find((c) => c.code.toUpperCase() === couponCode.trim().toUpperCase() && c.is_active);
-      if (match && match.applicable_tiers.includes(user.subscription_tier)) {
-        if (match.discount_type === 'percent') {
-          couponDiscountBdt = Math.round((finalAmount * match.discount_value) / 100);
-        } else {
-          couponDiscountBdt = Math.min(finalAmount, match.discount_value);
-        }
-        finalAmount = Math.max(0, finalAmount - couponDiscountBdt);
-        match.times_used += 1;
-        writeLocalCoupons(coupons);
-      }
+    const { userId } = req.body || {};
+    const profile = (req as any).profile;
+    if (typeof userId !== 'string' || !userId.trim()) {
+      return res.status(400).json({ success: false, error: 'userId is required.' });
+    }
+    if (userId !== profile.id) {
+      return res.status(403).json({ success: false, error: 'You can only renew your own subscription.' });
+    }
+    const tier = profile.subscription_tier;
+    if (!VALID_SUBSCRIPTION_TIERS.includes(tier)) {
+      return res.status(400).json({ success: false, error: 'A paid subscription plan is required to renew.' });
     }
 
-    let creditsUsed = 0;
-    if (useReferralCredits && (user.reward_credits_bdt ?? 0) > 0) {
-      creditsUsed = Math.min(finalAmount, user.reward_credits_bdt ?? 0);
-      user.reward_credits_bdt = (user.reward_credits_bdt ?? 0) - creditsUsed;
-      finalAmount = Math.max(0, finalAmount - creditsUsed);
-    }
-
-    // Extend expiry by 30 days from current expiry or now
-    const currentExpiryMs = user.expires_at ? new Date(user.expires_at).getTime() : Date.now();
-    const baseMs = Math.max(Date.now(), currentExpiryMs);
-    user.expires_at = new Date(baseMs + 30 * 24 * 3600 * 1000).toISOString();
-    user.subscription_status = 'active';
-    user.updated_at = new Date().toISOString();
-
-    users[idx] = user;
-    writeLocalUsers(users);
-
-    const notifications = readLocalNotifications();
-    notifications.unshift({
-      id: crypto.randomUUID(),
-      user_id: user.id,
-      title: '🎉 Subscription Renewed for 30 Days',
-      message: `Your ${user.subscription_tier.toUpperCase()} broadcasting plan has been renewed. Streams will continue non-stop.`,
-      type: 'system',
-      is_read: false,
-      created_at: new Date().toISOString(),
-    });
-    writeLocalNotifications(notifications);
-
-    const { password, ...safeUser } = user;
+    const now = Date.now();
+    const currentExpiry = getProfilePeriodEndMs(profile);
+    const expiresAt = new Date(Math.max(now, currentExpiry ?? now) + 30 * 24 * 60 * 60 * 1000).toISOString();
+    const updatedProfile = await runAdminQuery(
+      supabase!
+        .from('profiles')
+        .update({ expires_at: expiresAt, subscription_status: 'active', updated_at: new Date(now).toISOString() })
+        .eq('id', profile.id)
+        .select('*')
+        .single(),
+      'renew authenticated subscription',
+    );
     return res.status(200).json({
       success: true,
-      user: safeUser,
-      amountBdt: finalAmount,
-      discountBdt: originalPrice - finalAmount,
-      creditsUsed,
-      message: `${user.subscription_tier.toUpperCase()} plan renewed successfully for 30 days!`,
+      user: normalizeProfileSubscription(updatedProfile),
+      amountBdt: 0,
+      discountBdt: 0,
+      creditsUsed: 0,
+      message: `${tier.toUpperCase()} plan renewed successfully for 30 days!`,
     });
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err.message });
+    console.error('[Subscription Renewal] Failed:', err);
+    return res.status(500).json({ success: false, error: 'We couldn’t renew your subscription right now. Please try again shortly.' });
   }
 });
 
@@ -3709,12 +3703,34 @@ app.delete('/api/streams/:id', async (req, res) => {
       }
       if (active.reconnectTimeout) clearTimeout(active.reconnectTimeout);
       if (active.intervalId) clearInterval(active.intervalId);
-      await terminateAndReleaseCache(active);
+      const exited = await terminateAndReleaseCache(active);
+      if (!exited) return res.status(503).json({ success: false, error: 'FFmpeg exit is unconfirmed; preserving stream ownership.' });
+      if (!await updateActiveClaimedStream(id, active, {
+        status: 'stopped', ffmpeg_pid: null, last_heartbeat: null, updated_at: new Date().toISOString(),
+      }, true)) return res.status(409).json({ success: false, error: 'Stream ownership changed; deletion was not applied.' });
       activeWorkerProcesses.delete(id);
     }
 
     if (supabase) {
-      await supabase.from('streams').delete().eq('id', id);
+      const { data: observed, error: lookupError } = await supabase.from('streams')
+        .select('id,status,worker_node_id,fencing_generation')
+        .eq('id', id).maybeSingle();
+      if (lookupError) throw lookupError;
+      if (observed?.worker_node_id != null) {
+        return res.status(409).json({ success: false, error: 'A stream owner remains; deletion was not applied.' });
+      }
+      if (Number(observed?.fencing_generation ?? 0) > 0) {
+        return res.status(409).json({ success: false, error: 'A fenced stream claim is retained for process verification; deletion was not applied.' });
+      }
+      if (observed) {
+        const { data, error } = await supabase.from('streams').delete()
+          .eq('id', id).eq('status', observed.status)
+          .is('worker_node_id', null)
+          .eq('fencing_generation', observed.fencing_generation ?? 0)
+          .select('id');
+        if (error) throw error;
+        if (!data?.length) return res.status(409).json({ success: false, error: 'Stream changed before deletion; retry after verifying ownership.' });
+      }
     }
 
     const streams = readLocalStreams().filter((s) => s.id !== id);
@@ -3730,6 +3746,8 @@ app.delete('/api/streams/:id', async (req, res) => {
 app.post('/api/streams/:id/start', async (req, res) => {
   const { id } = req.params;
   let claimToken: string | null = null;
+  let fencingGeneration: number | null = null;
+  let directLease: Awaited<ReturnType<typeof acquireRedisLease>> | null = null;
   let localClaimed = false;
   try {
     let stream: any = null;
@@ -3801,12 +3819,31 @@ app.post('/api/streams/:id/start', async (req, res) => {
       }
     }
 
-    claimToken = crypto.randomUUID();
     const claimTimestamp = new Date().toISOString();
     if (supabase) {
-      let claimed = false;
       try {
-        claimed = await claimStreamOwnership(supabase, {
+        directLease = await acquireRedisLease(redisClient, getStreamLeaseKey(id), {
+          ttlMs: STREAM_LEASE_TTL_MS,
+          renewIntervalMs: STREAM_LEASE_RENEW_INTERVAL_MS,
+        });
+        const ownedDirectLease = directLease;
+        ownedDirectLease?.onLost(() => {
+            const active = activeWorkerProcesses.get(id);
+            if (active?.lease === ownedDirectLease) stopProcessAfterOwnershipLoss(id, active, 'Redis stream lease was lost');
+            else if (ownedDirectLease) {
+              // The DB claim may already exist although FFmpeg has not yet been
+              // registered. Keep the DB claim; release only after this startup
+              // path has positively confirmed no child was spawned.
+              void ownedDirectLease.release();
+            }
+        });
+      } catch {
+        return res.status(503).json({ success: false, error: 'Unable to verify distributed stream ownership.' });
+      }
+      if (!directLease) return res.status(409).json({ success: false, error: 'Another runtime owns this stream lease.' });
+      claimToken = directLease.token;
+      try {
+        const claimed = await claimStreamOwnership(supabase, {
           streamId: id,
           token: claimToken,
           now: Date.now(),
@@ -3816,13 +3853,20 @@ app.post('/api/streams/:id/start', async (req, res) => {
             updated_at: claimTimestamp,
           },
         });
+        fencingGeneration = claimed?.generation ?? null;
       } catch {
+        await directLease.release();
+        directLease = null;
         return res.status(503).json({ success: false, error: 'Unable to claim this stream for a single broadcast owner.' });
       }
-      if (!claimed) {
+      if (!Number.isSafeInteger(fencingGeneration)) {
+        // Null means the RPC did not return a generation. Treat the result as
+        // uncertain: keep the short Redis exclusion and do not touch the DB row.
+        directLease = null;
         return res.status(409).json({ success: false, error: 'Another request or worker already owns this stream.' });
       }
     } else {
+      claimToken = crypto.randomUUID();
       // Local fallback is supported only for a single non-production process.
       localStartClaims.add(id);
       localClaimed = true;
@@ -3833,7 +3877,8 @@ app.post('/api/streams/:id/start', async (req, res) => {
         localClaimed = false;
         return res.status(409).json({ success: false, error: 'Another request already changed this stream.' });
       }
-      streams[index] = { ...streams[index], status: 'starting', worker_node_id: claimToken, last_heartbeat: claimTimestamp };
+      fencingGeneration = Number(streams[index].fencing_generation || 0) + 1;
+      streams[index] = { ...streams[index], status: 'starting', worker_node_id: claimToken, fencing_generation: fencingGeneration, last_heartbeat: claimTimestamp };
       writeLocalStreams(streams);
     }
 
@@ -4273,10 +4318,13 @@ app.post('/api/streams/:id/start', async (req, res) => {
 
     const activeClaimToken = claimToken;
     if (!activeClaimToken) throw new Error('Stream ownership token was not created.');
+    if (fencingGeneration === null || !Number.isSafeInteger(fencingGeneration)) throw new Error('Stream fencing generation was not created.');
     const activeProcess: ActiveWorkerProcess = {
       child: null,
       pid: null,
       claimToken: activeClaimToken,
+      fencingGeneration: fencingGeneration!,
+      lease: directLease,
       startedAt: new Date(),
       logs: initialLogs,
       containerId: assignedContainer.id,
@@ -4468,12 +4516,15 @@ app.post('/api/streams/:id/start', async (req, res) => {
       active.isIntentionalStop = true;
       active.cacheAbortController?.abort();
       if (active.containerId) clusterRegistry.releaseStreamJob(active.containerId);
-      await terminateAndReleaseCache(active);
-      activeWorkerProcesses.delete(id);
+      const exited = await terminateAndReleaseCache(active);
+      if (exited && activeWorkerProcesses.get(id) === active) activeWorkerProcesses.delete(id);
+      else if (!exited) console.error(`[Stream ${id}] FFmpeg exit unconfirmed during failed start; retaining ownership claim.`);
     }
-    if (claimToken) {
+    const childStillRunning = active?.claimToken === claimToken
+      && active.child != null && active.child.exitCode == null && active.child.signalCode == null;
+    if (!childStillRunning && claimToken && Number.isSafeInteger(fencingGeneration)) {
       try {
-        await updateClaimedStream(id, claimToken, {
+        await updateClaimedStream(id, claimToken, fencingGeneration!, {
           status: 'ERROR',
           ffmpeg_pid: null,
           last_error: sanitizeFfmpegDiagnostic(err?.message || 'FFmpeg could not be started safely.'),
@@ -4481,6 +4532,7 @@ app.post('/api/streams/:id/start', async (req, res) => {
         }, true);
       } catch {}
     }
+    if (directLease && !childStillRunning) await directLease.release();
     if (localClaimed) localStartClaims.delete(id);
     return res.status(500).json({ success: false, error: sanitizeFfmpegDiagnostic(err?.message || 'Unable to start stream.') });
   }

@@ -8,6 +8,7 @@ import { createStreamAuthMiddleware } from '../streamAccess.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const serverSource = fs.readFileSync(path.join(projectRoot, 'backend/server.js'), 'utf8');
+const typescriptServerSource = fs.readFileSync(path.join(projectRoot, 'server.ts'), 'utf8');
 
 function tokenHash(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
@@ -51,6 +52,30 @@ test('subscription mutations require authentication and do not write users.json'
   assert.match(checkout, /requireStreamAuthentication/);
   assert.doesNotMatch(selectPlan, /readUsers\(|writeUsers\(/);
   assert.doesNotMatch(checkout, /readUsers\(|writeUsers\(/);
+});
+
+test('one-click renewal is authenticated, owner-scoped, and persists the 30-day extension to Supabase', () => {
+  const routeStart = serverSource.indexOf("app.post('/api/subscription/renew'");
+  const routeEnd = serverSource.indexOf("app.get('/api/subscription/manual-payments/me'", routeStart);
+  const renewal = serverSource.slice(routeStart, routeEnd);
+  assert.match(renewal, /requireStreamAuthentication/);
+  assert.match(renewal, /userId !== user\.id/);
+  assert.match(renewal, /isPaidPlanTier\(tier\)/);
+  assert.match(renewal, /Math\.max\(now, Number\.isFinite\(currentExpiry\) \? currentExpiry : now\)/);
+  assert.match(renewal, /\.from\('profiles'\)[\s\S]*?\.update\(\{ expires_at: expiresAt, subscription_status: 'active'/);
+  assert.match(renewal, /amountBdt: 0,[\s\S]*?discountBdt: 0,[\s\S]*?creditsUsed: 0,[\s\S]*?message:/);
+});
+
+test('TypeScript server entrypoint registers the authenticated Supabase renewal route', () => {
+  const routeStart = typescriptServerSource.indexOf("app.post('/api/subscription/renew'");
+  const routeEnd = typescriptServerSource.indexOf("app.get('/api/subscription/manual-payments/me'", routeStart);
+  const renewal = typescriptServerSource.slice(routeStart, routeEnd);
+  assert.match(renewal, /requireSupabaseUser/);
+  assert.match(renewal, /userId !== profile\.id/);
+  assert.match(renewal, /VALID_SUBSCRIPTION_TIERS\.includes\(tier\)/);
+  assert.match(renewal, /Math\.max\(now, currentExpiry \?\? now\)/);
+  assert.match(renewal, /\.from\('profiles'\)[\s\S]*?\.update\(\{ expires_at: expiresAt, subscription_status: 'active'/);
+  assert.match(renewal, /amountBdt: 0,[\s\S]*?discountBdt: 0,[\s\S]*?creditsUsed: 0,[\s\S]*?message:/);
 });
 
 test('authentication rate limiting and plaintext-password removal are wired', () => {
