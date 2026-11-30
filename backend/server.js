@@ -745,6 +745,42 @@ app.get('/api/payments/gateway-configs', async (_req, res) => {
   }
 });
 
+// Paid renewals must use the existing manual-payment submission and Supabase
+// administration workflow. This compatibility endpoint never grants plan time.
+app.post('/api/subscription/renew', requireStreamAuthentication, async (req, res, next) => {
+  try {
+    if (!SUPABASE_ADMIN_CONFIGURED) {
+      return res.status(503).json({ success: false, error: 'Subscription renewal is unavailable because Supabase is not configured.' });
+    }
+
+    const profile = req.streamUser;
+    const { userId } = req.body || {};
+    if (userId !== undefined && userId !== profile.id) {
+      return res.status(403).json({ success: false, error: 'You can only renew your own subscription.' });
+    }
+
+    const tier = getProfileBillingTier(profile);
+    if (!isPaidPlanTier(tier)) {
+      return res.status(400).json({ success: false, error: 'A paid subscription plan is required to renew.' });
+    }
+
+    const currentExpiryValue = profile.current_period_end ?? profile.expires_at ?? profile.paid_plan_expires_at;
+    const currentExpiry = currentExpiryValue ? Date.parse(currentExpiryValue) : NaN;
+    return res.status(409).json({
+      success: false,
+      error: 'Renewals require payment and administrator approval. Please submit a payment request through the existing manual payment workflow; your plan will be extended after approval.',
+      renewal: {
+        planTier: tier,
+        expiresAt: Number.isFinite(currentExpiry) ? new Date(currentExpiry).toISOString() : null,
+        paymentRequired: true,
+        approvalRequired: true,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 app.post('/api/subscription/manual-payment', requireStreamAuthentication, async (req, res, next) => {
   try {
     if (!SUPABASE_ADMIN_CONFIGURED) {
