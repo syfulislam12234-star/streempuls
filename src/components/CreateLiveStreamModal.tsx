@@ -537,7 +537,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                     <span>{CURATED_LIBRARY.length + userUploads.length} clips available</span>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[280px] overflow-y-auto pr-1">
+                  <div className="grid w-full min-w-0 grid-cols-1 gap-3 overflow-x-hidden overflow-y-auto pr-1 sm:grid-cols-2 max-h-[280px]">
                     {userUploads.map((item) => {
                       const src = item.previewUrl || item.url;
                       return <VideoMetadataProbe key={`metadata-${src}`} src={src} onOrientation={rememberVideoOrientation} />;
@@ -560,7 +560,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                             else if (item.category.includes('Zen') || item.category.includes('Nature')) setCategory('Travel & Events');
                             else if (item.category.includes('Study')) setCategory('Education');
                           }}
-                          className={`p-3 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
+                          className={`w-full min-w-0 p-3 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
                             isSelected
                               ? 'bg-red-950/40 border-red-500 ring-2 ring-red-500/40 shadow-md'
                               : 'bg-slate-950 border-slate-800 hover:border-slate-700'
@@ -625,13 +625,13 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                             const clean = item.fileName || 'Uploaded Video';
                             setSelectedVideoTitle(clean);
                           }}
-                          className={`p-3 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
+                          className={`w-full min-w-0 p-3 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
                             isSelected
                               ? 'bg-red-950/40 border-red-500 ring-2 ring-red-500/40'
                               : 'bg-slate-950 border-slate-800 hover:border-slate-700'
                           }`}
                         >
-                          <div className={`mx-auto rounded-xl overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center mb-2.5 ${orientation === 'landscape' ? 'w-full max-w-[320px] aspect-video' : orientation === 'portrait' ? 'w-full max-w-[150px] aspect-[9/16]' : 'w-full h-24'}`}>
+                          <div className={`w-full min-w-0 rounded-xl overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center mb-2.5 ${orientation === 'landscape' ? 'aspect-video' : orientation === 'portrait' ? 'aspect-[9/16]' : 'h-24'}`}>
                             {orientation ? (
                               <video src={metadataSrc} muted preload="none" className="w-full h-full object-contain" />
                             ) : (
