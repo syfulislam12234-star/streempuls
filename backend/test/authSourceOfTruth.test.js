@@ -54,7 +54,7 @@ test('subscription mutations require authentication and do not write users.json'
 });
 
 test('authentication rate limiting and plaintext-password removal are wired', () => {
-  assert.match(serverSource, /app\.set\('trust proxy', 1\)/);
+  assert.match(serverSource, /app\.set\('trust proxy', Number\.parseInt\(process\.env\.TRUST_PROXY_HOPS \|\| '1', 10\)\)/);
   assert.match(serverSource, /windowMs: 15 \* 60 \* 1000/);
   assert.match(serverSource, /limit: 10/);
   assert.match(serverSource, /Too many attempts\. Please try again later\./);

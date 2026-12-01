@@ -49,7 +49,7 @@ dotenv.config();
 // ----------------------------------------------------------------------------
 // Worker Node Identity & Capacity Configuration
 // ----------------------------------------------------------------------------
-export const WORKER_NODE_ID = process.env.WORKER_NODE_ID || 'worker-node-' + process.pid;
+export const WORKER_NODE_ID = process.env.WORKER_NODE_ID || `worker-node-${os.hostname()}-${randomUUID().slice(0, 8)}`;
 export const MAX_CONCURRENT_STREAMS = Math.max(1, Number.parseInt(process.env.MAX_CONCURRENT_STREAMS || '10', 10) || 10);
 export const MAX_RESTART_RETRIES = Math.max(0, Number.parseInt(process.env.MAX_RESTART_RETRIES || '5', 10) || 0);
 const BASE_RECONNECT_DELAY_MS = 3000; // 3-second base exponential backoff
