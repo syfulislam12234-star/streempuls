@@ -537,7 +537,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                     <span>{CURATED_LIBRARY.length + userUploads.length} clips available</span>
                   </div>
 
-                  <div className="grid max-h-[280px] grid-cols-[repeat(auto-fit,minmax(min(100%,280px),320px))] justify-center gap-3 overflow-y-auto pr-1">
+                  <div className="grid max-h-[280px] grid-cols-[repeat(auto-fit,minmax(min(100%,280px),296px))] justify-center gap-3 overflow-y-auto pr-1">
                     {userUploads.map((item) => {
                       const src = item.previewUrl || item.url;
                       return <VideoMetadataProbe key={`metadata-${src}`} src={src} onOrientation={rememberVideoOrientation} />;
