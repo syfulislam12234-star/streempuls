@@ -591,13 +591,13 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                             const clean = item.fileName || 'Uploaded Video';
                             setSelectedVideoTitle(clean);
                           }}
-                          className={`w-full min-w-0 p-3 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
+                          className={`w-full min-w-0 overflow-hidden p-3 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
                             isSelected
                               ? 'bg-red-950/40 border-red-500 ring-2 ring-red-500/40'
                               : 'bg-slate-950 border-slate-800 hover:border-slate-700'
                           }`}
                         >
-                          <div className={`relative mx-auto rounded-xl overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center mb-2.5 ${orientation === 'landscape' ? 'w-full max-w-[320px] aspect-video' : orientation === 'portrait' ? 'w-full max-w-[150px] aspect-[9/16]' : 'w-full h-24'}`}>
+                          <div className={`relative mx-auto w-full h-24 max-w-[320px] shrink-0 rounded-xl overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center mb-2.5 ${orientation === 'portrait' ? 'max-w-[150px]' : ''}`}>
                             <UploadedClipPreview
                               title={item.fileName || 'uploaded video'}
                               thumbnailUrl={thumbnailSrc}
