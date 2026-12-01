@@ -25,6 +25,10 @@ import { getCatalogSync, getDiscountedPrice, getTierConfig, isPlanCatalogReady, 
 import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
+import { createRedisRateLimitStore } from './rateLimitStore.js';
+import { isRedisReady } from './redisReadiness.js';
+import { selectStaleStreamsForReset } from './startupStreamReset.js';
+import { shouldPersistStatusEvent } from './statusBridgeWrite.js';
 import { getManualPaymentPricingColumns, resolveManualPaymentPricing } from './manualPaymentPricing.js';
 import { registerCouponValidationRoute } from './couponRoute.js';
 import { isPaymentScreenshotPublicUrl, uploadPaymentScreenshot } from './paymentScreenshotStorage.js';
@@ -53,7 +57,7 @@ const TRUSTED_PACKAGED_STREAM_SOURCES = new Set([
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4000;
-app.set('trust proxy', 1);
+app.set('trust proxy', Number.parseInt(process.env.TRUST_PROXY_HOPS || '1', 10));
 startPlanCatalogRefresh();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.DATA_DIR || path.resolve(__dirname, '../data');
@@ -508,10 +512,12 @@ const optionalStreamAuthentication = (req, res, next) => {
   if (!req.get('authorization')) return next();
   return requireStreamAuthentication(req, res, next);
 };
-const couponRateLimit = createCouponRateLimiter();
+const couponRateLimit = createCouponRateLimiter(redisClient);
+const authRateLimitStore = createRedisRateLimitStore(redisClient, 'rl:auth:');
 const authRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 10,
+  ...(authRateLimitStore ? { store: authRateLimitStore } : {}),
   standardHeaders: true,
   legacyHeaders: false,
   handler: (_req, res) => res.status(429).json({ success: false, error: 'Too many attempts. Please try again later.' }),
@@ -683,6 +689,15 @@ app.get(['/health', '/healthz', '/api/health'], (_req, res) => {
   return res.status(200).json({
     status: 'healthy',
     ready: true,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get(['/ready', '/api/ready'], async (_req, res) => {
+  const ready = await isRedisReady(redisClient);
+  return res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'not_ready',
+    ready,
     timestamp: new Date().toISOString(),
   });
 });
@@ -2856,7 +2871,7 @@ async function attachStreamStatusBridge() {
     const MAX_EVENT_AGE_MS = 30_000;
     const TELEMETRY_WRITE_INTERVAL_MS = 1000;
 
-    sub.on('message', (_channel, message) => {
+    sub.on('message', async (_channel, message) => {
       try {
         const payload = JSON.parse(message);
         if (!payload || typeof payload.streamId !== 'string') return;
@@ -2882,6 +2897,10 @@ async function attachStreamStatusBridge() {
         const statusChanged = nextStatus !== current.status;
         const lastWriteAt = latestTelemetryWriteTime.get(payload.streamId) || 0;
         if (!statusChanged && Date.now() - lastWriteAt < TELEMETRY_WRITE_INTERVAL_MS) return;
+
+        // Fail open if Redis cannot arbitrate: preserving the single-instance
+        // write behavior is safer than dropping persistent status updates.
+        if (!await shouldPersistStatusEvent(redisClient, payload.streamId, eventTs)) return;
 
         const next = {
           ...current,
@@ -2947,28 +2966,29 @@ async function attachStreamStatusBridge() {
 
 attachStreamStatusBridge().catch(() => {});
 
-// Boot-time reset of transitional local catalog states. Worker-owned database
-// state is reconciled independently using its heartbeat and ownership token.
-try {
-  const streams = readStreams();
-  const resetStreams = streams.filter((s) => !['starting', 'stopping'].includes(s.status));
-  const restartedCount = streams.length - resetStreams.length;
-  if (restartedCount > 0) {
-    for (const s of streams) {
-      if (s.status === 'starting' || s.status === 'stopping') {
-        s.status = 'stopped';
-        s.ffmpeg_pid = null;
-        s.last_error = null;
-        s.updated_at = new Date().toISOString();
-        s.restarted_at = new Date().toISOString();
-      }
+// Transitional catalog rows are reset only when old and not protected by a live
+// worker lease. Redis failures fail closed so one API restart cannot stop peers.
+void (async () => {
+  try {
+    const streams = readStreams();
+    const staleStreams = await selectStaleStreamsForReset(streams, redisClient);
+    if (!staleStreams.length) return;
+    const staleIds = new Set(staleStreams.map((stream) => stream.id));
+    const now = new Date().toISOString();
+    for (const stream of streams) {
+      if (!staleIds.has(stream.id)) continue;
+      stream.status = 'stopped';
+      stream.ffmpeg_pid = null;
+      stream.last_error = null;
+      stream.updated_at = now;
+      stream.restarted_at = now;
     }
     writeStreams(streams);
-    console.log(`[Boot] Reset ${restartedCount} stream(s) stuck in 'starting' status`);
+    console.log(`[Boot] Reset ${staleStreams.length} stale transitional stream(s)`);
+  } catch (err) {
+    console.warn('[Boot] Failed to reset stale streams:', err?.message || err);
   }
-} catch (err) {
-  console.warn('[Boot] Failed to reset stuck streams:', err?.message || err);
-}
+})();
 
 apiServer.listen(PORT, () => {
   console.log(`[API] Express server listening on port ${PORT}`);
