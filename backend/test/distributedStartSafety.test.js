@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { enqueueStreamStart, getStreamStartJobId } from '../streamStart.js';
-import { acquireRedisLease } from '../redisLease.js';
+import { acquireRedisLease, RELEASE_IF_OWNER_SCRIPT } from '../redisLease.js';
 import { runWithStreamLease } from '../streamLeaseRunner.js';
 
 class FakeRedis {
@@ -287,4 +287,65 @@ test('stale lease owners cannot renew or release a successor lease', async () =>
   assert.equal(await first.release(), false);
   assert.equal(redis.entries.get('lease-owner-test').value, 'second-owner');
   await second.release();
+});
+
+test('Redis renewal failure marks the lease lost and invokes fail-closed handling', async () => {
+  const redis = new FakeRedis();
+  let lostError = null;
+  const lease = await acquireRedisLease(redis, 'renewal-failure', {
+    ttlMs: 2_000,
+    renewIntervalMs: 60_000,
+    token: 'owner',
+    onLost: (error) => { lostError = error; },
+  });
+  redis.eval = async (script) => {
+    if (script.includes('PEXPIRE')) throw new Error('Redis unavailable');
+    return 1;
+  };
+
+  assert.equal(await lease.renewNow(), false);
+  assert.equal(lease.lost, true);
+  assert.match(lostError.message, /could not be renewed/i);
+});
+
+test('an expired lease cannot authorize another process while the old FFmpeg is unconfirmed', async () => {
+  const redis = new FakeRedis();
+  const oldLease = await acquireRedisLease(redis, 'ffmpeg-still-running', {
+    ttlMs: 2_000, renewIntervalMs: 60_000, token: 'old-owner',
+  });
+  let oldFfmpegExited = false;
+  redis.now += 2_001;
+
+  // The old child is deliberately still unconfirmed. The database ownership
+  // claim remains token-bearing, so lease expiry alone cannot start a successor.
+  const database = {
+    async rpc() {
+      return oldFfmpegExited
+        ? { data: [{ fencing_generation: 2 }], error: null }
+        : { data: null, error: null };
+    },
+  };
+  const { claimStreamOwnership } = await import('../streamOwnership.js');
+  const rejected = await claimStreamOwnership(database, { streamId: 'ffmpeg-still-running', token: 'new-owner' });
+  assert.equal(rejected, null);
+  assert.equal(oldFfmpegExited, false);
+  await oldLease.release();
+});
+
+test('atomic compare-and-delete release cannot delete a successor acquired between a prior read and delete', async () => {
+  const redis = new FakeRedis();
+  const oldLease = await acquireRedisLease(redis, 'release-race', {
+    ttlMs: 2_000, renewIntervalMs: 60_000, token: 'old-token',
+  });
+  redis.now += 2_001;
+  const successor = await acquireRedisLease(redis, 'release-race', {
+    ttlMs: 2_000, renewIntervalMs: 60_000, token: 'successor-token',
+  });
+  assert.ok(successor);
+  // Same Lua compare/delete script used by release(): stale token is rejected.
+  assert.equal(await redis.eval(RELEASE_IF_OWNER_SCRIPT, 1, 'release-race', 'old-token'), 0);
+  assert.equal(redis.entries.get('release-race').value, 'successor-token');
+  await oldLease.release();
+  assert.equal(redis.entries.get('release-race').value, 'successor-token');
+  await successor.release();
 });

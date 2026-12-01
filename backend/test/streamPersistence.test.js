@@ -61,6 +61,7 @@ class FakeQuery {
   }
   select(columns) { this.columns = columns; return this; }
   eq(column, value) { this.filters.push([column, value]); return this; }
+  is(column, value) { this.filters.push([column, value]); return this; }
   async maybeSingle() {
     const lookupError = this.db.lookupErrors?.[this.table];
     if (lookupError) return { data: null, error: lookupError };
@@ -154,11 +155,8 @@ class FakeUpsert {
         return { data: null, error: { code: '23505' } };
       }
       const existing = this.db.streams.find((row) => row.id === this.payload.id);
-      if (existing) {
-        Object.assign(existing, this.payload);
-      } else {
-        this.db.streams.push({ ...this.payload });
-      }
+      if (existing) return { data: null, error: { code: '23505' } };
+      this.db.streams.push({ ...this.payload });
       return { data: null, error: null };
     }
     const insert = new FakeInsert(this.db, this.table, this.payload);
@@ -281,9 +279,12 @@ test('backend stream queries only select columns declared by the current schema'
   const schema = fs.readFileSync(new URL('../../supabase_enterprise_schema.sql', import.meta.url), 'utf8');
   const createStreams = schema.match(/CREATE TABLE IF NOT EXISTS public\.streams\s*\(([\s\S]*?)\n\);/i)?.[1] || '';
   const schemaColumns = new Set([
+    'fencing_generation', // Added by supabase_stream_fencing_phase1.sql, not the base schema.
     ...[...createStreams.matchAll(/^\s*([a-z_][a-z\d_]*)\s+/gim)].map((match) => match[1]),
     ...[...schema.matchAll(/ADD COLUMN IF NOT EXISTS\s+([a-z_][a-z\d_]*)/gim)].map((match) => match[1]),
   ]);
+  const fencingMigration = fs.readFileSync(new URL('../../supabase_stream_fencing_phase1.sql', import.meta.url), 'utf8');
+  assert.match(fencingMigration, /ADD COLUMN IF NOT EXISTS fencing_generation BIGINT NOT NULL DEFAULT 0/i);
   const queryFiles = [
     '../server.js',
     '../streamPersistence.js',
@@ -439,7 +440,7 @@ test('rejects incomplete enabled destinations before profile or stream insert', 
   assert.equal(database.streams.length, 0);
 });
 
-test('does not overwrite an existing stream row or its owner/ownership fields', async () => {
+test('rejects a configuration sync for an actively owned existing stream', async () => {
   const database = new FakeDatabase();
   const stream = sampleStream({ destinations: [] });
   database.profiles.push({ id: stream.user_id, email: 'creator@example.test' });
@@ -451,10 +452,12 @@ test('does not overwrite an existing stream row or its owner/ownership fields', 
     rtmp_server_url: stream.rtmp_server_url,
     status: 'live',
     worker_node_id: 'current-owner',
+    last_heartbeat: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
   };
   database.streams.push(existing);
 
-  assert.equal(await ensureStreamRecord(database, stream, sampleOwner(stream)), false);
+  await assertRejectsWithCode(ensureStreamRecord(database, stream, sampleOwner(stream)), 'STREAM_ALREADY_ACTIVE');
   assert.deepEqual(database.streams, [existing]);
 });
 
@@ -504,7 +507,7 @@ test('updates changed source fields for the same owner without changing stream o
   database.profiles.push({ id: stream.user_id, email: 'creator@example.test' });
   const previous = buildStreamInsertPayload(sampleStream({ destinations: [] }));
   const previousUpdatedAt = previous.updated_at;
-  database.streams.push(previous);
+  database.streams.push({ ...previous, worker_node_id: null, fencing_generation: 0, status: 'idle', last_heartbeat: null, updated_at: '2026-01-01T00:00:00.000Z' });
 
   const queue = {
     async getJob() { return null; },
@@ -526,6 +529,44 @@ test('updates changed source fields for the same owner without changing stream o
   assert.equal(database.streams[0].stream_key, stream.stream_key);
   assert.equal(database.streams[0].rtmp_server_url, stream.rtmp_server_url);
   assert.notEqual(database.streams[0].updated_at, previousUpdatedAt);
+});
+
+test('rejects a configuration write when a stream claim races after the initial read', async () => {
+  const database = new FakeDatabase();
+  const stream = sampleStream({
+    video_url: 'https://storage.example/replacement.mp4',
+    destinations: [],
+  });
+  database.profiles.push({ id: stream.user_id, email: 'creator@example.test' });
+  database.streams.push({
+    ...buildStreamInsertPayload(sampleStream({ destinations: [] })),
+    status: 'idle',
+    worker_node_id: null,
+    updated_at: 'before',
+  });
+  const originalFrom = database.from.bind(database);
+  let injectOwner = true;
+  database.from = (table) => {
+    const relation = originalFrom(table);
+    if (table !== 'streams' || !injectOwner) return relation;
+    const originalUpdate = relation.update;
+    relation.update = (payload) => {
+      injectOwner = false;
+      database.streams[0].status = 'starting';
+      database.streams[0].worker_node_id = 'new-publisher';
+      database.streams[0].updated_at = 'after';
+      return originalUpdate(payload);
+    };
+    return relation;
+  };
+
+  await assertRejectsWithCode(
+    ensureStreamRecord(database, stream, sampleOwner(stream)),
+    'STREAM_CONFIGURATION_RACE',
+  );
+  assert.equal(database.streams[0].video_url, sampleStream().video_url);
+  assert.equal(database.streams[0].worker_node_id, 'new-publisher');
+  assert.equal(database.streams[0].updated_at, 'after');
 });
 
 test('rejects a stream row owned by a different profile without writing', async () => {
@@ -609,6 +650,20 @@ test('confirms a concurrent parent insert and then verifies relational destinati
 test('confirms a concurrent relational destination insert before reporting success', async () => {
   const database = new FakeDatabase();
   database.concurrentDestinationInsert = true;
+  const originalFrom = database.from.bind(database);
+  database.from = (table) => {
+    const relation = originalFrom(table);
+    if (table !== 'stream_destinations') return relation;
+    const insert = relation.insert;
+    relation.insert = (rows) => {
+      database.stream_destinations.push(...rows.map((row) => ({ ...row })));
+      const query = new FakeInsert(database, table, []);
+      query.execute = async () => ({ data: null, error: { code: '23505' } });
+      query.then = (resolve, reject) => query.execute().then(resolve, reject);
+      return query;
+    };
+    return relation;
+  };
 
   assert.equal(await ensureStreamRecord(database, sampleStream(), sampleOwner()), true);
   assert.equal(database.stream_destinations.length, 1);

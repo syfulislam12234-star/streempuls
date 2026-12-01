@@ -207,63 +207,48 @@ async function persistDestinations(database, destinations, streamId) {
   const columns = 'id,stream_id,platform,destination_label,rtmp_server_url,stream_key,is_enabled';
   const { data: existing, error: lookupError } = await database
     .from('stream_destinations').select(columns).eq('stream_id', streamId);
-  if (lookupError) {
-    throw databaseFailure(lookupError, 'DESTINATION_STORAGE_UNAVAILABLE', 'Could not verify Supabase stream destinations or permissions.', {
-      table: 'stream_destinations', operation: 'select',
-      columns: columns.split(','), filters: [['stream_id', streamId]],
-    });
-  }
-
+  if (lookupError) throw databaseFailure(lookupError, 'DESTINATION_STORAGE_UNAVAILABLE', 'Could not verify Supabase stream destinations.');
   const rows = Array.isArray(existing) ? existing : [];
-  const rowsMatch = destinationsMatch(rows, destinations);
-  if (!rowsMatch) {
-    const unmatched = [...destinations];
-    const stale = [];
-    for (const row of rows) {
-      const index = unmatched.findIndex((destination) => sameDestination(row, destination));
-      if (index < 0) stale.push(row);
-      else unmatched.splice(index, 1);
-    }
-
-    for (const row of stale) {
-      const { error: deleteError } = await database.from('stream_destinations')
-        .delete()
-        .eq('stream_id', streamId)
-        .eq('id', row.id);
-      if (deleteError) {
-        throw databaseFailure(deleteError, 'DESTINATION_PERSISTENCE_FAILED', 'Could not remove stale Supabase stream destinations.', {
-          table: 'stream_destinations', operation: 'delete',
-          filters: [['stream_id', streamId], ['id', row.id]],
-        });
-      }
-    }
-
-    if (unmatched.length > 0) {
-      const { error: insertError } = await database.from('stream_destinations').insert(unmatched);
-      if (insertError) {
-        const { data: confirmed, error: confirmError } = await database
-          .from('stream_destinations').select(columns).eq('stream_id', streamId);
-        const confirmedRows = Array.isArray(confirmed) ? confirmed : [];
-        const confirmedMatch = !confirmError && destinationsMatch(confirmedRows, destinations);
-        if (!confirmedMatch) {
-          throw databaseFailure(insertError || confirmError, 'DESTINATION_PERSISTENCE_FAILED', 'Could not persist all configured stream destinations.', {
-            table: 'stream_destinations', operation: 'insert',
-            columns: [...new Set(unmatched.flatMap((row) => Object.keys(row)))],
-          });
-        }
-      }
-    }
-
-    const { data: confirmed, error: confirmError } = await database
-      .from('stream_destinations').select(columns).eq('stream_id', streamId);
-    const confirmedRows = Array.isArray(confirmed) ? confirmed : [];
-    const confirmedMatch = !confirmError && destinationsMatch(confirmedRows, destinations);
-    if (!confirmedMatch) {
-      throw new StreamPersistenceError('DESTINATION_PERSISTENCE_FAILED', 'Could not verify the synchronized Supabase stream destinations.');
-    }
-    return true;
+  if (destinationsMatch(rows, destinations)) return false;
+  const unmatched = [...destinations];
+  const stale = [];
+  for (const row of rows) {
+    const index = unmatched.findIndex((destination) => sameDestination(row, destination));
+    if (index < 0) stale.push(row);
+    else unmatched.splice(index, 1);
   }
-  return false;
+  for (const row of stale) {
+    const { error } = await database.from('stream_destinations').delete().eq('stream_id', streamId).eq('id', row.id);
+    if (error) throw databaseFailure(error, 'DESTINATION_PERSISTENCE_FAILED', 'Could not remove stale stream destinations.');
+  }
+  if (unmatched.length) {
+    const { error: insertError } = await database.from('stream_destinations').insert(unmatched);
+    if (insertError) {
+      const { data: confirmed, error: confirmError } = await database.from('stream_destinations').select(columns).eq('stream_id', streamId);
+      if (confirmError || !destinationsMatch(Array.isArray(confirmed) ? confirmed : [], destinations)) {
+        throw databaseFailure(insertError, 'DESTINATION_PERSISTENCE_FAILED', 'Could not save stream destinations.');
+      }
+    }
+  }
+  const { data: confirmed, error: confirmError } = await database.from('stream_destinations').select(columns).eq('stream_id', streamId);
+  if (confirmError || !destinationsMatch(Array.isArray(confirmed) ? confirmed : [], destinations)) {
+    throw new StreamPersistenceError('DESTINATION_PERSISTENCE_FAILED', 'Could not verify synchronized stream destinations.');
+  }
+  return true;
+}
+
+async function persistDestinationsWhenUnowned(database, destinations, streamId, observed, expectedUpdatedAt = observed.updated_at) {
+  const { data: current, error } = await database.from('streams')
+    .select('id,status,worker_node_id,fencing_generation,updated_at')
+    .eq('id', streamId).eq('user_id', observed.user_id).maybeSingle();
+  if (error) throw databaseFailure(error, 'STREAM_LOOKUP_FAILED', 'Could not verify stream ownership before saving destinations.');
+  if (!current || current.worker_node_id != null
+    || current.status !== observed.status
+    || (current.fencing_generation ?? 0) !== (observed.fencing_generation ?? 0)
+    || current.updated_at !== expectedUpdatedAt) {
+    throw new StreamPersistenceError('STREAM_CONFIGURATION_RACE', 'Stream ownership changed while saving destinations.');
+  }
+  return persistDestinations(database, destinations, streamId);
 }
 
 export function isFreshlyActive(row, now = Date.now()) {
@@ -301,7 +286,7 @@ export async function getRunningStreamSynchronizationState(database, streamId, p
 
   const { data: stream, error } = await database
     .from('streams')
-    .select('id,user_id,status,last_heartbeat')
+    .select('id,user_id,status,last_heartbeat,worker_node_id,fencing_generation')
     .eq('id', streamId)
     .eq('user_id', profileId)
     .maybeSingle();
@@ -313,7 +298,7 @@ export async function getRunningStreamSynchronizationState(database, streamId, p
     });
   }
 
-  if (!isFreshlyActive(stream)) return null;
+  if (!stream || (stream.worker_node_id == null && !isFreshlyActive(stream))) return null;
   return {
     status: String(stream.status).toLowerCase(),
     lastHeartbeat: stream.last_heartbeat,
@@ -323,10 +308,24 @@ export async function getRunningStreamSynchronizationState(database, streamId, p
 async function updateExistingStream(database, existing, values, profileId, changedFields) {
   const updates = Object.fromEntries(changedFields.map((field) => [field, values[field]]));
   updates.updated_at = new Date().toISOString();
-  const { error: updateError } = await database.from('streams')
+  let query = database.from('streams')
     .update(updates)
     .eq('id', values.id)
-    .eq('user_id', profileId);
+    .eq('user_id', profileId)
+    .eq('status', existing.status);
+  if (existing.fencing_generation !== undefined) {
+    query = query.eq('fencing_generation', existing.fencing_generation);
+  }
+  query = existing.worker_node_id == null
+    ? query.is('worker_node_id', null)
+    : query.eq('worker_node_id', existing.worker_node_id);
+  query = existing.last_heartbeat == null
+    ? query.is('last_heartbeat', null)
+    : query.eq('last_heartbeat', existing.last_heartbeat);
+  query = existing.updated_at == null
+    ? query.is('updated_at', null)
+    : query.eq('updated_at', existing.updated_at);
+  const { data: updated, error: updateError } = await query.select('id').maybeSingle();
   if (updateError) {
     throw databaseFailure(updateError, 'STREAM_SYNC_FAILED', 'Could not synchronize the existing Supabase stream.', {
       table: 'streams', operation: 'update',
@@ -334,12 +333,19 @@ async function updateExistingStream(database, existing, values, profileId, chang
       filters: [['id', values.id], ['user_id', profileId]],
     });
   }
+  if (!updated) {
+    throw new StreamPersistenceError('STREAM_CONFIGURATION_RACE', 'Stream ownership or configuration changed while saving. Retry after verifying the current stream state.');
+  }
 
   const { data: synchronized, error: lookupError } = await database.from('streams')
-    .select('id,user_id,video_url,stream_key,rtmp_server_url,status,last_heartbeat')
+    .select('id,user_id,video_url,stream_key,rtmp_server_url,status,last_heartbeat,worker_node_id,updated_at')
     .eq('id', values.id)
     .eq('user_id', profileId)
     .maybeSingle();
+  if (synchronized && (synchronized.worker_node_id != null || synchronized.status !== existing.status
+    || (existing.fencing_generation !== undefined && synchronized.fencing_generation !== existing.fencing_generation))) {
+    throw new StreamPersistenceError('STREAM_CONFIGURATION_RACE', 'Stream ownership changed while saving configuration.');
+  }
   if (lookupError || !synchronized
     || !sameStream(synchronized, { ...values, user_id: profileId }, profileId)
     || changedFields.some((field) => synchronized[field] !== values[field])) {
@@ -482,7 +488,7 @@ export async function ensureStreamRecord(database, stream, owner) {
 
   const { data: existing, error: lookupError } = await database
     .from('streams')
-    .select('id,user_id,video_url,stream_key,rtmp_server_url,status,last_heartbeat')
+    .select('id,user_id,video_url,stream_key,rtmp_server_url,status,last_heartbeat,worker_node_id,fencing_generation,updated_at')
     .eq('id', stream.id)
     .maybeSingle();
   if (lookupError) {
@@ -496,7 +502,7 @@ export async function ensureStreamRecord(database, stream, owner) {
     if (existing.user_id !== profileId) {
       throw new StreamPersistenceError('STREAM_CONFIGURATION_MISMATCH', 'The existing Supabase stream differs in owner or source; no data was overwritten.');
     }
-    if (isFreshlyActive(existing)) {
+    if (existing.worker_node_id != null || isFreshlyActive(existing)) {
       throw activeStreamSyncError(existing);
     }
     const changedFields = ['video_url', 'stream_key', 'rtmp_server_url']
@@ -504,7 +510,32 @@ export async function ensureStreamRecord(database, stream, owner) {
     if (changedFields.length > 0) {
       await updateExistingStream(database, existing, databaseStream, profileId, changedFields);
     }
-    const destinationsChanged = await persistDestinations(database, destinations, stream.id);
+    const postUpdateResult = changedFields.length > 0
+      ? await database.from('streams').select('updated_at,status,worker_node_id,fencing_generation').eq('id', stream.id).maybeSingle()
+      : null;
+    if (postUpdateResult?.error) {
+      throw databaseFailure(postUpdateResult.error, 'STREAM_LOOKUP_FAILED', 'Could not verify ownership after saving configuration.');
+    }
+    const postUpdate = postUpdateResult?.data ?? null;
+    if (postUpdate && (postUpdate.worker_node_id != null
+      || postUpdate.status !== existing.status
+      || (postUpdate.fencing_generation ?? 0) !== (existing.fencing_generation ?? 0))) {
+      throw new StreamPersistenceError('STREAM_CONFIGURATION_RACE', 'Stream ownership changed while saving configuration.');
+    }
+    const destinationFenceTimestamp = changedFields.length > 0 ? postUpdate?.updated_at : existing.updated_at;
+    const destinationFence = changedFields.length > 0 ? postUpdate : existing;
+    if (!destinationFence || destinationFence.worker_node_id != null
+      || destinationFence.status !== existing.status
+      || (destinationFence.fencing_generation ?? 0) !== (existing.fencing_generation ?? 0)) {
+      throw new StreamPersistenceError('STREAM_CONFIGURATION_RACE', 'Stream ownership changed while saving configuration.');
+    }
+    const destinationsChanged = await persistDestinationsWhenUnowned(
+      database,
+      destinations,
+      stream.id,
+      { ...existing, ...destinationFence },
+      destinationFenceTimestamp,
+    );
     const syncedFields = [
       ...changedFields,
       ...(destinationsChanged ? ['destinations'] : []),
@@ -516,7 +547,7 @@ export async function ensureStreamRecord(database, stream, owner) {
   }
 
   const insertPayload = buildStreamInsertPayload(databaseStream);
-  const { error: insertError } = await database.from('streams').upsert(insertPayload);
+  const { error: insertError } = await database.from('streams').insert(insertPayload);
   let inserted = !insertError;
   if (insertError) {
     const { data: concurrent, error: confirmError } = await database

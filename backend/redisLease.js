@@ -7,7 +7,7 @@ end
 return 0
 `;
 
-const RELEASE_IF_OWNER_SCRIPT = `
+export const RELEASE_IF_OWNER_SCRIPT = `
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('DEL', KEYS[1])
 end

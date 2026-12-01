@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   X,
   Upload,
@@ -38,6 +38,7 @@ import {
   StreamVisibility,
   StreamCategory,
 } from '../services/apiClient';
+import { VideoMetadataProbe, VideoOrientation } from './VideoMetadataProbe';
 
 interface CuratedVideo {
   title: string;
@@ -132,6 +133,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [userUploads, setUserUploads] = useState<any[]>([]);
+  const [videoOrientations, setVideoOrientations] = useState<Record<string, VideoOrientation | null>>({});
   const [deletingUploadKey, setDeletingUploadKey] = useState<string | null>(null);
   const [pendingDeleteUpload, setPendingDeleteUpload] = useState<any | null>(null);
   const [isInlinePreviewOpen, setIsInlinePreviewOpen] = useState(false);
@@ -155,6 +157,12 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadControllerRef = useRef<AbortController | null>(null);
+
+  const rememberVideoOrientation = useCallback((src: string, orientation: VideoOrientation | null) => {
+    setVideoOrientations((current) => current[src] === undefined
+      ? { ...current, [src]: orientation }
+      : current);
+  }, []);
 
   // Initialize or prefill state
   useEffect(() => {
@@ -530,6 +538,10 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[280px] overflow-y-auto pr-1">
+                    {userUploads.map((item) => {
+                      const src = item.previewUrl || item.url;
+                      return <VideoMetadataProbe key={`metadata-${src}`} src={src} onOrientation={rememberVideoOrientation} />;
+                    })}
                     {/* Curated list */}
                     {CURATED_LIBRARY.map((item) => {
                       const isSelected = selectedVideoUrl === item.url;
@@ -597,6 +609,8 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                     {/* Previously uploaded clips */}
                     {userUploads.map((item) => {
                       const isSelected = selectedVideoUrl === item.url;
+                      const metadataSrc = item.previewUrl || item.url;
+                      const orientation = videoOrientations[metadataSrc];
                       return (
                         <div
                           key={item.url}
@@ -617,8 +631,12 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                               : 'bg-slate-950 border-slate-800 hover:border-slate-700'
                           }`}
                         >
-                          <div className="h-24 w-full rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center mb-2.5">
-                            <Video className="w-8 h-8 text-emerald-400" />
+                          <div className={`mx-auto rounded-xl overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center mb-2.5 ${orientation === 'landscape' ? 'w-full max-w-[320px] aspect-video' : orientation === 'portrait' ? 'w-full max-w-[150px] aspect-[9/16]' : 'w-full h-24'}`}>
+                            {orientation ? (
+                              <video src={metadataSrc} muted preload="none" className="w-full h-full object-contain" />
+                            ) : (
+                              <Video className="w-8 h-8 text-emerald-400" />
+                            )}
                           </div>
                           <div>
                             <h5 className="text-xs font-bold text-white line-clamp-1">{item.fileName}</h5>

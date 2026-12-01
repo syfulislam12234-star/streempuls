@@ -27,6 +27,53 @@ export function isStaleHeartbeat(value, options = {}) {
   return !hasFreshHeartbeat(value, options);
 }
 
+function addObservedFilter(query, column, value) {
+  return value === null || value === undefined ? query.is(column, null) : query.eq(column, value);
+}
+
+/**
+ * Claim by advancing the row generation in Postgres itself (not by a read-then-write counter).
+ * @param {any} database
+ * @param {{ streamId: string, token: string, updates?: Record<string, unknown>, now?: number }} options
+ */
+export async function claimStreamOwnership(database, {
+  streamId, token, updates = {}, now = Date.now(),
+} = {}) {
+  if (!database?.rpc || typeof streamId !== 'string' || !streamId || typeof token !== 'string' || !token) {
+    throw new TypeError('A database client supporting the atomic stream claim RPC, stream ID, and ownership token are required.');
+  }
+  const { data, error } = await database.rpc('claim_stream_ownership', {
+    p_stream_id: streamId,
+    p_token: token,
+    p_now: new Date(now).toISOString(),
+    p_updates: updates,
+  });
+  if (error) throw error;
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row) return null;
+  const generation = Number(row.fencing_generation);
+  return Number.isSafeInteger(generation) && generation > 0 ? { generation, token } : null;
+}
+
+export function applyOwnershipFilters(query, { token, generation }) {
+  if (typeof token !== 'string' || !token || !Number.isSafeInteger(generation) || generation < 1) {
+    throw new TypeError('A current owner token and positive fencing generation are required.');
+  }
+  return query.eq('worker_node_id', token).eq('fencing_generation', generation);
+}
+
+export async function updateStreamFromObservedOwnership(database, { row, updates } = {}) {
+  if (!database?.from || !row?.id) throw new TypeError('A database client and observed stream row are required.');
+  let query = database.from('streams').update(updates).eq('id', row.id);
+  for (const column of ['status', 'worker_node_id', 'fencing_generation', 'last_heartbeat', 'updated_at']) {
+    query = addObservedFilter(query, column, row[column]);
+  }
+  query = addObservedFilter(query, 'fencing_generation', row.fencing_generation ?? 0);
+  const { data, error } = await query.select('id').maybeSingle();
+  if (error) throw error;
+  return Boolean(data);
+}
+
 /**
  * Clear only stale active records for one owner. Each update is fenced by the
  * exact row state observed, so a fresh worker cannot be released accidentally.
@@ -43,14 +90,17 @@ export async function reconcileStaleStreamRecords(database, {
 
   const { data: rows, error: lookupError } = await database
     .from('streams')
-    .select('id,user_id,status,worker_node_id,last_heartbeat')
+    .select('id,user_id,status,worker_node_id,fencing_generation,last_heartbeat,updated_at')
     .eq('user_id', userId)
     .in('status', ['queued', 'starting', 'active', 'live', 'reconnecting', 'stopping']);
   if (lookupError) throw lookupError;
 
   let cleared = 0;
   for (const row of Array.isArray(rows) ? rows : []) {
-    if (row.id === exceptStreamId || !isStaleHeartbeat(row.last_heartbeat, { now, staleAfterMs })) continue;
+    // Heartbeat age is not proof that a remote process stopped. Leave every
+    // token-bearing claim for explicit process verification.
+    if (row.id === exceptStreamId || row.worker_node_id != null || Number(row.fencing_generation ?? 0) > 0
+      || !isStaleHeartbeat(row.last_heartbeat, { now, staleAfterMs })) continue;
 
     let query = database.from('streams').update({
       status: 'idle',
@@ -62,9 +112,9 @@ export async function reconcileStaleStreamRecords(database, {
     query = row.worker_node_id
       ? query.eq('worker_node_id', row.worker_node_id)
       : query.is('worker_node_id', null);
-    query = row.last_heartbeat
-      ? query.eq('last_heartbeat', row.last_heartbeat)
-      : query.is('last_heartbeat', null);
+    query = addObservedFilter(query, 'fencing_generation', row.fencing_generation ?? 0);
+    query = addObservedFilter(query, 'last_heartbeat', row.last_heartbeat);
+    query = addObservedFilter(query, 'updated_at', row.updated_at);
 
     const { data, error } = await query.select('id').maybeSingle();
     if (error) throw error;
@@ -74,108 +124,51 @@ export async function reconcileStaleStreamRecords(database, {
 }
 
 /**
- * Atomically claim a persisted stream record. The conditional update prevents
- * two runtimes that observed the same row from both becoming owners.
- *
- * Ownership is stored in the existing worker_node_id column as an opaque
- * fencing token. Node identity remains available in worker logs/heartbeats;
- * the database field must be a token so every future write can be fenced.
- */
-/**
- * @param {any} database
- * @param {{ streamId: string, token: string, updates?: Record<string, unknown>, now?: number, staleAfterMs?: number }} options
- */
-export async function claimStreamOwnership(database, {
-  streamId,
-  token,
-  updates = {},
-  now = Date.now(),
-  staleAfterMs = DEFAULT_STALE_AFTER_MS,
-} = {}) {
-  if (!database?.from || typeof streamId !== 'string' || !streamId || typeof token !== 'string' || !token) {
-    throw new TypeError('A database client, stream ID, and ownership token are required.');
-  }
-
-  const { data: current, error: readError } = await database
-    .from('streams')
-    .select('id,status,worker_node_id,last_heartbeat')
-    .eq('id', streamId)
-    .maybeSingle();
-  if (readError) throw readError;
-  if (!current) return false;
-
-  const currentToken = typeof current.worker_node_id === 'string' && current.worker_node_id
-    ? current.worker_node_id
-    : null;
-  if (currentToken && currentToken !== token && hasFreshHeartbeat(current.last_heartbeat, { now, staleAfterMs }) && current.status !== 'idle') {
-    return false;
-  }
-
-  // Fenced atomic claim: only update if the row still matches the ownership
-  // state we observed. If another worker claimed it between our SELECT and this
-  // UPDATE, the WHERE clause matches no rows and we do not become the owner.
-  let query = database
-    .from('streams')
-    .update({ ...updates, worker_node_id: token })
-    .eq('id', streamId);
-  if (currentToken) {
-    query = query.eq('worker_node_id', currentToken);
-  } else {
-    query = query.is('worker_node_id', null);
-  }
-
-  // Compare the value that was read. This is the fencing step: if another
-  // caller wins between SELECT and UPDATE, this conditional update affects no
-  // rows and the caller must not launch or continue FFmpeg.
-  if (current.status === null || current.status === undefined) query = query.is('status', null);
-  else query = query.eq('status', current.status);
-
-  const { data, error } = await query.select('id').maybeSingle();
-  if (error) throw error;
-  return Boolean(data);
-}
-
-/**
  * Apply a state transition only when this process still owns the stream. A
  * release is also fenced before clearing the token, so an old owner cannot
  * clear a newer owner's claim.
  */
 /**
  * @param {any} database
- * @param {{ streamId: string, token: string, updates?: Record<string, unknown>, release?: boolean }} options
+ * @param {{ streamId: string, token: string, generation: number, updates?: Record<string, unknown>, release?: boolean }} options
  */
 export async function updateStreamWhenOwned(database, {
   streamId,
   token,
+  generation,
   updates = {},
   release = false,
 } = {}) {
-  if (!database?.from || typeof streamId !== 'string' || !streamId || typeof token !== 'string' || !token) {
-    throw new TypeError('A database client, stream ID, and ownership token are required.');
+  if (!database?.from || typeof streamId !== 'string' || !streamId) {
+    throw new TypeError('A database client and stream ID are required.');
   }
 
+  const { __expectedState, ...runtimeUpdates } = updates;
   const payload = release
-    ? { ...updates, worker_node_id: null, last_heartbeat: null }
-    : updates;
-  const { data, error } = await database
+    ? { ...runtimeUpdates, worker_node_id: null, last_heartbeat: null }
+    : runtimeUpdates;
+  let query = database
     .from('streams')
     .update(payload)
-    .eq('id', streamId)
-    .eq('worker_node_id', token)
-    .select('id')
-    .maybeSingle();
+    .eq('id', streamId);
+  query = applyOwnershipFilters(query, { token, generation });
+  // Runtime callers may also provide the row state they observed. When set,
+  // include it in the same atomic UPDATE predicate to fence delayed callbacks.
+  const expected = __expectedState;
+  if (expected && typeof expected === 'object') {
+    for (const column of ['status', 'ffmpeg_pid', 'last_heartbeat', 'updated_at']) {
+      query = addObservedFilter(query, column, expected[column]);
+    }
+  }
+  const { data, error } = await query.select('id').maybeSingle();
   if (error) throw error;
   return Boolean(data);
 }
 
 /**
  * Reconcile a user's stream records before a new start.
- *
- * - Deletes terminal records (status 'failed' / 'stopped') owned by the user,
- *   except the stream being started, so stale stopped records cannot cause
- *   split ownership or distributed stream lock conflicts.
- * - Reclaims stale active records (expired heartbeat) owned by the user,
- *   except the stream being started, setting them back to 'idle'.
+ * Token-bearing rows and previously fenced generations remain untouched until
+ * an operator or process supervisor verifies the publisher has stopped.
  *
  * @param {any} database
  * @param {{ userId: string, exceptStreamId?: string | null, now?: number, staleAfterMs?: number }} options
@@ -196,23 +189,26 @@ export async function reconcileUserStreamsForStart(database, {
   // Delete terminal (stopped/failed) records for this user except the stream being started.
   const { data: terminalRows, error: terminalError } = await database
     .from('streams')
-    .select('id')
+    .select('id,status,worker_node_id,fencing_generation,updated_at')
     .eq('user_id', userId)
     .in('status', ['failed', 'stopped']);
   if (terminalError) throw terminalError;
 
   for (const row of Array.isArray(terminalRows) ? terminalRows : []) {
-    if (row.id === exceptStreamId) continue;
-    const { error } = await database
+    if (row.id === exceptStreamId || row.worker_node_id != null || Number(row.fencing_generation ?? 0) > 0) continue;
+    const { data: deletedRows, error } = await database
       .from('streams')
       .delete()
       .eq('id', row.id)
       .eq('user_id', userId)
-      .in('status', ['failed', 'stopped']);
+      .eq('status', row.status)
+      .is('worker_node_id', null)
+      .eq('fencing_generation', row.fencing_generation ?? 0)
+      .eq('updated_at', row.updated_at)
+      .select('id');
     if (error) throw error;
-    deleted++;
+    if (deletedRows?.length) deleted++;
   }
-
   // Reclaim stale active records (expired heartbeat) for this user except the stream being started.
   const reclaimed = await reconcileStaleStreamRecords(database, {
     userId,

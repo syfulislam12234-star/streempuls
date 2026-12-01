@@ -219,7 +219,7 @@ test('clears terminal (failed/stopped) records for the user before starting', as
   assert.equal(queue.addCount, 1);
 });
 
-test('reclaims stale active records for other streams of the same user', async () => {
+test('preserves stale active records with an owner token until process exit is verified', async () => {
   const now = Date.now();
   const database = new FakeDatabase([
     { id: 'other-live', user_id: 'owner', status: 'live', worker_node_id: 'old-token', last_heartbeat: new Date(now - 60_000).toISOString() },
@@ -236,8 +236,8 @@ test('reclaims stale active records for other streams of the same user', async (
 
   assert.equal(result.kind, 'started');
   const other = database.rows.find((r) => r.id === 'other-live');
-  assert.equal(other.status, 'idle');
-  assert.equal(other.worker_node_id, null);
+  assert.equal(other.status, 'live');
+  assert.equal(other.worker_node_id, 'old-token');
   assert.equal(queue.addCount, 1);
 });
 

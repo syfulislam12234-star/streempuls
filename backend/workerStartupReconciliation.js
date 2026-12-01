@@ -1,20 +1,7 @@
 import { getStreamLeaseKey } from './streamLeaseRunner.js';
+import { updateStreamFromObservedOwnership } from './streamOwnership.js';
 
 const DEFAULT_STOP_STALE_AFTER_MS = 10_000;
-
-function addObservedValueFilter(query, column, value) {
-  return value === null || value === undefined
-    ? query.is(column, null)
-    : query.eq(column, value);
-}
-
-function applyObservedRowFilters(query, row) {
-  let update = query.eq('id', row.id);
-  for (const column of ['status', 'worker_node_id', 'last_heartbeat', 'updated_at']) {
-    update = addObservedValueFilter(update, column, row[column]);
-  }
-  return update;
-}
 
 /**
  * Persist startup recovery only when the current Worker proves the stream is
@@ -78,18 +65,18 @@ export async function reconcileStaleStartupRow({
       return false;
     }
 
-    let update = database.from('streams').update({
+    const updated = await updateStreamFromObservedOwnership(database, {
+      row,
+      updates: {
       status: 'stopped',
       ffmpeg_pid: null,
       worker_node_id: null,
       last_heartbeat: null,
       updated_at: now,
       last_stopped_at: now,
+      },
     });
-    update = applyObservedRowFilters(update, row);
-    const { data, error } = await update.select('id').maybeSingle();
-    if (error) throw error;
-    return Boolean(data);
+    return updated;
   } catch (error) {
     logger.warn(`[Worker Boot] Could not complete local recovery for ${row.id}; preserving its stream state:`, error?.message || error);
     return false;
@@ -113,7 +100,7 @@ export async function reconcileWorkerStartup({
 
   try {
     const { data: transitional, error: transitionalError } = await database.from('streams')
-      .select('id,status,worker_node_id,last_heartbeat,updated_at,ffmpeg_pid')
+      .select('id,status,worker_node_id,fencing_generation,last_heartbeat,updated_at,ffmpeg_pid')
       .in('status', ['stopping', 'starting']);
     if (transitionalError) throw transitionalError;
 
@@ -151,7 +138,7 @@ export async function reconcileWorkerStartup({
     }
 
     const { data: liveRows, error: liveError } = await database.from('streams')
-      .select('id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
+      .select('id,status,ffmpeg_pid,worker_node_id,fencing_generation,last_heartbeat,updated_at')
       .in('status', ['live', 'active', 'reconnecting']);
     if (liveError) throw liveError;
 

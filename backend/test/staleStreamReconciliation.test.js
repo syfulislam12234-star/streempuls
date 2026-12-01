@@ -17,7 +17,10 @@ class Query {
     try {
       const rows = this.db.rows.filter((row) => this.filters.every((filter) => filter(row)));
       if (this.action === 'select') resolve({ data: rows.map((row) => ({ ...row })), error: null });
-      else {
+      else if (this.action === 'delete') {
+        this.db.rows = this.db.rows.filter((row) => !this.filters.every((filter) => filter(row)));
+        resolve({ data: rows.map((row) => ({ id: row.id })), error: null });
+      } else {
         for (const row of rows) Object.assign(row, this.payload);
         resolve({ data: rows.map((row) => ({ id: row.id })), error: null });
       }
@@ -29,6 +32,7 @@ class Query {
     if (rows[0]) Object.assign(rows[0], this.payload);
     return { data: rows[0] ? { id: rows[0].id } : null, error: null };
   }
+  select() { return this; }
 }
 
 class FakeDatabase {
@@ -51,22 +55,22 @@ test('reclaims stale rows but preserves fresh and unrelated rows', async () => {
     { id: 'other', user_id: 'other', status: 'live', worker_node_id: 'other-token', last_heartbeat: new Date(now - 60_000).toISOString() },
   ]);
 
-  assert.equal(await reconcileStaleStreamRecords(database, { userId: 'owner', now }), 1);
-  assert.equal(database.rows.find((row) => row.id === 'stale').status, 'idle');
-  assert.equal(database.rows.find((row) => row.id === 'stale').worker_node_id, null);
+  assert.equal(await reconcileStaleStreamRecords(database, { userId: 'owner', now }), 0);
+  assert.equal(database.rows.find((row) => row.id === 'stale').status, 'live');
+  assert.equal(database.rows.find((row) => row.id === 'stale').worker_node_id, 'old-token');
   assert.equal(database.rows.find((row) => row.id === 'fresh').status, 'live');
   assert.equal(database.rows.find((row) => row.id === 'other').status, 'live');
 });
 
-test('missing heartbeat is reclaimed and the selected stream can be excluded', async () => {
+test('missing heartbeat with no owner can be reclaimed and selected stream excluded', async () => {
   const database = new FakeDatabase([
     { id: 'selected', user_id: 'owner', status: 'starting', worker_node_id: null, last_heartbeat: null },
     { id: 'orphan', user_id: 'owner', status: 'queued', worker_node_id: null, last_heartbeat: null },
   ]);
 
-  assert.equal(await reconcileStaleStreamRecords(database, { userId: 'owner', exceptStreamId: 'selected' }), 1);
+  assert.equal(await reconcileStaleStreamRecords(database, { userId: 'owner', exceptStreamId: 'selected' }), 0);
   assert.equal(database.rows.find((row) => row.id === 'selected').status, 'starting');
-  assert.equal(database.rows.find((row) => row.id === 'orphan').status, 'idle');
+  assert.equal(database.rows.find((row) => row.id === 'orphan').status, 'queued');
 });
 
 test('reconcileUserStreamsForStart deletes terminal records and reclaims stale active records', async () => {
@@ -86,14 +90,16 @@ test('reconcileUserStreamsForStart deletes terminal records and reclaims stale a
     now,
   });
 
-  assert.equal(result.deleted, 2); // failed-1 and stopped-1
-  assert.equal(result.reclaimed, 1); // stale-live only (fresh-live preserved, other-user-failed is other user)
+  assert.equal(result.deleted, 0); // Fenced terminal rows are retained for verification.
+  assert.equal(result.reclaimed, 0); // an expired heartbeat does not prove a token-bearing publisher stopped
 
-  assert.equal(database.rows.find((r) => r.id === 'stale-live').status, 'idle');
-  assert.equal(database.rows.find((r) => r.id === 'stale-live').worker_node_id, null);
+  assert.equal(database.rows.find((r) => r.id === 'stale-live').status, 'live');
+  assert.equal(database.rows.find((r) => r.id === 'stale-live').worker_node_id, 'old3');
   assert.equal(database.rows.find((r) => r.id === 'fresh-live').status, 'live');
   assert.equal(database.rows.find((r) => r.id === 'fresh-live').worker_node_id, 'fresh');
   assert.equal(database.rows.find((r) => r.id === 'other-user-failed').status, 'failed');
+  assert.equal(database.rows.find((r) => r.id === 'failed-1').status, 'failed');
+  assert.equal(database.rows.find((r) => r.id === 'stopped-1').status, 'stopped');
 });
 
 test('reconcileUserStreamsForStart returns zeros for invalid input', async () => {

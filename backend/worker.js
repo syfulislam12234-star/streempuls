@@ -36,6 +36,7 @@ import { runWithStreamLease } from './streamLeaseRunner.js';
 import { reconcileWorkerStartup as reconcileWorkerStartupState } from './workerStartupReconciliation.js';
 import { sanitizeChildProcessError, sanitizeFfmpegDiagnostic } from './streamDiagnostics.js';
 import { claimStreamOwnership, updateStreamWhenOwned } from './streamOwnership.js';
+import { RELEASE_IF_OWNER_SCRIPT } from './redisLease.js';
 import { cleanupOrphanedVideoCacheFiles, acquireVideoCache, getVideoCacheStats } from './videoCache.js';
 import { stopStreamsThenClose } from './workerShutdown.js';
 import { terminateChildAndWait, terminateChildAndReleaseCache, scheduleRestartAfterExit } from './ffmpegLifecycle.js';
@@ -163,6 +164,7 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
 async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', cutoff = null) {
   const streamInstance = activeStreams.get(streamId);
   const leaseToken = streamInstance?.leaseToken;
+  const fencingGeneration = streamInstance?.fencingGeneration;
   if (streamInstance) {
     streamInstance.isIntentionalStop = true;
     if (typeof streamInstance.cancelRestart === 'function') streamInstance.cancelRestart();
@@ -179,6 +181,7 @@ async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', 
           const released = await updateStreamWhenOwned(supabase, {
             streamId,
             token: leaseToken,
+            generation: fencingGeneration,
             updates: {
               status: 'stopped', ffmpeg_pid: null, last_error: null,
               updated_at: now, last_stopped_at: now,
@@ -188,25 +191,12 @@ async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', 
           if (!released) console.warn(`[Stop Reconciliation] Ownership changed while finalizing ${streamId}; preserving the current owner.`);
           return;
         }
-        let update = supabase.from('streams').update({
-          status: 'stopped', ffmpeg_pid: null, worker_node_id: null,
-          last_heartbeat: null, updated_at: now, last_stopped_at: now,
-        }).eq('id', streamId).eq('status', 'stopping');
-        if (cutoff) update = update.lt('updated_at', cutoff);
-        const { error } = await update;
-        if (error) throw error;
+        // Without a local owner token and generation, STOP/watchdog is only a
+        // request: it is not authority to release another runtime's claim.
+        console.warn(`[Stop Reconciliation] No local fenced owner for ${streamId}; preserving the database claim.`);
         return;
       }
-      const now = new Date().toISOString();
-      const { error } = await supabase.from('streams').update({
-        status: 'stopped',
-        ffmpeg_pid: null,
-        worker_node_id: null,
-        last_heartbeat: null,
-        updated_at: now,
-        last_stopped_at: now,
-      }).eq('id', streamId).eq('status', 'stopping').lt('updated_at', cutoff || new Date(Date.now() - STOP_STALE_AFTER_MS).toISOString());
-      if (error) throw error;
+      console.warn(`[Stop Reconciliation] No local fenced owner for ${streamId}; preserving the database claim.`);
     } catch (error) {
       console.error(`[Stop Reconciliation] Could not persist stopped state for ${streamId}:`, error?.message || error);
     }
@@ -366,12 +356,9 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (isR2ObjectNotFound(err)) {
           await recordMissingR2Source({
             streamId,
-            persist: (id, updates, release) => updateStreamWhenOwned(supabase, {
-              streamId: id,
-              token: lease?.token,
-              updates,
-              release,
-            }),
+            // Ownership has not yet been claimed in Postgres at this point.
+            // Fail closed rather than writing the stream row with only a Redis token.
+            persist: async () => false,
             publish: async (payload) => {
               try {
                 await redisClient.publish(`stream:telemetry:${streamId}`, JSON.stringify(payload));
@@ -407,6 +394,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
   if (!claimed) {
     throw new Error('The stream is owned by another runtime or has a current heartbeat.');
   }
+  const fencingGeneration = claimed.generation;
 
   return new Promise((resolve, reject) => {
     let reconnectAttempts = 0;
@@ -445,6 +433,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     const updateOwnedStream = (updates, release = false) => updateStreamWhenOwned(supabase, {
       streamId,
       token: ownershipToken,
+      generation: fencingGeneration,
       updates,
       release,
     });
@@ -599,6 +588,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     // Record the Redis lease token so shutdown/cleanup can release the lock
     // only if this process still owns it (fenced delete, no lock theft).
     streamController.leaseToken = lease?.token || null;
+    streamController.fencingGeneration = fencingGeneration;
 
     // Spawns FFmpeg with Zero-Lag and Low-Latency configuration
     async function startFfmpegProcess() {
@@ -693,6 +683,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             await publishTelemetry({
               streamId,
               status: 'failed',
+              generation: fencingGeneration,
               health_status: 'error',
               last_error: missingMessage,
               timestamp: new Date().toISOString(),
@@ -1169,9 +1160,9 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (isR2ObjectNotFound(error)) {
           await recordMissingR2Source({
             streamId,
-            persist: (id, updates, release) => updateStreamWhenOwned(supabase, {
-              streamId: id, token: ownershipToken, updates, release,
-            }),
+            // This branch can run before the DB ownership claim. It must not
+            // persist using only the Redis lease token.
+            persist: async () => false,
             publish: (payload) => publishTelemetry(payload),
           });
         } else {
@@ -1590,32 +1581,24 @@ async function releaseStreamLockAndReset(streamId, status = 'idle', errorMsg = n
     const leaseKey = `streempulse:active-stream:${streamId}`;
     const streamInstance = activeStreams.get(streamId);
     const token = streamInstance?.leaseToken || null;
+    const generation = streamInstance?.fencingGeneration;
     try {
       if (token) {
-        const current = await redisClient.get(leaseKey);
-        if (current === token) {
-          await redisClient.del(leaseKey);
-        }
-      } else {
-        // No token tracked (e.g. called before lease acquisition): fall back
-        // to unfenced delete only when this process is exiting.
-        await redisClient.del(leaseKey);
+        await redisClient.eval(RELEASE_IF_OWNER_SCRIPT, 1, leaseKey, token);
       }
     } catch {}
     // Clear Supabase heartbeat and ownership for the stream (fenced: only this
     // process's own token can clear the claim, preventing lock theft).
     try {
       const fenceToken = streamInstance?.leaseToken || null;
-      let ownershipQuery = supabase
-        .from('streams')
-        .update({ status, ffmpeg_pid: null, worker_node_id: null, last_heartbeat: null, updated_at: new Date().toISOString() })
-        .eq('id', streamId);
-      if (fenceToken) {
-        ownershipQuery = ownershipQuery.eq('worker_node_id', fenceToken);
-      } else {
-        ownershipQuery = ownershipQuery.is('worker_node_id', null);
-      }
-      await ownershipQuery;
+      if (!fenceToken || !Number.isSafeInteger(generation)) return;
+      await updateStreamWhenOwned(supabase, {
+        streamId,
+        token: fenceToken,
+        generation,
+        updates: { status, ffmpeg_pid: null, updated_at: new Date().toISOString(), last_heartbeat: null },
+        release: true,
+      });
     } catch {}
     // Publish telemetry event for dashboard
     try {
