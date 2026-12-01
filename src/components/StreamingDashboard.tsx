@@ -8,7 +8,6 @@ import {
   Pencil,
   Trash2,
   Eye,
-  Clock,
   Sparkles,
   Radio,
   RefreshCw,
@@ -17,7 +16,6 @@ import {
   Video,
   ShieldCheck,
   Zap,
-  Activity,
   Wifi,
   Bell,
   Users,
@@ -28,7 +26,6 @@ import {
 } from 'lucide-react';
 import { CreateLiveStreamModal } from './CreateLiveStreamModal';
 import { VideoPreviewModal } from './VideoPreviewModal';
-import { StreamTelemetryModal } from './StreamTelemetryModal';
 import { apiClient, getSubscriptionTier, hasActiveSubscription, SUBSCRIPTION_TIER_LIMITS, StreamRecord, UserProfile } from '../services/apiClient';
 
 // Fallback curated video thumbnails for friendly preview display
@@ -46,14 +43,6 @@ function getFriendlyThumbnail(videoUrl: string): string | null {
     }
   }
   return null;
-}
-
-function formatElapsedLiveTime(seconds: number): string {
-  if (!seconds || seconds <= 0) return '00:00:00';
-  const hrs = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 }
 
 interface StreamingDashboardProps {
@@ -88,7 +77,6 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   const [editingStream, setEditingStream] = useState<StreamRecord | null>(null);
   const [previewingStream, setPreviewingStream] = useState<{ title: string; videoUrl: string } | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const [selectedTelemetryStream, setSelectedTelemetryStream] = useState<StreamRecord | null>(null);
 
   const isPollingRef = useRef(false);
   const stoppingSinceRef = useRef(new Map<string, number>());
@@ -515,22 +503,18 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                   className={`rounded-2xl border border-slate-700 transition-colors flex flex-col justify-between overflow-hidden ${isLive ? 'bg-slate-900' : 'bg-slate-900/70'}`}
                 >
                   {/* Card Media Preview Header */}
-                  <div className="relative h-44 w-full bg-slate-950 overflow-hidden group">
+                  <div className={`relative w-full bg-slate-950 overflow-hidden group ${stream.orientation === 'vertical' ? 'aspect-[9/16]' : 'aspect-video'}`}>
                     {friendlyThumb && friendlyThumb.trim() ? (
                       <img
                         src={friendlyThumb.trim()}
                         alt={stream.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        className="w-full h-full object-cover"
                       />
                     ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-950 to-slate-900 text-slate-600">
+                      <div className="w-full h-full flex items-center justify-center bg-slate-950 text-slate-600">
                         <Video className="w-12 h-12 stroke-[1.5] text-slate-500" />
-                        <span className="text-xs text-slate-400 mt-1 font-medium">Video Ready</span>
                       </div>
                     )}
-
-                    {/* Gradient Overlay */}
-                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/30 to-black/40" />
 
                     {/* Top Badges */}
                     <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
@@ -552,41 +536,6 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                       </div>
                     </div>
 
-                    {/* Preview Button Overlay */}
-                    <button
-                      onClick={() =>
-                        setPreviewingStream({
-                          title: stream.title,
-                          videoUrl: stream.video_url,
-                        })
-                      }
-                      className="absolute inset-0 m-auto w-12 h-12 rounded-full bg-black/60 hover:bg-red-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-300 ease-in-out cursor-pointer shadow-xl hover:shadow-red-500/40 transform scale-90 group-hover:scale-100 hover:scale-110 active:scale-95"
-                      title="Preview Video Clip"
-                    >
-                      <Play className="w-5 h-5 fill-current ml-0.5" />
-                    </button>
-
-                    {/* Elapsed Live Time Overlay at Bottom of Thumbnail */}
-                    <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-xs font-medium">
-                      <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-md text-slate-200">
-                        <Clock className="w-3.5 h-3.5 text-slate-400" />
-                        {isLive && <span>Live for {formatElapsedLiveTime(stream.uptime_seconds)}</span>}
-                      </div>
-
-                      {/* Subtle Preview Button on mobile */}
-                      <button
-                        onClick={() =>
-                          setPreviewingStream({
-                            title: stream.title,
-                            videoUrl: stream.video_url,
-                          })
-                        }
-                        className="sm:hidden px-2 py-1 rounded-lg bg-black/70 hover:bg-slate-800 text-slate-200 text-xs flex items-center space-x-1 transition-all duration-300 ease-in-out hover:scale-105 active:scale-95 cursor-pointer"
-                      >
-                        <Eye className="w-3 h-3" />
-                        <span>Preview</span>
-                      </button>
-                    </div>
                   </div>
 
                   {/* Card Content Body */}
@@ -595,52 +544,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                       <h3 className="text-base font-bold text-white line-clamp-1 tracking-tight" title={stream.title}>
                         {stream.title}
                       </h3>
-                      {stream.description ? (
-                        <p className="text-xs text-slate-300 line-clamp-2 leading-relaxed" title={stream.description}>
-                          {stream.description}
-                        </p>
-                      ) : null}
-                      {stream.status === 'failed' && stream.last_error ? (
-                        <div role="alert" className="mt-3 flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-950/30 p-3 text-xs text-rose-200">
-                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                          <span>{stream.last_error}</span>
-                        </div>
-                      ) : null}
                     </div>
-
-                    {/* Real-Time Live Telemetry Bar */}
-                    {isLive && (
-                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-700 space-y-2">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="flex items-center space-x-1 text-emerald-400 font-semibold">
-                            <Activity className="w-3.5 h-3.5" />
-                            <span>Live metrics</span>
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-3 gap-1 text-[11px] font-mono text-slate-300">
-                          <div>
-                            <span className="text-[10px] text-slate-400 block font-sans">Bitrate</span>
-                            <span className="font-bold">{stream.current_bitrate_kbps ? `${stream.current_bitrate_kbps}k` : '—'}</span>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-slate-400 block font-sans">FPS</span>
-                            <span className="font-bold">{stream.fps ? stream.fps : '—'}</span>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-slate-400 block font-sans">Dropped</span>
-                            <span className="text-emerald-400 font-bold">{stream.dropped_frames ?? '—'}</span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTelemetryStream(stream)}
-                          className="w-full py-1.5 px-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-center space-x-1.5 cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-sm"
-                        >
-                          <Activity className="w-3.5 h-3.5 text-red-400" />
-                          <span>View Live Bitrate &amp; CPU Telemetry</span>
-                        </button>
-                      </div>
-                    )}
 
                     {/* Buttons Section (Large, Friendly, Touch-First) */}
                     <div className="space-y-2 pt-2 border-t border-slate-800/80">
@@ -795,15 +699,6 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
         />
       )}
 
-      {/* ==================================================================== */}
-      {/* Real-Time Stream Health Telemetry Modal */}
-      {/* ==================================================================== */}
-      {selectedTelemetryStream && (
-        <StreamTelemetryModal
-          stream={selectedTelemetryStream}
-          onClose={() => setSelectedTelemetryStream(null)}
-        />
-      )}
     </div>
   );
 };
