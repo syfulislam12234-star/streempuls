@@ -39,8 +39,17 @@ interface StreamingDashboardProps {
 }
 
 const LiveElapsedTimer: React.FC<{ startedAt: string | null }> = ({ startedAt }) => {
-  const startTime = startedAt ? Date.parse(startedAt) : Number.NaN;
-  const validStartTime = Number.isFinite(startTime) ? startTime : null;
+  const startTime = (() => {
+    if (typeof startedAt !== 'string' || !startedAt.trim()) return null;
+    const timestamp = startedAt.trim();
+    // API timestamps are ISO strings. Treat timezone-less ISO values as UTC,
+    // rather than letting the browser interpret them in the viewer's locale.
+    const normalizedTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(timestamp)
+      ? `${timestamp}Z`
+      : timestamp;
+    const parsed = Date.parse(normalizedTimestamp);
+    return Number.isFinite(parsed) ? parsed : null;
+  })();
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -48,7 +57,9 @@ const LiveElapsedTimer: React.FC<{ startedAt: string | null }> = ({ startedAt })
     return () => window.clearInterval(intervalId);
   }, []);
 
-  const elapsedSeconds = validStartTime === null ? 0 : Math.max(0, Math.floor((now - validStartTime) / 1000));
+  const elapsedSeconds = startTime === null || startTime > now
+    ? 0
+    : Math.floor((now - startTime) / 1000);
   const hours = Math.floor(elapsedSeconds / 3600);
   const minutes = Math.floor((elapsedSeconds % 3600) / 60);
   const seconds = elapsedSeconds % 60;
