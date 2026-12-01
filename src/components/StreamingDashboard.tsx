@@ -38,6 +38,27 @@ interface StreamingDashboardProps {
   onOpenNotificationsModal?: () => void;
 }
 
+const LiveElapsedTimer: React.FC<{ startedAt: string | null }> = ({ startedAt }) => {
+  const startTime = startedAt ? Date.parse(startedAt) : Number.NaN;
+  const validStartTime = Number.isFinite(startTime) ? startTime : null;
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  const elapsedSeconds = validStartTime === null ? 0 : Math.max(0, Math.floor((now - validStartTime) / 1000));
+  const hours = Math.floor(elapsedSeconds / 3600);
+  const minutes = Math.floor((elapsedSeconds % 3600) / 60);
+  const seconds = elapsedSeconds % 60;
+  const duration = hours > 0
+    ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+    : `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+
+  return <span className="inline-flex items-center rounded-md bg-slate-950/80 px-2 py-1 font-mono text-xs font-semibold tabular-nums text-white">{duration}</span>;
+};
+
 interface BroadcastCardMediaProps {
   title: string;
   thumbnailUrl: string | null;
@@ -614,13 +635,31 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                   className={`rounded-2xl border border-slate-700 transition-colors flex flex-col justify-between overflow-hidden ${isLive ? 'bg-slate-900' : 'bg-slate-900/70'}`}
                 >
                   {/* Card Media Preview Header */}
-                  <div className="relative">
+                    <div className="relative">
                     <BroadcastCardMedia
                       title={stream.title}
                       thumbnailUrl={thumbnailUrl}
                       videoUrl={videoUrl}
                       orientation={stream.orientation}
                     />
+
+                      {isLive && (
+                        <div className="absolute bottom-3 left-3 z-10">
+                          <LiveElapsedTimer
+                            startedAt={(() => {
+                              const timestamps = stream as StreamRecord & {
+                                last_started_at?: string | null;
+                                started_at?: string | null;
+                                startedAt?: string | null;
+                                live_at?: string | null;
+                                liveSince?: string | null;
+                              };
+                              return timestamps.last_started_at || timestamps.started_at || timestamps.startedAt
+                                || timestamps.live_at || timestamps.liveSince || null;
+                            })()}
+                          />
+                        </div>
+                      )}
 
                     {/* Status badge anchored to the outer preview, including vertical previews. */}
                     <div className="absolute top-3 left-3 z-10">
