@@ -658,15 +658,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                         <div className="absolute bottom-3 left-3 z-10">
                           <LiveElapsedTimer
                             startedAt={(() => {
-                              const timestamps = stream as StreamRecord & {
-                                last_started_at?: string | null;
-                                started_at?: string | null;
-                                startedAt?: string | null;
-                                live_at?: string | null;
-                                liveSince?: string | null;
-                              };
-                              return timestamps.last_started_at || timestamps.started_at || timestamps.startedAt
-                                || timestamps.live_at || timestamps.liveSince || null;
+                              const timestamps = stream as StreamRecord & { last_started_at?: string | null };
+                              return timestamps.last_started_at || null;
                             })()}
                           />
                         </div>
