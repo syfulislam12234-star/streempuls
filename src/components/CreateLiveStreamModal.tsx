@@ -537,7 +537,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                     <span>{CURATED_LIBRARY.length + userUploads.length} clips available</span>
                   </div>
 
-                  <div className="grid max-h-[280px] grid-cols-[repeat(auto-fit,minmax(min(100%,280px),296px))] justify-center gap-3 overflow-y-auto pr-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[280px] overflow-y-auto pr-1">
                     {userUploads.map((item) => {
                       const src = item.previewUrl || item.url;
                       return <VideoMetadataProbe key={`metadata-${src}`} src={src} onOrientation={rememberVideoOrientation} />;
@@ -631,18 +631,12 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                               : 'bg-slate-950 border-slate-800 hover:border-slate-700'
                           }`}
                         >
-                          <div
-                            className="mx-auto mb-2.5 flex h-[166px] w-full max-w-[296px] items-center justify-center overflow-hidden rounded-xl border border-slate-800 bg-slate-900"
-                          >
-                            <video
-                              src={metadataSrc}
-                              muted
-                              preload="none"
-                              aria-label={`Preview of ${item.fileName || 'uploaded video'}`}
-                              className={orientation === 'portrait'
-                                ? 'h-full w-auto max-w-full object-contain'
-                                : 'h-full w-full object-contain'}
-                            />
+                          <div className={`mx-auto rounded-xl overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center mb-2.5 ${orientation === 'landscape' ? 'w-full max-w-[320px] aspect-video' : orientation === 'portrait' ? 'w-full max-w-[150px] aspect-[9/16]' : 'w-full h-24'}`}>
+                            {orientation ? (
+                              <video src={metadataSrc} muted preload="none" className="w-full h-full object-contain" />
+                            ) : (
+                              <Video className="w-8 h-8 text-emerald-400" />
+                            )}
                           </div>
                           <div>
                             <h5 className="text-xs font-bold text-white line-clamp-1">{item.fileName}</h5>
