@@ -48,8 +48,34 @@ interface BroadcastCardMediaProps {
 const BroadcastCardMedia: React.FC<BroadcastCardMediaProps> = ({ title, thumbnailUrl, videoUrl, orientation }) => {
   const [thumbnailFailed, setThumbnailFailed] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
+  const [signedPreviewUrl, setSignedPreviewUrl] = useState<string | null>(null);
+  const [requestingSignedPreview, setRequestingSignedPreview] = useState(false);
   const showVideo = !thumbnailUrl || thumbnailFailed;
   const isVertical = orientation === 'vertical';
+  const resolvedVideoUrl = signedPreviewUrl || videoUrl;
+  const hintedVideoUrl = resolvedVideoUrl && !resolvedVideoUrl.includes('#') ? `${resolvedVideoUrl}#t=0.1` : resolvedVideoUrl;
+
+  useEffect(() => {
+    setThumbnailFailed(false);
+    setVideoFailed(false);
+    setSignedPreviewUrl(null);
+    setRequestingSignedPreview(false);
+  }, [thumbnailUrl, videoUrl]);
+
+  const handleVideoError = () => {
+    if (signedPreviewUrl || requestingSignedPreview) {
+      setVideoFailed(true);
+      return;
+    }
+    setRequestingSignedPreview(true);
+    apiClient.getR2PreviewUrl(videoUrl)
+      .then((previewUrl) => {
+        if (previewUrl) setSignedPreviewUrl(previewUrl);
+        else setVideoFailed(true);
+      })
+      .catch(() => setVideoFailed(true))
+      .finally(() => setRequestingSignedPreview(false));
+  };
 
   const fallback = (
     <div className="absolute inset-0 flex items-center justify-center bg-slate-950 text-slate-600">
@@ -67,18 +93,26 @@ const BroadcastCardMedia: React.FC<BroadcastCardMediaProps> = ({ title, thumbnai
           onError={() => setThumbnailFailed(true)}
         />
       )}
-      {showVideo && !videoFailed && videoUrl && (
+      {showVideo && !videoFailed && resolvedVideoUrl && (
         <video
-          src={videoUrl}
+          src={hintedVideoUrl}
           preload="metadata"
           muted
           playsInline
           aria-label={`Preview of ${title}`}
           className="absolute inset-0 h-full w-full object-cover"
-          onError={() => setVideoFailed(true)}
+          onLoadedMetadata={(event) => {
+            const video = event.currentTarget;
+            if (Number.isFinite(video.duration) && video.duration <= 0.1) {
+              setVideoFailed(true);
+              return;
+            }
+            video.currentTime = 0.1;
+          }}
+          onError={handleVideoError}
         />
       )}
-      {(videoFailed || !videoUrl && (!thumbnailUrl || thumbnailFailed)) && fallback}
+      {(videoFailed || !resolvedVideoUrl && (!thumbnailUrl || thumbnailFailed)) && fallback}
     </>
   );
 
@@ -527,14 +561,46 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
               const streamMedia = stream as StreamRecord & {
                 thumbnail?: string | null;
                 thumbnailUrl?: string | null;
+                thumbnail_url?: string | null;
                 poster?: string | null;
                 videoUrl?: string | null;
                 streamUrl?: string | null;
+                video?: string | Record<string, unknown> | null;
+                source_url?: string | null;
+                publicUrl?: string | null;
+                public_url?: string | null;
+                url?: string | null;
+                key?: string | null;
+                objectKey?: string | null;
+                object_key?: string | null;
+                normalized_object_key?: string | null;
+                asset?: Record<string, unknown> | null;
+                media?: Record<string, unknown> | null;
               };
-              const thumbnailUrl = [streamMedia.thumbnail_url, streamMedia.thumbnailUrl, streamMedia.thumbnail, streamMedia.poster]
-                .find((url): url is string => typeof url === 'string' && Boolean(url.trim()))?.trim() || null;
-              const videoUrl = [streamMedia.video_url, streamMedia.videoUrl, streamMedia.streamUrl]
-                .find((url): url is string => typeof url === 'string' && Boolean(url.trim()))?.trim() || '';
+              const streamVideo = typeof streamMedia.video === 'string' ? null : streamMedia.video;
+              const nestedAssets: Array<Record<string, unknown>> = [streamMedia.asset, streamMedia.media, streamVideo]
+                .filter((asset): asset is Record<string, unknown> => asset !== null && asset !== undefined);
+              const getField = (source: Record<string, unknown> | undefined, ...keys: string[]) => keys.map((key) => source?.[key]);
+              const getFirstMediaUrl = (values: unknown[]) => values.find(
+                (value): value is string => typeof value === 'string' && Boolean(value.trim()),
+              )?.trim() || null;
+              const thumbnailUrl = getFirstMediaUrl([
+                streamMedia.thumbnail_url, streamMedia.thumbnailUrl, streamMedia.thumbnail, streamMedia.poster,
+                ...nestedAssets.flatMap((asset) => getField(asset, 'thumbnail_url', 'thumbnailUrl', 'thumbnail', 'poster')),
+              ]);
+              const videoReference = getFirstMediaUrl([
+                streamMedia.video_url, streamMedia.videoUrl, streamMedia.streamUrl,
+                ...getField(streamVideo || undefined, 'url', 'src', 'publicUrl', 'public_url', 'video_url', 'videoUrl'),
+                ...nestedAssets.flatMap((asset) => getField(asset, 'video_url', 'videoUrl', 'source_url', 'url', 'publicUrl', 'public_url')),
+                streamMedia.publicUrl, streamMedia.public_url, streamMedia.url,
+              ]);
+              const videoKey = getFirstMediaUrl([
+                streamMedia.normalized_object_key, streamMedia.objectKey, streamMedia.object_key, streamMedia.key,
+                ...nestedAssets.flatMap((asset) => getField(asset, 'normalized_object_key', 'objectKey', 'object_key', 'key')),
+              ]);
+              const videoUrl = videoReference || (videoKey && /^(?:https?:)?\/\//i.test(videoKey)
+                ? videoKey
+                : videoKey ? `/uploads/${videoKey.replace(/^\/+/, '')}` : '');
               const isActionLoading = actionLoadingId === stream.id;
               const stoppingAt = stoppingSinceRef.current.get(stream.id);
               const canForceStop = stream.status === 'stopping'
