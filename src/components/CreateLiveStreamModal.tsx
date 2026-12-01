@@ -44,10 +44,10 @@ interface UploadedClipPreviewProps {
   title: string;
   thumbnailUrl: string | null;
   videoUrl: string;
-  fallbackVideoUrl: string;
+  previewReference: string;
 }
 
-const UploadedClipPreview: React.FC<UploadedClipPreviewProps> = ({ title, thumbnailUrl, videoUrl, fallbackVideoUrl }) => {
+const UploadedClipPreview: React.FC<UploadedClipPreviewProps> = ({ title, thumbnailUrl, videoUrl, previewReference }) => {
   const [thumbnailFailed, setThumbnailFailed] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
   const [authorizedPreviewUrl, setAuthorizedPreviewUrl] = useState<string | null>(null);
@@ -62,17 +62,17 @@ const UploadedClipPreview: React.FC<UploadedClipPreviewProps> = ({ title, thumbn
     setVideoFailed(false);
     setAuthorizedPreviewUrl(null);
     setRequestingAuthorizedPreview(false);
-  }, [thumbnailUrl, videoUrl, fallbackVideoUrl]);
+  }, [thumbnailUrl, videoUrl, previewReference]);
 
   const handleVideoError = () => {
-    if (authorizedPreviewUrl || requestingAuthorizedPreview || !fallbackVideoUrl) {
+    if (authorizedPreviewUrl || requestingAuthorizedPreview || !previewReference) {
       setVideoFailed(true);
       return;
     }
     setRequestingAuthorizedPreview(true);
-    apiClient.getR2PreviewUrl(fallbackVideoUrl)
+    apiClient.getR2PreviewUrl(previewReference)
       .then((previewUrl) => {
-        if (previewUrl && previewUrl !== videoUrl) setAuthorizedPreviewUrl(previewUrl);
+        if (previewUrl && previewUrl !== currentVideoUrl) setAuthorizedPreviewUrl(previewUrl);
         else setVideoFailed(true);
       })
       .catch(() => setVideoFailed(true))
@@ -97,6 +97,10 @@ const UploadedClipPreview: React.FC<UploadedClipPreviewProps> = ({ title, thumbn
           playsInline
           aria-label={`Preview of ${title}`}
           className="absolute inset-0 h-full w-full object-contain"
+          onLoadedMetadata={(event) => {
+            const video = event.currentTarget;
+            if (Number.isFinite(video.duration) && video.duration > 0.1) video.currentTime = 0.1;
+          }}
           onError={handleVideoError}
         />
       )}
@@ -562,9 +566,16 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                     {userUploads.map((item) => {
                       const isSelected = selectedVideoUrl === item.url;
                       const metadataSrc = item.previewUrl || item.url;
-                      const thumbnailSrc = [item.thumbnailUrl, item.thumbnail_url, item.thumbnail, item.poster]
-                        .find((value: unknown): value is string => typeof value === 'string' && Boolean(value.trim()))?.trim() || null;
-                      const directVideoSrc = item.url || item.videoUrl || item.video_url || metadataSrc;
+                      const mediaItem = item as Record<string, any>;
+                      const nestedMedia = [mediaItem.asset, mediaItem.media, mediaItem.video]
+                        .filter((value): value is Record<string, any> => Boolean(value) && typeof value === 'object');
+                      const getMediaField = (...keys: string[]) => [
+                        ...keys.map((key) => mediaItem[key]),
+                        ...nestedMedia.flatMap((asset) => keys.map((key) => asset[key])),
+                      ].find((value): value is string => typeof value === 'string' && Boolean(value.trim()))?.trim() || null;
+                      const thumbnailSrc = getMediaField('thumbnail_url', 'thumbnailUrl', 'thumbnail', 'poster', 'image_url', 'imageUrl');
+                      const directVideoSrc = getMediaField('previewUrl', 'preview_url', 'video_url', 'videoUrl', 'source_url', 'src', 'url', 'publicUrl', 'public_url') || metadataSrc;
+                      const previewReference = getMediaField('key', 'objectKey', 'object_key', 'normalized_object_key', 'video_url', 'videoUrl', 'url') || directVideoSrc;
                       const orientation = videoOrientations[metadataSrc];
                       return (
                         <div
@@ -591,7 +602,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                               title={item.fileName || 'uploaded video'}
                               thumbnailUrl={thumbnailSrc}
                               videoUrl={directVideoSrc}
-                              fallbackVideoUrl={item.previewUrl && item.previewUrl !== directVideoSrc ? item.previewUrl : ''}
+                              previewReference={previewReference}
                             />
                           </div>
                           <div>
