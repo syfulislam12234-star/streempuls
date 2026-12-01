@@ -622,11 +622,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                       orientation={stream.orientation}
                     />
 
-                    <div className={`absolute inset-x-0 top-0 pointer-events-none ${stream.orientation === 'vertical' ? 'flex justify-center' : ''}`}>
-                      <div className={`pointer-events-auto flex items-center ${stream.orientation === 'vertical' ? 'w-[118px]' : 'w-full'} px-3 pt-3`}>
-                    {/* Top Badges */}
-                      {/* Platform & Orientation & Category Label */}
-                      {/* Simple Status Badge */}
+                    {/* Status badge anchored to the outer preview, including vertical previews. */}
+                    <div className="absolute top-3 left-3 z-10">
                       <div
                         className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-md text-xs font-semibold uppercase tracking-wide border ${
                           isLive
@@ -640,7 +637,6 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                           }`}
                         />
                         <span>{isLive ? 'LIVE' : isTransitioning ? stream.status.toUpperCase() : 'STOPPED'}</span>
-                      </div>
                       </div>
                     </div>
                   </div>
