@@ -1,6 +1,7 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
 import { UploadCloud, CheckCircle2, Film, RefreshCw, X, ArrowRight, Database, AlertCircle } from 'lucide-react';
 import { apiClient } from '../services/apiClient';
+import { VideoMetadataProbe, VideoOrientation } from './VideoMetadataProbe';
 
 export interface StorageUploadedAsset {
   url: string;
@@ -88,9 +89,14 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
   const [isLoadingAssets, setIsLoadingAssets] = useState(false);
   const [activeStorageName, setActiveStorageName] = useState<string>('Supabase Storage');
   const [activeBucket, setActiveBucket] = useState<string>('stream-assets');
+  const [videoOrientations, setVideoOrientations] = useState<Record<string, VideoOrientation | null>>({});
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadControllerRef = useRef<AbortController | null>(null);
+
+  const rememberVideoOrientation = useCallback((src: string, orientation: VideoOrientation | null) => {
+    setVideoOrientations((current) => current[src] === undefined ? { ...current, [src]: orientation } : current);
+  }, []);
 
   // Load real media assets and active storage adapter status from backend API
   const loadAssets = async () => {
@@ -382,18 +388,21 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
                 </div>
 
                 {/* HTML5 Video Asset Player Preview */}
-                <div className="rounded-xl overflow-hidden border border-slate-800 bg-black aspect-video relative group flex items-center justify-center">
-                  {uploadedAsset?.previewUrl && uploadedAsset.previewUrl.trim() ? (
+                <div className={`mx-auto w-full rounded-xl overflow-hidden border border-slate-800 bg-black relative group flex items-center justify-center ${videoOrientations[uploadedAsset.previewUrl] === 'portrait' ? 'max-w-[180px] aspect-[9/16]' : videoOrientations[uploadedAsset.previewUrl] === 'landscape' ? 'max-w-[480px] aspect-video' : 'max-w-[180px] aspect-[9/16]'}`}>
+                  {uploadedAsset?.previewUrl && uploadedAsset.previewUrl.trim() && videoOrientations[uploadedAsset.previewUrl] ? (
                     <video
                       src={uploadedAsset.previewUrl.trim()}
                       controls
                       loop
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain"
                     />
                   ) : (
                     <div className="text-slate-500 text-xs">Preview unavailable</div>
                   )}
                 </div>
+                {uploadedAsset?.previewUrl && (
+                  <VideoMetadataProbe src={uploadedAsset.previewUrl} onOrientation={rememberVideoOrientation} />
+                )}
 
                 {/* Metadata Pill Grid */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
@@ -472,15 +481,20 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
             </div>
 
             <div className="space-y-3">
-              {(serverAssets.length > 0 ? serverAssets : SUPABASE_STORAGE_VAULT).map((item, idx) => (
+              {(serverAssets.length > 0 ? serverAssets : SUPABASE_STORAGE_VAULT).map((item) => (
+                <VideoMetadataProbe key={`metadata-${item.previewUrl}`} src={item.previewUrl} onOrientation={rememberVideoOrientation} />
+              ))}
+                {(serverAssets.length > 0 ? serverAssets : SUPABASE_STORAGE_VAULT).map((item, idx) => (
                 <div
                   key={idx}
                   className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-slate-700 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  <div className="flex items-start space-x-3">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-600/10 flex items-center justify-center text-emerald-500 border border-emerald-800/30 shrink-0 mt-0.5">
-                      <Film className="w-5 h-5" />
-                    </div>
+                    <div className="flex items-start space-x-3">
+                    <div className={`shrink-0 rounded-lg overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center ${videoOrientations[item.previewUrl] === 'portrait' ? 'w-20 aspect-[9/16]' : videoOrientations[item.previewUrl] === 'landscape' ? 'w-28 aspect-video' : 'w-10 h-10'}`}>
+                      {videoOrientations[item.previewUrl] ? (
+                        <video src={item.previewUrl} muted preload="none" className="w-full h-full object-contain" />
+                      ) : <Film className="w-5 h-5 text-emerald-500" />}
+                      </div>
                     <div>
                       <h4 className="text-xs font-semibold text-white">{item.titleSuggestion}</h4>
                       <p className="text-[11px] font-mono text-slate-400 mt-0.5">{item.fileName}</p>
