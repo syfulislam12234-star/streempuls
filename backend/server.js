@@ -2473,7 +2473,7 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
           throw error;
         }
       },
-      markStarting: (stream) => {
+      markStarting: async (stream) => {
         const streams = readStreams();
         const index = streams.findIndex((item) => item.id === stream.id);
         if (index === -1) throw new Error('Stream not found');
@@ -2485,6 +2485,13 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
           last_started_at: startedAt,
         };
         writeStreams(streams);
+        stream.last_started_at = startedAt;
+        if (SUPABASE_ADMIN_CONFIGURED) {
+          const { error } = await supabase.from('streams').update({
+            last_started_at: startedAt,
+          }).eq('id', stream.id).eq('user_id', stream.user_id);
+          if (error) throw error;
+        }
       },
     });
 
@@ -2918,6 +2925,9 @@ async function attachStreamStatusBridge() {
               ? 'warning'
               : current.health_status || 'unknown',
         };
+        if (nextStatus === 'live' && current.status !== 'live') {
+          next.last_started_at = new Date().toISOString();
+        }
         for (const field of [
           'speed', 'output_time_seconds', 'playback_delay_seconds', 'video_mode', 'transcode_reason',
           'cache_status', 'cache_fallback_reason', 'cache_progress_pct', 'cache_bytes_downloaded', 'cache_total_bytes',
