@@ -57,13 +57,6 @@ const UploadedClipPreview: React.FC<UploadedClipPreviewProps> = ({ title, thumbn
     ? `${currentVideoUrl}#t=0.1`
     : currentVideoUrl;
 
-  useEffect(() => {
-    setThumbnailFailed(false);
-    setVideoFailed(false);
-    setAuthorizedPreviewUrl(null);
-    setRequestingAuthorizedPreview(false);
-  }, [thumbnailUrl, videoUrl, previewReference]);
-
   const handleVideoError = () => {
     if (authorizedPreviewUrl || requestingAuthorizedPreview || !previewReference) {
       setVideoFailed(true);
@@ -574,7 +567,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                         ...nestedMedia.flatMap((asset) => keys.map((key) => asset[key])),
                       ].find((value): value is string => typeof value === 'string' && Boolean(value.trim()))?.trim() || null;
                       const thumbnailSrc = getMediaField('thumbnail_url', 'thumbnailUrl', 'thumbnail', 'poster', 'image_url', 'imageUrl');
-                      const directVideoSrc = getMediaField('previewUrl', 'preview_url', 'video_url', 'videoUrl', 'source_url', 'src', 'url', 'publicUrl', 'public_url') || metadataSrc;
+                      const directVideoSrc = getMediaField('video_url', 'videoUrl', 'source_url', 'src', 'url', 'publicUrl', 'public_url', 'previewUrl', 'preview_url') || metadataSrc;
                       const previewReference = getMediaField('key', 'objectKey', 'object_key', 'normalized_object_key', 'video_url', 'videoUrl', 'url') || directVideoSrc;
                       const orientation = videoOrientations[metadataSrc];
                       return (
