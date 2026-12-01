@@ -486,21 +486,33 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                   className={`rounded-2xl border border-slate-700 transition-colors flex flex-col justify-between overflow-hidden ${isLive ? 'bg-slate-900' : 'bg-slate-900/70'}`}
                 >
                   {/* Card Media Preview Header */}
-                  <div className={`relative w-full bg-slate-950 overflow-hidden group ${stream.orientation === 'vertical' ? 'aspect-[9/16]' : 'aspect-video'}`}>
-                    {friendlyThumb && friendlyThumb.trim() ? (
-                      <img
-                        src={friendlyThumb.trim()}
-                        alt={stream.title}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center bg-slate-950 text-slate-600">
-                        <Video className="w-12 h-12 stroke-[1.5] text-slate-500" />
+                  {stream.orientation === 'vertical' ? (
+                    <div className="relative flex h-[210px] w-full items-center justify-center overflow-hidden bg-slate-950 group">
+                      <div className="relative h-full aspect-[9/16] overflow-hidden">
+                        {friendlyThumb && friendlyThumb.trim() ? (
+                          <img src={friendlyThumb.trim()} alt={stream.title} className="w-full h-full object-cover" />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center bg-slate-950 text-slate-600">
+                            <Video className="w-12 h-12 stroke-[1.5] text-slate-500" />
+                          </div>
+                        )}
                       </div>
-                    )}
+                    </div>
+                  ) : (
+                    <div className="relative aspect-video max-h-[210px] w-full overflow-hidden bg-slate-950 group">
+                      {friendlyThumb && friendlyThumb.trim() ? (
+                        <img src={friendlyThumb.trim()} alt={stream.title} className="w-full h-full object-cover" />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center bg-slate-950 text-slate-600">
+                          <Video className="w-12 h-12 stroke-[1.5] text-slate-500" />
+                        </div>
+                      )}
+                    </div>
+                  )}
 
+                  <div className={`absolute inset-x-0 top-0 pointer-events-none ${stream.orientation === 'vertical' ? 'flex justify-center' : ''}`}>
+                    <div className={`pointer-events-auto flex items-center ${stream.orientation === 'vertical' ? 'w-[118px]' : 'w-full'} px-3 pt-3`}>
                     {/* Top Badges */}
-                    <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
                       {/* Platform & Orientation & Category Label */}
                       {/* Simple Status Badge */}
                       <div
@@ -518,7 +530,6 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                         <span>{isLive ? 'LIVE' : isTransitioning ? stream.status.toUpperCase() : 'STOPPED'}</span>
                       </div>
                     </div>
-
                   </div>
 
                   {/* Card Content Body */}
