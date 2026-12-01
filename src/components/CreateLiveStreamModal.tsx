@@ -40,52 +40,6 @@ import {
 } from '../services/apiClient';
 import { VideoMetadataProbe, VideoOrientation } from './VideoMetadataProbe';
 
-interface CuratedVideo {
-  title: string;
-  url: string;
-  duration: string;
-  description: string;
-  category: string;
-  thumbnail: string;
-  streamCopyReady?: boolean;
-}
-
-const CURATED_LIBRARY: CuratedVideo[] = [
-  {
-    title: '24/7 Lofi Ambient Chill Beats',
-    url: '/uploads/sample_lofi_broadcast_1080p60.mp4',
-    duration: '3:00 Loop',
-    description: 'Relaxing ambient beats for studying, focus, and chillout streams.',
-    category: 'Music & Lofi',
-    thumbnail: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop&q=80',
-    streamCopyReady: true,
-  },
-  {
-    title: 'Peaceful Mountain Forest & River',
-    url: 'https://wkchgdchgeormxvvlude.supabase.co/storage/v1/object/public/stream-assets/forest-river-ambient-4k-loop.mp4',
-    duration: '4:00 Loop',
-    description: 'Gentle river sounds and pristine green pine forest scenery.',
-    category: 'Nature & Zen',
-    thumbnail: 'https://images.unsplash.com/photo-1448375240586-882707db888b?w=600&auto=format&fit=crop&q=80',
-  },
-  {
-    title: 'Cyberpunk Synthwave Neon Drive',
-    url: 'https://wkchgdchgeormxvvlude.supabase.co/storage/v1/object/public/stream-assets/cyberpunk-neon-drive-synthwave.mp4',
-    duration: '2:00 Loop',
-    description: 'Retro 80s futuristic highway drive with glowing city skyline.',
-    category: 'Retro & Gaming',
-    thumbnail: 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop&q=80',
-  },
-  {
-    title: 'Lofi Hip Hop Study Room',
-    url: 'https://wkchgdchgeormxvvlude.supabase.co/storage/v1/object/public/stream-assets/lofi-beats-room-loop-1080p.mp4',
-    duration: '3:00 Loop',
-    description: 'Cozy bedroom aesthetic with desk lamp and chill background groove.',
-    category: 'Study & Work',
-    thumbnail: 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=600&auto=format&fit=crop&q=80',
-  },
-];
-
 function isCompleteRtmpUrl(value: string): boolean {
   return /^[a-z][a-z\d+.-]*:\/\//i.test(value.trim());
 }
@@ -186,11 +140,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
       setAudience('not_for_kids');
       setVisibility('public');
       setScheduledFor('');
-      if (!selectedVideoUrl && CURATED_LIBRARY.length > 0) {
-        setSelectedVideoUrl(CURATED_LIBRARY[0].url);
-        setSelectedVideoTitle(CURATED_LIBRARY[0].title);
-        setCategory('Music');
-      }
       setSubmitError(null);
     }
   }, [editingStream, isOpen]);
@@ -534,7 +483,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                   )}
                   <div className="flex items-center justify-between text-xs text-slate-400">
                     <span>Click a video clip to select it:</span>
-                    <span>{CURATED_LIBRARY.length + userUploads.length} clips available</span>
+                    <span>{userUploads.length} uploaded {userUploads.length === 1 ? 'video' : 'videos'}</span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[280px] overflow-y-auto pr-1">
@@ -542,70 +491,6 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                       const src = item.previewUrl || item.url;
                       return <VideoMetadataProbe key={`metadata-${src}`} src={src} onOrientation={rememberVideoOrientation} />;
                     })}
-                    {/* Curated list */}
-                    {CURATED_LIBRARY.map((item) => {
-                      const isSelected = selectedVideoUrl === item.url;
-                      return (
-                        <div
-                          key={item.url}
-                          onClick={() => {
-                            if (!item.streamCopyReady) {
-                              setUploadError('This library clip must be uploaded and prepared before it can be used for stream-copy playback.');
-                              return;
-                            }
-                            setSelectedVideoUrl(item.url);
-                            setSelectedVideoTitle(item.title);
-                            if (item.category.includes('Music')) setCategory('Music');
-                            else if (item.category.includes('Gaming')) setCategory('Gaming');
-                            else if (item.category.includes('Zen') || item.category.includes('Nature')) setCategory('Travel & Events');
-                            else if (item.category.includes('Study')) setCategory('Education');
-                          }}
-                          className={`w-full min-w-0 p-3 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
-                            isSelected
-                              ? 'bg-red-950/40 border-red-500 ring-2 ring-red-500/40 shadow-md'
-                              : 'bg-slate-950 border-slate-800 hover:border-slate-700'
-                          }`}
-                        >
-                          <div className="relative aspect-video w-full rounded-xl overflow-hidden mb-2.5 bg-slate-900 flex items-center justify-center">
-                            {item.thumbnail && item.thumbnail.trim() ? (
-                              <img
-                                src={item.thumbnail.trim()}
-                                alt={item.title}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <Video className="w-8 h-8 text-slate-600" />
-                            )}
-                            <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-transparent to-transparent flex items-end p-2 justify-between">
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-black/60 text-white">
-                                {item.duration}
-                              </span>
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-600/90 text-white font-medium">
-                                {item.category}
-                              </span>
-                            </div>
-                          </div>
-                          <div>
-                            <h5 className="text-xs font-bold text-white line-clamp-1">{item.title}</h5>
-                            <p className="text-[11px] text-slate-400 line-clamp-1 mt-0.5">{item.description}</p>
-                          </div>
-                          <div className="mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between">
-                            <span className={`text-[11px] ${item.streamCopyReady ? 'text-slate-400' : 'text-amber-400'}`}>
-                              {item.streamCopyReady ? 'Continuous 24/7 Loop' : 'Upload to prepare'}
-                            </span>
-                            {isSelected ? (
-                              <span className="flex items-center space-x-1 text-[11px] font-bold text-red-400">
-                                <Check className="w-3.5 h-3.5" />
-                                <span>Selected</span>
-                              </span>
-                            ) : (
-                              <span className="text-[11px] text-slate-500">{item.streamCopyReady ? 'Click to Select' : 'Not prepared'}</span>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-
                     {/* Previously uploaded clips */}
                     {userUploads.map((item) => {
                       const isSelected = selectedVideoUrl === item.url;
@@ -673,6 +558,11 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                         </div>
                       );
                     })}
+                    {userUploads.length === 0 && (
+                      <p className="col-span-full rounded-xl border border-slate-800 bg-slate-950 p-4 text-center text-xs text-slate-400">
+                        No uploaded videos yet. Choose Upload Video to add your first clip.
+                      </p>
+                    )}
                   </div>
                 </div>
               )}

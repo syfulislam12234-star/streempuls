@@ -29,54 +29,6 @@ interface StorageVideoUploaderProps {
   onClose: () => void;
 }
 
-// Curated production video loops stored in Supabase Storage ('stream-assets' bucket)
-const SUPABASE_STORAGE_VAULT: StorageUploadedAsset[] = [
-  {
-    fileName: 'sample_lofi_broadcast_1080p60.mp4',
-    url: '/uploads/sample_lofi_broadcast_1080p60.mp4',
-    fileSizeMb: 12.8,
-    durationSeconds: 180,
-    resolution: '1920x1080 (60 fps)',
-    codec: 'H.264 / AAC (Direct Copy Ready)',
-    previewUrl: '/uploads/sample_lofi_broadcast_1080p60.mp4',
-    titleSuggestion: '24/7 Lofi Ambient Broadcast (1080p 60fps)',
-    storageProvider: 'Supabase Storage (stream-assets)',
-  },
-  {
-    fileName: 'lofi-beats-room-loop-1080p.mp4',
-    url: 'https://wkchgdchgeormxvvlude.supabase.co/storage/v1/object/public/stream-assets/lofi-beats-room-loop-1080p.mp4',
-    fileSizeMb: 142.5,
-    durationSeconds: 180,
-    resolution: '1920x1080 (60 fps)',
-    codec: 'H.264 / AAC (Direct Copy Ready)',
-    previewUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4',
-    titleSuggestion: '24/7 Lofi Hip Hop Study Beats Live Radio',
-    storageProvider: 'Supabase Storage (stream-assets)',
-  },
-  {
-    fileName: 'forest-river-ambient-4k-loop.mp4',
-    url: 'https://wkchgdchgeormxvvlude.supabase.co/storage/v1/object/public/stream-assets/forest-river-ambient-4k-loop.mp4',
-    fileSizeMb: 320.8,
-    durationSeconds: 240,
-    resolution: '3840x2160 (60 fps)',
-    codec: 'H.264 / AAC (Direct Copy Ready)',
-    previewUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-    titleSuggestion: '24/7 Relaxing Nature Forest Ambient 4K Stream',
-    storageProvider: 'Supabase Storage (stream-assets)',
-  },
-  {
-    fileName: 'cyberpunk-neon-drive-synthwave.mp4',
-    url: 'https://wkchgdchgeormxvvlude.supabase.co/storage/v1/object/public/stream-assets/cyberpunk-neon-drive-synthwave.mp4',
-    fileSizeMb: 198.4,
-    durationSeconds: 120,
-    resolution: '1920x1080 (60 fps)',
-    codec: 'H.264 / AAC (Direct Copy Ready)',
-    previewUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
-    titleSuggestion: '24/7 Synthwave & Retrowave Chill Drive Live Station',
-    storageProvider: 'Supabase Storage (stream-assets)',
-  },
-];
-
 export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ onVideoReady, onClose }) => {
   const [activeTab, setActiveTab] = useState<'upload' | 'library'>('upload');
   const [isDragging, setIsDragging] = useState(false);
@@ -481,12 +433,16 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
             </div>
 
             <div className="space-y-3">
-              {(serverAssets.length > 0 ? serverAssets : SUPABASE_STORAGE_VAULT).map((item) => (
+              {serverAssets.map((item) => (
                 <VideoMetadataProbe key={`metadata-${item.previewUrl}`} src={item.previewUrl} onOrientation={rememberVideoOrientation} />
               ))}
-                {(serverAssets.length > 0 ? serverAssets : SUPABASE_STORAGE_VAULT).map((item, idx) => (
+                {serverAssets.length === 0 ? (
+                  <p className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-center text-xs text-slate-400">
+                    No uploaded videos found. Upload a video to add it to your library.
+                  </p>
+                ) : serverAssets.map((item) => (
                 <div
-                  key={idx}
+                  key={item.key || item.url}
                   className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-slate-700 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                     <div className="flex items-start space-x-3">

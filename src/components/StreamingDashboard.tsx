@@ -28,23 +28,6 @@ import { CreateLiveStreamModal } from './CreateLiveStreamModal';
 import { VideoPreviewModal } from './VideoPreviewModal';
 import { apiClient, getSubscriptionTier, hasActiveSubscription, SUBSCRIPTION_TIER_LIMITS, StreamRecord, UserProfile } from '../services/apiClient';
 
-// Fallback curated video thumbnails for friendly preview display
-const THUMBNAIL_MAP: Record<string, string> = {
-  'sample_lofi_broadcast_1080p60.mp4': 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop&q=80',
-  'forest-river-ambient-4k-loop.mp4': 'https://images.unsplash.com/photo-1448375240586-882707db888b?w=600&auto=format&fit=crop&q=80',
-  'cyberpunk-neon-drive-synthwave.mp4': 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop&q=80',
-  'lofi-beats-room-loop-1080p.mp4': 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=600&auto=format&fit=crop&q=80',
-};
-
-function getFriendlyThumbnail(videoUrl: string): string | null {
-  for (const [key, thumb] of Object.entries(THUMBNAIL_MAP)) {
-    if (videoUrl && videoUrl.includes(key)) {
-      return thumb;
-    }
-  }
-  return null;
-}
-
 interface StreamingDashboardProps {
   currentUser?: UserProfile | null;
   isCreateModalOpen: boolean;
@@ -489,7 +472,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
               const isTransitioning = ['queued', 'starting', 'stopping'].includes(stream.status);
               const isConfigurationLocked = isLive || isTransitioning;
               const customThumb = stream.thumbnail_url?.trim() || null;
-              const friendlyThumb = customThumb || getFriendlyThumbnail(stream.video_url);
+              const friendlyThumb = customThumb;
               const isActionLoading = actionLoadingId === stream.id;
               const stoppingAt = stoppingSinceRef.current.get(stream.id);
               const canForceStop = stream.status === 'stopping'
