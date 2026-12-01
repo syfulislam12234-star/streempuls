@@ -38,6 +38,59 @@ interface StreamingDashboardProps {
   onOpenNotificationsModal?: () => void;
 }
 
+interface BroadcastCardMediaProps {
+  title: string;
+  thumbnailUrl: string | null;
+  videoUrl: string;
+  orientation: StreamRecord['orientation'];
+}
+
+const BroadcastCardMedia: React.FC<BroadcastCardMediaProps> = ({ title, thumbnailUrl, videoUrl, orientation }) => {
+  const [thumbnailFailed, setThumbnailFailed] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const showVideo = !thumbnailUrl || thumbnailFailed;
+  const isVertical = orientation === 'vertical';
+
+  const fallback = (
+    <div className="absolute inset-0 flex items-center justify-center bg-slate-950 text-slate-600">
+      <Video className="w-12 h-12 stroke-[1.5] text-slate-500" />
+    </div>
+  );
+
+  const media = (
+    <>
+      {!showVideo && thumbnailUrl && (
+        <img
+          src={thumbnailUrl}
+          alt={title}
+          className="absolute inset-0 h-full w-full object-cover"
+          onError={() => setThumbnailFailed(true)}
+        />
+      )}
+      {showVideo && !videoFailed && videoUrl && (
+        <video
+          src={videoUrl}
+          preload="metadata"
+          muted
+          playsInline
+          aria-label={`Preview of ${title}`}
+          className="absolute inset-0 h-full w-full object-cover"
+          onError={() => setVideoFailed(true)}
+        />
+      )}
+      {(videoFailed || !videoUrl && (!thumbnailUrl || thumbnailFailed)) && fallback}
+    </>
+  );
+
+  return isVertical ? (
+    <div className="relative flex h-[210px] w-full items-center justify-center overflow-hidden bg-slate-950 group">
+      <div className="relative h-full aspect-[9/16] overflow-hidden">{media}</div>
+    </div>
+  ) : (
+    <div className="relative aspect-video max-h-[210px] w-full overflow-hidden bg-slate-950 group">{media}</div>
+  );
+};
+
 export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   currentUser,
   isCreateModalOpen,
@@ -471,8 +524,17 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
               const isLive = ['active', 'live', 'reconnecting'].includes(stream.status);
               const isTransitioning = ['queued', 'starting', 'stopping'].includes(stream.status);
               const isConfigurationLocked = isLive || isTransitioning;
-              const customThumb = stream.thumbnail_url?.trim() || null;
-              const friendlyThumb = customThumb;
+              const streamMedia = stream as StreamRecord & {
+                thumbnail?: string | null;
+                thumbnailUrl?: string | null;
+                poster?: string | null;
+                videoUrl?: string | null;
+                streamUrl?: string | null;
+              };
+              const thumbnailUrl = [streamMedia.thumbnail_url, streamMedia.thumbnailUrl, streamMedia.thumbnail, streamMedia.poster]
+                .find((url): url is string => typeof url === 'string' && Boolean(url.trim()))?.trim() || null;
+              const videoUrl = [streamMedia.video_url, streamMedia.videoUrl, streamMedia.streamUrl]
+                .find((url): url is string => typeof url === 'string' && Boolean(url.trim()))?.trim() || '';
               const isActionLoading = actionLoadingId === stream.id;
               const stoppingAt = stoppingSinceRef.current.get(stream.id);
               const canForceStop = stream.status === 'stopping'
@@ -486,32 +548,16 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                   className={`rounded-2xl border border-slate-700 transition-colors flex flex-col justify-between overflow-hidden ${isLive ? 'bg-slate-900' : 'bg-slate-900/70'}`}
                 >
                   {/* Card Media Preview Header */}
-                  {stream.orientation === 'vertical' ? (
-                    <div className="relative flex h-[210px] w-full items-center justify-center overflow-hidden bg-slate-950 group">
-                      <div className="relative h-full aspect-[9/16] overflow-hidden">
-                        {friendlyThumb && friendlyThumb.trim() ? (
-                          <img src={friendlyThumb.trim()} alt={stream.title} className="w-full h-full object-cover" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center bg-slate-950 text-slate-600">
-                            <Video className="w-12 h-12 stroke-[1.5] text-slate-500" />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="relative aspect-video max-h-[210px] w-full overflow-hidden bg-slate-950 group">
-                      {friendlyThumb && friendlyThumb.trim() ? (
-                        <img src={friendlyThumb.trim()} alt={stream.title} className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center bg-slate-950 text-slate-600">
-                          <Video className="w-12 h-12 stroke-[1.5] text-slate-500" />
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  <div className="relative">
+                    <BroadcastCardMedia
+                      title={stream.title}
+                      thumbnailUrl={thumbnailUrl}
+                      videoUrl={videoUrl}
+                      orientation={stream.orientation}
+                    />
 
-                  <div className={`absolute inset-x-0 top-0 pointer-events-none ${stream.orientation === 'vertical' ? 'flex justify-center' : ''}`}>
-                    <div className={`pointer-events-auto flex items-center ${stream.orientation === 'vertical' ? 'w-[118px]' : 'w-full'} px-3 pt-3`}>
+                    <div className={`absolute inset-x-0 top-0 pointer-events-none ${stream.orientation === 'vertical' ? 'flex justify-center' : ''}`}>
+                      <div className={`pointer-events-auto flex items-center ${stream.orientation === 'vertical' ? 'w-[118px]' : 'w-full'} px-3 pt-3`}>
                     {/* Top Badges */}
                       {/* Platform & Orientation & Category Label */}
                       {/* Simple Status Badge */}
@@ -528,6 +574,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                           }`}
                         />
                         <span>{isLive ? 'LIVE' : isTransitioning ? stream.status.toUpperCase() : 'STOPPED'}</span>
+                      </div>
                       </div>
                     </div>
                   </div>
