@@ -8,7 +8,6 @@ import {
   Pencil,
   Trash2,
   Eye,
-  CheckCircle2,
   Clock,
   Sparkles,
   Radio,
@@ -18,17 +17,10 @@ import {
   Video,
   ShieldCheck,
   Zap,
-  Lock,
-  Layers,
   Activity,
   Wifi,
   Bell,
   Users,
-  Smartphone,
-  Monitor,
-  Globe,
-  Calendar,
-  Tag,
   BookOpen,
   CreditCard,
   Cloud,
@@ -56,48 +48,12 @@ function getFriendlyThumbnail(videoUrl: string): string | null {
   return null;
 }
 
-function getPlatformLabel(rtmpUrl: string): { label: string; color: string } {
-  const url = (rtmpUrl || '').toLowerCase();
-  if (url.includes('youtube')) {
-    return { label: 'YouTube Live', color: 'bg-red-500/10 text-red-400 border-red-500/20' };
-  }
-  return { label: 'Custom RTMP', color: 'bg-purple-500/10 text-purple-400 border-purple-500/20' };
-}
-
 function formatElapsedLiveTime(seconds: number): string {
   if (!seconds || seconds <= 0) return '00:00:00';
   const hrs = Math.floor(seconds / 3600);
   const mins = Math.floor((seconds % 3600) / 60);
   const secs = Math.floor(seconds % 60);
   return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-}
-
-const CATEGORY_STYLES: Record<string, { bg: string; text: string; border: string; emoji: string }> = {
-  Gaming: { bg: 'bg-indigo-500/10', text: 'text-indigo-400', border: 'border-indigo-500/25', emoji: '🎮' },
-  Music: { bg: 'bg-emerald-500/10', text: 'text-emerald-400', border: 'border-emerald-500/25', emoji: '🎵' },
-  Entertainment: { bg: 'bg-amber-500/10', text: 'text-amber-400', border: 'border-amber-500/25', emoji: '🎭' },
-  Education: { bg: 'bg-cyan-500/10', text: 'text-cyan-400', border: 'border-cyan-500/25', emoji: '📚' },
-  'Science & Technology': { bg: 'bg-blue-500/10', text: 'text-blue-400', border: 'border-blue-500/25', emoji: '🔬' },
-  'People & Blogs': { bg: 'bg-purple-500/10', text: 'text-purple-400', border: 'border-purple-500/25', emoji: '👥' },
-  'News & Politics': { bg: 'bg-red-500/10', text: 'text-red-400', border: 'border-red-500/25', emoji: '📰' },
-  'Howto & Style': { bg: 'bg-pink-500/10', text: 'text-pink-400', border: 'border-pink-500/25', emoji: '💡' },
-  'Film & Animation': { bg: 'bg-orange-500/10', text: 'text-orange-400', border: 'border-orange-500/25', emoji: '🎬' },
-  Sports: { bg: 'bg-green-500/10', text: 'text-green-400', border: 'border-green-500/25', emoji: '⚽' },
-  'Travel & Events': { bg: 'bg-teal-500/10', text: 'text-teal-400', border: 'border-teal-500/25', emoji: '✈️' },
-  Comedy: { bg: 'bg-yellow-500/10', text: 'text-yellow-400', border: 'border-yellow-500/25', emoji: '😂' },
-  'Autos & Vehicles': { bg: 'bg-rose-500/10', text: 'text-rose-400', border: 'border-rose-500/25', emoji: '🚗' },
-};
-
-function getCategoryBadge(category?: string) {
-  const cat = category || 'Entertainment';
-  return (
-    CATEGORY_STYLES[cat] || {
-      bg: 'bg-slate-800/80',
-      text: 'text-slate-300',
-      border: 'border-slate-700',
-      emoji: '🏷️',
-    }
-  );
 }
 
 interface StreamingDashboardProps {
@@ -280,29 +236,15 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       {/* ==================================================================== */}
       {/* Cloud Studio Workspace Header                                         */}
       {/* ==================================================================== */}
-      <section className="rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 shadow-sm">
+      <section className="rounded-2xl bg-slate-900 border border-slate-700 p-6 sm:p-8">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
             <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
               Live Broadcasting Studio
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-              Manage 24/7 continuous stream pipelines, multi-destination RTMP endpoints, and real-time broadcast telemetry with cloud-hosted direct stream encoding.
+              Create and manage your broadcasts.
             </p>
-            <div className="pt-1 flex flex-wrap items-center gap-4 text-xs text-slate-400">
-              <div className="flex items-center space-x-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>Direct stream copy (-c:v copy)</span>
-              </div>
-              <div className="flex items-center space-x-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>Automatic continuous loop</span>
-              </div>
-              <div className="flex items-center space-x-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>Multi-destination RTMP</span>
-              </div>
-            </div>
           </div>
 
           <div className="shrink-0">
@@ -558,24 +500,19 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
               const isLive = ['active', 'live', 'reconnecting'].includes(stream.status);
               const isTransitioning = ['queued', 'starting', 'stopping'].includes(stream.status);
               const isConfigurationLocked = isLive || isTransitioning;
-              const platformInfo = getPlatformLabel(stream.rtmp_server_url);
               const customThumb = stream.thumbnail_url?.trim() || null;
               const friendlyThumb = customThumb || getFriendlyThumbnail(stream.video_url);
               const isActionLoading = actionLoadingId === stream.id;
-              const catBadge = getCategoryBadge(stream.category);
               const stoppingAt = stoppingSinceRef.current.get(stream.id);
               const canForceStop = stream.status === 'stopping'
+                && typeof stoppingAt === 'number'
                 && Number.isFinite(stoppingAt)
                 && Date.now() - stoppingAt > 60_000;
 
               return (
                 <div
                   key={stream.id}
-                  className={`rounded-3xl border transition-all duration-200 flex flex-col justify-between overflow-hidden shadow-lg ${
-                    isLive
-                      ? 'bg-slate-900/90 border-emerald-500/40 ring-1 ring-emerald-500/20 shadow-emerald-950/20'
-                      : 'bg-slate-900/70 border-slate-800 hover:border-slate-700 hover:bg-slate-900'
-                  }`}
+                  className={`rounded-2xl border border-slate-700 transition-colors flex flex-col justify-between overflow-hidden ${isLive ? 'bg-slate-900' : 'bg-slate-900/70'}`}
                 >
                   {/* Card Media Preview Header */}
                   <div className="relative h-44 w-full bg-slate-950 overflow-hidden group">
@@ -598,53 +535,12 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                     {/* Top Badges */}
                     <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
                       {/* Platform & Orientation & Category Label */}
-                      <div className="flex items-center space-x-1.5 flex-wrap gap-y-1">
-                        <span
-                          className={`text-xs font-semibold px-2.5 py-1 rounded-full border backdrop-blur-md shadow-sm ${platformInfo.color}`}
-                        >
-                          {platformInfo.label}
-                        </span>
-
-                        {/* Aspect Ratio / Orientation Badge */}
-                        <span
-                          className={`inline-flex items-center space-x-1 text-[11px] font-bold px-2 py-0.5 rounded-full border backdrop-blur-md shadow-sm ${
-                            stream.orientation === 'vertical'
-                              ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
-                              : 'bg-blue-500/20 text-blue-300 border-blue-500/30'
-                          }`}
-                          title={stream.orientation === 'vertical' ? 'Vertical 9:16 (Shorts/Reels style)' : 'Horizontal 16:9 (Standard Live)'}
-                        >
-                          {stream.orientation === 'vertical' ? (
-                            <>
-                              <Smartphone className="w-3 h-3 text-rose-400" />
-                              <span>9:16 Shorts</span>
-                            </>
-                          ) : (
-                            <>
-                              <Monitor className="w-3 h-3 text-blue-400" />
-                              <span>16:9 Live</span>
-                            </>
-                          )}
-                        </span>
-
-                        {/* Stream Category Badge */}
-                        <span
-                          className={`inline-flex items-center space-x-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border backdrop-blur-md shadow-sm ${catBadge.bg} ${catBadge.text} ${catBadge.border}`}
-                          title={`YouTube Category: ${stream.category || 'Entertainment'}`}
-                        >
-                          <Tag className="w-2.5 h-2.5 opacity-80" />
-                          <span>{catBadge.emoji} {stream.category || 'Entertainment'}</span>
-                        </span>
-                      </div>
-
                       {/* Simple Status Badge */}
                       <div
-                        className={`flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider backdrop-blur-md border shadow-sm ${
+                        className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-md text-xs font-semibold uppercase tracking-wide border ${
                           isLive
-                            ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400 shadow-emerald-950/50'
-                            : stream.status === 'idle'
-                            ? 'bg-amber-500/10 border-amber-500/20 text-amber-300'
-                            : 'bg-slate-800/80 border-slate-700 text-slate-300'
+                            ? 'bg-slate-950/80 border-emerald-500/50 text-emerald-400'
+                            : 'bg-slate-950/80 border-slate-600 text-slate-300'
                         }`}
                       >
                         <span
@@ -652,7 +548,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                             isLive ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400'
                           }`}
                         />
-                        <span>{isLive ? 'Live' : stream.status === 'idle' ? 'Ready' : isTransitioning ? stream.status : 'Stopped'}</span>
+                        <span>{isLive ? 'LIVE' : isTransitioning ? stream.status.toUpperCase() : 'STOPPED'}</span>
                       </div>
                     </div>
 
@@ -674,11 +570,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                     <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-xs font-medium">
                       <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-md text-slate-200">
                         <Clock className="w-3.5 h-3.5 text-slate-400" />
-                        <span>
-                          {isLive
-                            ? `Live for ${formatElapsedLiveTime(stream.uptime_seconds)}`
-                            : 'Continuous Loop Ready'}
-                        </span>
+                        {isLive && <span>Live for {formatElapsedLiveTime(stream.uptime_seconds)}</span>}
                       </div>
 
                       {/* Subtle Preview Button on mobile */}
@@ -714,85 +606,15 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                           <span>{stream.last_error}</span>
                         </div>
                       ) : null}
-                      <p className="text-xs text-slate-400">
-                        Destination: <span className="text-slate-300 font-medium">{platformInfo.label}</span> &middot;{' '}
-                        <span>{stream.is_looping ? '24/7 Auto-Repeat' : 'Single Play'}</span> &middot;{' '}
-                        <span className={stream.orientation === 'vertical' ? 'text-rose-300 font-medium' : 'text-blue-300 font-medium'}>
-                          {stream.orientation === 'vertical' ? 'Vertical 9:16' : 'Horizontal 16:9'}
-                        </span> &middot;{' '}
-                        <span className="text-slate-300 font-medium">
-                          {catBadge.emoji} {stream.category || 'Entertainment'}
-                        </span>
-                      </p>
-
-                      {/* Audience, Visibility, Category & Multi-Casting Tags */}
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        {/* Stream Category Badge */}
-                        <span
-                          className={`inline-flex items-center space-x-1 text-[10px] font-semibold px-2 py-0.5 rounded-lg border ${catBadge.bg} ${catBadge.text} ${catBadge.border}`}
-                          title={`YouTube Category: ${stream.category || 'Entertainment'}`}
-                        >
-                          <Tag className="w-2.5 h-2.5" />
-                          <span>{catBadge.emoji} {stream.category || 'Entertainment'}</span>
-                        </span>
-
-                        {/* Visibility Badge */}
-                        <span className="inline-flex items-center space-x-1 text-[10px] px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-300 capitalize">
-                          {stream.visibility === 'scheduled' ? (
-                            <>
-                              <Calendar className="w-3 h-3 text-amber-400" />
-                              <span>{stream.scheduled_for ? `Sched: ${new Date(stream.scheduled_for).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : 'Scheduled'}</span>
-                            </>
-                          ) : stream.visibility === 'private' ? (
-                            <>
-                              <Lock className="w-3 h-3 text-slate-400" />
-                              <span>Private</span>
-                            </>
-                          ) : stream.visibility === 'unlisted' ? (
-                            <>
-                              <Globe className="w-3 h-3 text-slate-400" />
-                              <span>Unlisted</span>
-                            </>
-                          ) : (
-                            <>
-                              <Globe className="w-3 h-3 text-emerald-400" />
-                              <span>Public</span>
-                            </>
-                          )}
-                        </span>
-
-                        {/* Audience Badge */}
-                        <span className="text-[10px] px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-400">
-                          {stream.audience === 'made_for_kids' ? '👶 Kids' : '🧑 General'}
-                        </span>
-
-                        {/* Custom Thumbnail Pill */}
-                        {stream.thumbnail_url && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-lg bg-red-950/40 border border-red-800/40 text-red-300">
-                            Custom Thumb
-                          </span>
-                        )}
-
-                        {/* Multi-Casting Platform Badge */}
-                        {stream.destinations && stream.destinations.length > 0 && (
-                          <div className="flex items-center space-x-1.5 text-[11px] text-purple-300 bg-purple-950/50 px-2.5 py-0.5 rounded-lg border border-purple-800/40 font-medium">
-                            <Layers className="w-3 h-3 text-purple-400 shrink-0" />
-                            <span>+{stream.destinations.length} Multi-Cast</span>
-                          </div>
-                        )}
-                      </div>
                     </div>
 
                     {/* Real-Time Live Telemetry Bar */}
-                    {isLive ? (
-                      <div className="p-3 rounded-2xl bg-slate-950 border border-emerald-900/40 space-y-2">
+                    {isLive && (
+                      <div className="p-3 rounded-xl bg-slate-950 border border-slate-700 space-y-2">
                         <div className="flex items-center justify-between text-[11px]">
                           <span className="flex items-center space-x-1 text-emerald-400 font-semibold">
-                            <Activity className="w-3.5 h-3.5 animate-pulse" />
-                            <span>Live Health &amp; Telemetry</span>
-                          </span>
-                          <span className="text-[10px] font-mono text-emerald-400 font-bold px-1.5 py-0.2 bg-emerald-950 rounded">
-                            {(stream.health_status || 'unknown').toUpperCase()}
+                            <Activity className="w-3.5 h-3.5" />
+                            <span>Live metrics</span>
                           </span>
                         </div>
                         <div className="grid grid-cols-3 gap-1 text-[11px] font-mono text-slate-300">
@@ -818,15 +640,6 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                           <span>View Live Bitrate &amp; CPU Telemetry</span>
                         </button>
                       </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedTelemetryStream(stream)}
-                        className="py-1.5 px-2 rounded-xl bg-slate-950 hover:bg-slate-900 border border-slate-800/80 text-slate-400 hover:text-slate-200 text-[11px] font-medium flex items-center justify-center space-x-1.5 cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-sm"
-                      >
-                        <Activity className="w-3 h-3 text-slate-400" />
-                        <span>Stream Health Telemetry Standby</span>
-                      </button>
                     )}
 
                     {/* Buttons Section (Large, Friendly, Touch-First) */}
@@ -836,7 +649,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                         <button
                           onClick={() => handleStopLive(stream)}
                           disabled={isActionLoading}
-                          className="w-full flex items-center justify-center space-x-2 py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white font-bold text-sm shadow-md shadow-rose-950/60 hover:shadow-lg hover:shadow-rose-500/25 transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+                      className="w-full flex items-center justify-center space-x-2 py-3 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
                         >
                           {isActionLoading ? (
                             <>
@@ -846,7 +659,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                           ) : (
                             <>
                               <Square className="w-4 h-4 fill-current" />
-                              <span>Stop Live Broadcast</span>
+                          <span>Stop</span>
                             </>
                           )}
                         </button>
@@ -857,7 +670,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                             className="w-full flex items-center justify-center space-x-2 py-3 rounded-2xl bg-slate-700/70 text-slate-300 font-bold text-sm cursor-not-allowed"
                           >
                             <Loader2 className="w-4 h-4 animate-spin" />
-                            <span>{stream.status === 'stopping' ? 'Stopping stream safely...' : 'Stream status is being confirmed...'}</span>
+                          <span>{stream.status === 'stopping' ? 'Stopping...' : 'Starting...'}</span>
                           </button>
                           {canForceStop && (
                             <button
@@ -874,7 +687,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                         <button
                           onClick={() => handleStartLive(stream)}
                           disabled={isActionLoading}
-                          className="w-full flex items-center justify-center space-x-2 py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60 text-white font-extrabold text-sm shadow-md shadow-emerald-950/60 hover:shadow-lg hover:shadow-emerald-500/25 transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+                          className="w-full flex items-center justify-center space-x-2 py-3 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
                         >
                           {isActionLoading ? (
                             <>
@@ -884,7 +697,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                           ) : (
                             <>
                               <Play className="w-4 h-4 fill-current" />
-                              <span>Start Live Broadcast</span>
+                              <span>Start</span>
                             </>
                           )}
                         </button>
