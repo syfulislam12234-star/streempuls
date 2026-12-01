@@ -40,6 +40,73 @@ import {
 } from '../services/apiClient';
 import { VideoMetadataProbe, VideoOrientation } from './VideoMetadataProbe';
 
+interface UploadedClipPreviewProps {
+  title: string;
+  thumbnailUrl: string | null;
+  videoUrl: string;
+  fallbackVideoUrl: string;
+}
+
+const UploadedClipPreview: React.FC<UploadedClipPreviewProps> = ({ title, thumbnailUrl, videoUrl, fallbackVideoUrl }) => {
+  const [thumbnailFailed, setThumbnailFailed] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [authorizedPreviewUrl, setAuthorizedPreviewUrl] = useState<string | null>(null);
+  const [requestingAuthorizedPreview, setRequestingAuthorizedPreview] = useState(false);
+  const currentVideoUrl = authorizedPreviewUrl || videoUrl;
+  const hintedVideoUrl = currentVideoUrl && !currentVideoUrl.includes('#')
+    ? `${currentVideoUrl}#t=0.1`
+    : currentVideoUrl;
+
+  useEffect(() => {
+    setThumbnailFailed(false);
+    setVideoFailed(false);
+    setAuthorizedPreviewUrl(null);
+    setRequestingAuthorizedPreview(false);
+  }, [thumbnailUrl, videoUrl, fallbackVideoUrl]);
+
+  const handleVideoError = () => {
+    if (authorizedPreviewUrl || requestingAuthorizedPreview || !fallbackVideoUrl) {
+      setVideoFailed(true);
+      return;
+    }
+    setRequestingAuthorizedPreview(true);
+    apiClient.getR2PreviewUrl(fallbackVideoUrl)
+      .then((previewUrl) => {
+        if (previewUrl && previewUrl !== videoUrl) setAuthorizedPreviewUrl(previewUrl);
+        else setVideoFailed(true);
+      })
+      .catch(() => setVideoFailed(true))
+      .finally(() => setRequestingAuthorizedPreview(false));
+  };
+
+  return (
+    <>
+      {thumbnailUrl && !thumbnailFailed && (
+        <img
+          src={thumbnailUrl}
+          alt={title}
+          className="absolute inset-0 h-full w-full object-contain"
+          onError={() => setThumbnailFailed(true)}
+        />
+      )}
+      {(!thumbnailUrl || thumbnailFailed) && currentVideoUrl && !videoFailed && (
+        <video
+          src={hintedVideoUrl}
+          muted
+          preload="metadata"
+          playsInline
+          aria-label={`Preview of ${title}`}
+          className="absolute inset-0 h-full w-full object-contain"
+          onError={handleVideoError}
+        />
+      )}
+      {(!thumbnailUrl || thumbnailFailed) && (!currentVideoUrl || videoFailed) && (
+        <Video className="w-8 h-8 text-emerald-400" />
+      )}
+    </>
+  );
+};
+
 function isCompleteRtmpUrl(value: string): boolean {
   return /^[a-z][a-z\d+.-]*:\/\//i.test(value.trim());
 }
@@ -495,6 +562,9 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                     {userUploads.map((item) => {
                       const isSelected = selectedVideoUrl === item.url;
                       const metadataSrc = item.previewUrl || item.url;
+                      const thumbnailSrc = [item.thumbnailUrl, item.thumbnail_url, item.thumbnail, item.poster]
+                        .find((value: unknown): value is string => typeof value === 'string' && Boolean(value.trim()))?.trim() || null;
+                      const directVideoSrc = item.url || item.videoUrl || item.video_url || metadataSrc;
                       const orientation = videoOrientations[metadataSrc];
                       return (
                         <div
@@ -516,12 +586,13 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
                               : 'bg-slate-950 border-slate-800 hover:border-slate-700'
                           }`}
                         >
-                          <div className={`mx-auto rounded-xl overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center mb-2.5 ${orientation === 'landscape' ? 'w-full max-w-[320px] aspect-video' : orientation === 'portrait' ? 'w-full max-w-[150px] aspect-[9/16]' : 'w-full h-24'}`}>
-                            {orientation ? (
-                              <video src={metadataSrc} muted preload="none" className="w-full h-full object-contain" />
-                            ) : (
-                              <Video className="w-8 h-8 text-emerald-400" />
-                            )}
+                          <div className={`relative mx-auto rounded-xl overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center mb-2.5 ${orientation === 'landscape' ? 'w-full max-w-[320px] aspect-video' : orientation === 'portrait' ? 'w-full max-w-[150px] aspect-[9/16]' : 'w-full h-24'}`}>
+                            <UploadedClipPreview
+                              title={item.fileName || 'uploaded video'}
+                              thumbnailUrl={thumbnailSrc}
+                              videoUrl={directVideoSrc}
+                              fallbackVideoUrl={item.previewUrl && item.previewUrl !== directVideoSrc ? item.previewUrl : ''}
+                            />
                           </div>
                           <div>
                             <h5 className="text-xs font-bold text-white line-clamp-1">{item.fileName}</h5>
