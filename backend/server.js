@@ -2477,11 +2477,12 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
         const streams = readStreams();
         const index = streams.findIndex((item) => item.id === stream.id);
         if (index === -1) throw new Error('Stream not found');
+        const startedAt = new Date().toISOString();
         streams[index] = {
           ...streams[index],
           status: 'starting',
-          updated_at: new Date().toISOString(),
-          last_started_at: streams[index].last_started_at || new Date().toISOString(),
+          updated_at: startedAt,
+          last_started_at: startedAt,
         };
         writeStreams(streams);
       },
