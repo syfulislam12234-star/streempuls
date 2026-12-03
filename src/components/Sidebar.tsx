@@ -213,7 +213,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
 
-          <span className="hidden sm:inline text-xs font-medium text-slate-500 shrink-0 mr-2 translate-y-0.5">26.1.0</span>
+          {!isCollapsed && <span className="hidden sm:inline text-xs font-medium text-slate-500 shrink-0 mr-2 translate-y-0.5">26.1.0</span>}
 
           {/* Desktop Collapse / Expand Toggle Button */}
           <button
