@@ -1,9 +1,5 @@
 import React from 'react';
-import {
-  Plus,
-  User,
-  Bell,
-} from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { hasActiveSubscription, UserProfile } from '../services/apiClient';
 
 export interface NavbarProps {
@@ -81,34 +77,6 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          {/* Notifications Center */}
-          {onOpenNotificationsModal && (
-            <button
-              onClick={onOpenNotificationsModal}
-              className="relative p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition-colors cursor-pointer"
-              title="Notifications"
-              aria-label="Notifications"
-            >
-              <Bell className="w-4 h-4" />
-              {unreadNotificationsCount > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-red-600 text-[9px] font-bold text-white">
-                  {unreadNotificationsCount}
-                </span>
-              )}
-            </button>
-          )}
-
-          {/* User Account Button */}
-          <button
-            onClick={onOpenAuthModal}
-            className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-medium transition-colors cursor-pointer"
-            title="User Account"
-          >
-            <User className="w-3.5 h-3.5 text-slate-400" />
-            <span className="max-w-[90px] sm:max-w-[120px] truncate hidden sm:inline">
-              {currentUser?.email ? currentUser.email.split('@')[0] : 'Account'}
-            </span>
-          </button>
         </div>
       </div>
     </header>
