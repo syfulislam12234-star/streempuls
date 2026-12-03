@@ -41,9 +41,23 @@ test('blocks only when lifetime Free usage reaches or exceeds the limit', () => 
   assert.equal(evaluateFreePlanQuota({ free_plan_claimed: true, free_seconds_used: 3601 }).allowed, false);
 });
 
-test('caps invalid or overreported lifetime usage to the configured maximum', () => {
+test('preserves overreported lifetime usage rather than hiding excess seconds', () => {
   const quota = evaluateFreePlanQuota({ free_plan_claimed: true, free_seconds_used: 50_000 });
   assert.equal(quota.allowed, false);
-  assert.equal(quota.usedSeconds, 3600);
+  assert.equal(quota.usedSeconds, 50_000);
   assert.equal(quota.remainingSeconds, 0);
+});
+
+test('never allows configuration or missing usage to increase the fixed 3600 second cap', () => {
+  const extendedLimit = evaluateFreePlanQuota({ free_seconds_used: 3600 }, 7200);
+  assert.equal(extendedLimit.allowed, false);
+  assert.equal(extendedLimit.maxSeconds, 3600);
+  assert.equal(extendedLimit.remainingSeconds, 0);
+});
+
+test('treats remaining quota at zero as exhausted even for usage above the cap', () => {
+  const quota = evaluateFreePlanQuota({ free_seconds_used: 3601 });
+  assert.equal(quota.allowed, false);
+  assert.equal(quota.remainingSeconds, 0);
+  assert.equal(quota.usedSeconds, 3601);
 });

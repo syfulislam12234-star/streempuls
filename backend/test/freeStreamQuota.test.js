@@ -1,11 +1,80 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createFreeStreamQuota, isFreeQuotaExhausted } from '../freeStreamQuota.js';
+import { createFreeStreamQuota, inspectFreeQuotaAtWorkerEntry, isFreeQuotaExhausted, loadFreeQuotaProfile } from '../freeStreamQuota.js';
+
+test('clamps a single Free stream reservation to the shared 3600 second lifetime cap', async () => {
+  let used = 3598;
+  const stops = [];
+  const quota = createFreeStreamQuota({
+    maxSeconds: 90_000,
+    consumeSeconds: async (seconds) => {
+      const tracked = Math.min(seconds, 3600 - used);
+      used += tracked;
+      return { tracked: true, used_seconds: used, exhausted: used >= 3600 };
+    },
+    stop: async (reason) => stops.push(reason),
+  });
+
+  await quota.addSeconds(6000);
+  assert.equal(used, 3600);
+  assert.deepEqual(stops, ['Free lifetime streaming quota exhausted']);
+});
 
 test('recognizes an exhausted live profile before a worker starts FFmpeg', () => {
   assert.equal(isFreeQuotaExhausted({ free_seconds_used: 3599 }), false);
   assert.equal(isFreeQuotaExhausted({ free_seconds_used: 3600 }), true);
   assert.equal(isFreeQuotaExhausted({ free_seconds_used: 5000 }), true);
+});
+
+test('worker entry blocks exhausted Free profiles but not paid subscriptions', async () => {
+  let marked = 0;
+  const loadProfile = async () => ({ plan_tier: 'free', free_seconds_used: 3600 });
+  const exhausted = await inspectFreeQuotaAtWorkerEntry({
+    userId: 'free-user', loadProfile, markExhausted: async () => { marked++; },
+  });
+  assert.equal(exhausted.exhausted, true);
+  assert.equal(marked, 1);
+
+  const paid = await inspectFreeQuotaAtWorkerEntry({
+    userId: 'paid-user',
+    loadProfile: async () => ({ plan_tier: 'pro', subscription_status: 'active', expires_at: new Date(Date.now() + 86_400_000).toISOString(), free_seconds_used: 9000 }),
+    markExhausted: async () => { marked++; },
+  });
+  assert.equal(paid.free, false);
+  assert.equal(paid.exhausted, false);
+  assert.equal(marked, 1);
+});
+
+test('worker entry recognizes active paid tiers and caps starter accounts', async () => {
+  const activePaid = async (plan_tier) => inspectFreeQuotaAtWorkerEntry({
+    userId: 'paid-user',
+    loadProfile: async () => ({ plan_tier, subscription_status: 'active', expires_at: new Date(Date.now() + 86400000).toISOString(), free_seconds_used: 3600 }),
+    markExhausted: async () => assert.fail('Paid plan must not enter Free quota rejection'),
+  });
+  assert.equal((await activePaid('weekly')).free, false);
+  assert.equal((await activePaid('basic')).free, false);
+  assert.equal((await activePaid('pro')).free, false);
+  assert.equal((await activePaid('business')).free, false);
+  const starter = await inspectFreeQuotaAtWorkerEntry({
+    userId: 'starter-user',
+    loadProfile: async () => ({ plan_tier: 'starter', free_seconds_used: 3600 }),
+    markExhausted: async () => {},
+  });
+  assert.equal(starter.free, true);
+  assert.equal(starter.exhausted, true);
+});
+
+test('worker quota lookup fetches the latest profile tier and lifetime usage', async () => {
+  const calls = [];
+  const query = {
+    select(columns) { calls.push(['select', columns]); return this; },
+    eq(column, value) { calls.push(['eq', column, value]); return this; },
+    async maybeSingle() { return { data: { plan_tier: 'free', free_seconds_used: 3600 }, error: null }; },
+  };
+  const profile = await loadFreeQuotaProfile({ from(table) { calls.push(['from', table]); return query; } }, 'owner');
+  assert.equal(profile.free_seconds_used, 3600);
+  assert.deepEqual(calls.slice(0, 2), [['from', 'profiles'], ['select', 'plan_tier, subscription_tier, free_seconds_used, expires_at, current_period_end, subscription_status, paid_plan_tier, paid_plan_expires_at']]);
+  assert.deepEqual(calls[2], ['eq', 'id', 'owner']);
 });
 
 test('stops a live Free stream when cumulative lifetime usage reaches 3600 seconds', async () => {

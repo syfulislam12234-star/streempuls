@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { CreateLiveStreamModal } from './CreateLiveStreamModal';
 import { VideoPreviewModal } from './VideoPreviewModal';
-import { apiClient, getSubscriptionTier, hasActiveSubscription, SUBSCRIPTION_TIER_LIMITS, StreamRecord, UserProfile } from '../services/apiClient';
+import { apiClient, getSubscriptionTier, hasActiveSubscription, refreshCurrentUserProfile, SUBSCRIPTION_TIER_LIMITS, StreamRecord, UserProfile } from '../services/apiClient';
 
 interface StreamingDashboardProps {
   currentUser?: UserProfile | null;
@@ -167,9 +167,13 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   onOpenNotificationsModal,
 }) => {
   const subscriptionTier = getSubscriptionTier(currentUser);
+  const [quotaProfile, setQuotaProfile] = useState<UserProfile | null>(currentUser || null);
   const tierLimits = SUBSCRIPTION_TIER_LIMITS[subscriptionTier ?? 'basic'];
   const isBrandFree = Boolean(currentUser?.is_brand_free)
     || (hasActiveSubscription(currentUser) && subscriptionTier !== null);
+  const quotaProfileTier = getSubscriptionTier(quotaProfile);
+  const freeQuotaUsedSeconds = Math.max(0, Math.floor(Number(quotaProfile?.free_seconds_used) || 0));
+  const isFreeQuotaExhausted = quotaProfileTier === 'free' && freeQuotaUsedSeconds >= 3600;
   const [streams, setStreams] = useState<StreamRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
@@ -182,6 +186,25 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
   const isPollingRef = useRef(false);
   const stoppingSinceRef = useRef(new Map<string, number>());
+
+  useEffect(() => {
+    setQuotaProfile(currentUser || null);
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let mounted = true;
+    const refresh = async () => {
+      const profile = await refreshCurrentUserProfile();
+      if (mounted && profile?.id === currentUser.id) setQuotaProfile(profile);
+    };
+    void refresh();
+    const intervalId = window.setInterval(() => { void refresh(); }, 5000);
+    return () => {
+      mounted = false;
+      window.clearInterval(intervalId);
+    };
+  }, [currentUser?.id]);
 
   // 1. Fetch Streams from backend
   const loadStreams = async (showLoadingSpinner = false) => {
@@ -250,6 +273,22 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
   // 2. Start Live Stream action
   const handleStartLive = async (stream: StreamRecord) => {
+    const latestProfile = await refreshCurrentUserProfile();
+    if (!latestProfile || latestProfile.id !== currentUser?.id) {
+      setActionError('Unable to verify your current plan and Free streaming quota. Please retry shortly.');
+      return;
+    }
+    setQuotaProfile(latestProfile);
+    const latestTier = getSubscriptionTier(latestProfile);
+    if (latestTier === 'free' && (Number(latestProfile?.free_seconds_used) >= 3600
+      || 3600 - Number(latestProfile?.free_seconds_used || 0) <= 0)) {
+      setActionError('Your 60-minute lifetime Free streaming limit has been reached. Upgrade to a paid plan to start streaming again.');
+      return;
+    }
+    if (isFreeQuotaExhausted) {
+      setActionError('Your 60-minute lifetime Free streaming limit has been reached. Upgrade to a paid plan to start streaming again.');
+      return;
+    }
     setActionLoadingId(stream.id);
     setActionError(null);
     try {
@@ -353,6 +392,17 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
           </div>
         </div>
       </section>
+
+      {isFreeQuotaExhausted && (
+        <section role="alert" className="flex flex-col gap-3 rounded-2xl border border-amber-700/60 bg-amber-950/50 p-4 text-sm text-amber-100 sm:flex-row sm:items-center sm:justify-between">
+          <span>Your 60-minute lifetime Free streaming limit has been reached. Upgrade to a paid plan to start streaming again.</span>
+          {onOpenPlanModal && <button type="button" onClick={onOpenPlanModal} className="shrink-0 rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950 hover:bg-amber-400">Upgrade plan</button>}
+        </section>
+      )}
+
+      {quotaProfileTier === 'free' && !isFreeQuotaExhausted && (
+        <div className="text-xs text-slate-400">Free lifetime streaming used: {Math.floor(freeQuotaUsedSeconds / 60)} of 60 minutes.</div>
+      )}
 
       {/* ==================================================================== */}
       {/* Studio Metrics & Infrastructure Health Overview                       */}
@@ -702,7 +752,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                     {/* Buttons Section (Large, Friendly, Touch-First) */}
                     <div className="space-y-2 pt-2 border-t border-slate-800/80">
                       {/* Primary Toggle: Start Live / Stop Live */}
-                      {isLive || (isTransitioning && stream.status !== 'stopping') ? (
+                        {isLive || (isTransitioning && stream.status !== 'stopping') ? (
                         <button
                           onClick={() => handleStopLive(stream)}
                           disabled={isActionLoading}
@@ -743,18 +793,18 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                       ) : (
                         <button
                           onClick={() => handleStartLive(stream)}
-                          disabled={isActionLoading}
+                          disabled={isActionLoading || isFreeQuotaExhausted}
                           className="w-full flex items-center justify-center space-x-2 py-3 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
                         >
                           {isActionLoading ? (
                             <>
                               <Loader2 className="w-4 h-4 animate-spin" />
-                              <span>Starting live...</span>
+                              <span>{isFreeQuotaExhausted ? 'Quota reached' : 'Start'}</span>
                             </>
                           ) : (
                             <>
                               <Play className="w-4 h-4 fill-current" />
-                              <span>Start</span>
+                              <span>{isFreeQuotaExhausted ? 'Quota reached' : 'Start'}</span>
                             </>
                           )}
                         </button>

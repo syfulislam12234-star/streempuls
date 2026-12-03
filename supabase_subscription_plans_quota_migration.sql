@@ -251,10 +251,13 @@ BEGIN
   END IF;
   v_increment := LEAST(p_seconds, p_max_seconds);
   UPDATE public.profiles
-  SET free_seconds_used = LEAST(p_max_seconds, free_seconds_used + v_increment),
+  SET free_seconds_used = LEAST(3600, free_seconds_used + v_increment),
       free_plan_claimed = TRUE,
       updated_at = now()
-  WHERE id::text = p_user_id AND subscription_tier = 'free'
+  WHERE id::text = p_user_id
+    AND lower(COALESCE(plan_tier, 'free')) IN ('free', 'starter')
+    AND lower(COALESCE(subscription_tier, 'free')) IN ('free', 'starter')
+    AND (paid_plan_tier IS NULL OR paid_plan_expires_at IS NULL OR paid_plan_expires_at <= now())
   RETURNING free_seconds_used INTO v_used;
   v_found := FOUND;
   IF NOT v_found THEN
@@ -262,7 +265,7 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'Free Plan profile not found'; END IF;
     RETURN jsonb_build_object('tracked', FALSE, 'used_seconds', NULL, 'exhausted', FALSE);
   END IF;
-  RETURN jsonb_build_object('tracked', TRUE, 'used_seconds', v_used, 'exhausted', v_used >= p_max_seconds);
+  RETURN jsonb_build_object('tracked', TRUE, 'used_seconds', v_used, 'remaining_seconds', GREATEST(0, 3600 - v_used), 'exhausted', v_used >= 3600);
 END;
 $$;
 

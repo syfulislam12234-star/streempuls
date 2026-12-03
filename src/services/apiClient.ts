@@ -191,6 +191,8 @@ export interface UserProfile {
   plan_tier?: SubscriptionTier;
   subscription_tier: SubscriptionTier;
   subscription_status: SubscriptionStatus;
+  /** Lifetime Free-plan streamed seconds; continuously refreshed while on Free. */
+  free_seconds_used?: number;
   /** Legacy deployments may expose this as `status` rather than `subscription_status`. */
   status?: SubscriptionStatus;
   channel_limit: number;
@@ -834,6 +836,10 @@ export function subscribeToCurrentUserProfile(
     // This keeps profile changes recoverable if Realtime is not enabled yet.
     return () => {};
   }
+}
+
+export async function refreshCurrentUserProfile(): Promise<UserProfile | null> {
+  return getCurrentUserProfileFromSession();
 }
 
 function resolveApiUrl(input: RequestInfo | URL): RequestInfo | URL {

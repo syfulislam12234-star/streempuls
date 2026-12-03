@@ -23,6 +23,7 @@ import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getDiscountedPrice, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
 import { evaluateFreePlanQuota } from './freePlanQuota.js';
+import { getEffectiveQuotaTier, isFreeQuotaExhausted } from './freeStreamQuota.js';
 import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
@@ -2430,13 +2431,8 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
       return streamOwnerProfile;
     };
     const effectiveOwnerTier = (profile) => {
-      const paidPlanLock = getActivePaidPlanLock(profile);
-      if (paidPlanLock) return paidPlanLock.tier;
-      const tier = normalizeSubscriptionTier(profile?.plan_tier || profile?.subscription_tier);
-      const expiresAt = profile?.expires_at ? Date.parse(profile.expires_at) : NaN;
-      return ['basic', 'weekly', 'pro', 'business'].includes(tier) && Number.isFinite(expiresAt) && expiresAt <= Date.now()
-        ? 'free'
-        : tier === 'starter' ? 'free' : tier;
+      const ownerTier = getEffectiveQuotaTier(profile);
+      return ownerTier === 'starter' ? 'free' : ownerTier;
     };
     let initialStream = readStreams().find((stream) => stream.id === req.params.id);
     if (initialStream && getAuthorizedStream(req.streamUser, [initialStream], initialStream.id)) {
@@ -2496,11 +2492,26 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
       getStream: () => readStreams().find((stream) => stream.id === req.params.id),
       getSubscriptionTier: async (stream) => effectiveOwnerTier(await loadStreamOwnerProfile(stream)),
       authorizeFreeQuota: async (stream) => {
-        const owner = await loadStreamOwnerProfile(stream, { refresh: true });
+        let owner;
+        try {
+          owner = await loadStreamOwnerProfile(stream, { refresh: true });
+        } catch {
+          const error = new Error('Unable to verify your current plan and Free streaming quota. Please retry shortly.');
+          error.status = 503;
+          error.code = 'FREE_QUOTA_PROFILE_UNAVAILABLE';
+          throw error;
+        }
+        if (!owner) {
+          const error = new Error('Unable to verify your current plan and Free streaming quota. Please retry shortly.');
+          error.status = 503;
+          error.code = 'FREE_QUOTA_PROFILE_UNAVAILABLE';
+          throw error;
+        }
         if (effectiveOwnerTier(owner) !== 'free') return { allowed: true };
-        const maxSeconds = Math.max(1, Number(getTierConfig('free').max_stream_seconds) || 3600);
-        const quota = evaluateFreePlanQuota(owner, maxSeconds);
-        return quota.allowed ? { ...quota, freePlan: true } : quota;
+      const quota = evaluateFreePlanQuota(owner, 3600);
+        const usedSeconds = Math.max(0, Math.floor(Number(owner.free_seconds_used) || 0));
+        const remainingSeconds = Math.max(0, 3600 - usedSeconds);
+        return { ...quota, usedSeconds, allowed: !isFreeQuotaExhausted(owner) && remainingSeconds > 0, remainingSeconds, freePlan: true };
       },
       authorizeStream: (stream) => getAuthorizedStream(req.streamUser, [stream], stream.id) !== null,
       ensureStreamRecord: async (stream) => {

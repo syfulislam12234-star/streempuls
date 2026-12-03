@@ -43,8 +43,7 @@ import { retryCachePreparation } from './cacheFallback.js';
 import { downloadVideoToLocalFile, resolveLocalUpload } from './localVideoSource.js';
 import { parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryMb, sampleProcessCpuPercent } from './ffmpegProgress.js';
 import { inspectVideoPlanLimits } from './planVideoLimits.js';
-import { createFreeStreamQuota, isFreeQuotaExhausted } from './freeStreamQuota.js';
-import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
+import { createFreeStreamQuota, getEffectiveQuotaTier, inspectFreeQuotaAtWorkerEntry, isFreeQuotaExhausted, loadFreeQuotaProfile } from './freeStreamQuota.js';
 
 dotenv.config();
 
@@ -247,24 +246,6 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     throw new Error('A distributed ownership token is required before FFmpeg can start.');
   }
 
-  const { data: ownerProfile, error: ownerProfileError } = await supabase
-    .from('profiles').select('subscription_tier, plan_tier, free_seconds_used, expires_at, subscription_status, paid_plan_tier, paid_plan_expires_at')
-    .eq('id', job.data.userId).maybeSingle();
-  if (ownerProfileError) throw ownerProfileError;
-  const effectiveTier = getActivePaidPlanLock(ownerProfile)?.tier
-    || (isSubscriptionExpired(ownerProfile) ? 'free' : String(ownerProfile?.subscription_tier || ownerProfile?.plan_tier || 'free').toLowerCase());
-  const isFreePlan = !isPaidPlanTier(effectiveTier);
-  if (isFreePlan && isFreeQuotaExhausted(ownerProfile, 3600)) {
-    const message = 'Your 60-minute lifetime Free Plan streaming quota has been used. Upgrade to a paid plan to continue streaming.';
-    await updateStreamWhenOwned(supabase, {
-      streamId,
-      token: ownershipToken,
-      updates: { status: 'failed', ffmpeg_pid: null, last_error: message, updated_at: new Date().toISOString() },
-      release: true,
-    });
-    throw new UnrecoverableError(message);
-  }
-
   // Keep the YouTube backup separate from secondary tee outputs; the backup
   // becomes the primary endpoint only after an FFmpeg failure and reconnect.
   const destinationPlan = buildStreamDestinationPlan({
@@ -428,6 +409,37 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     throw new Error('The stream is owned by another runtime or has a current heartbeat.');
   }
 
+  // Reload the owner profile at job execution time. Queue payloads can become
+  // stale while waiting; only the current paid entitlement and lifetime usage
+  // decide whether FFmpeg may start.
+  let entry;
+  try {
+    entry = await inspectFreeQuotaAtWorkerEntry({
+      userId: job.data.userId,
+      loadProfile: (userId) => loadFreeQuotaProfile(supabase, userId),
+      markExhausted: async () => {},
+    });
+  } catch (error) {
+    await updateStreamWhenOwned(supabase, {
+      streamId,
+      token: ownershipToken,
+      updates: { status: 'failed', ffmpeg_pid: null, last_error: 'Unable to verify Free streaming quota.', updated_at: new Date().toISOString() },
+      release: true,
+    }).catch(() => false);
+    throw error;
+  }
+  if (entry.exhausted || (entry.free && isFreeQuotaExhausted(entry.profile))) {
+    const message = 'Your 60-minute lifetime Free Plan streaming quota has been used. Upgrade to a paid plan to continue streaming.';
+    await updateStreamWhenOwned(supabase, {
+      streamId,
+      token: ownershipToken,
+      updates: { status: 'failed', ffmpeg_pid: null, last_error: message, updated_at: new Date().toISOString() },
+      release: true,
+    }).catch(() => false);
+    throw new UnrecoverableError(message);
+  }
+  const isFreePlan = getEffectiveQuotaTier(entry.profile) === 'free';
+
   return new Promise((resolve, reject) => {
     let reconnectAttempts = 0;
     let youtubeBackupActive = false;
@@ -468,27 +480,43 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       updates,
       release,
     });
-    const isFreePlan = !isPaidPlanTier(effectiveTier);
+    let freeQuotaFlushPromise = Promise.resolve();
     let freeQuotaTimer = null;
     let freeQuotaLastTickAt = null;
     const freeQuota = isFreePlan ? createFreeStreamQuota({
-      maxSeconds: Math.max(1, Number(job.data.freeMaxSeconds) || 3600),
+      maxSeconds: 3600,
       consumeSeconds: async (seconds) => {
         const { data, error } = await supabase.rpc('consume_free_stream_seconds', {
           p_user_id: job.data.userId,
           p_seconds: seconds,
-          p_max_seconds: Math.max(1, Number(job.data.freeMaxSeconds) || 3600),
+          p_max_seconds: 3600,
         });
-        if (error) throw error;
-        return Array.isArray(data) ? data[0] : data;
+        if (error) {
+          const { data: profile, error: profileError } = await supabase.from('profiles')
+            .select('free_seconds_used').eq('id', job.data.userId).maybeSingle();
+          if (profileError) throw error;
+          if (Number(profile?.free_seconds_used) >= 3600) {
+            return { tracked: true, used_seconds: Number(profile.free_seconds_used), remaining_seconds: 0, exhausted: true };
+          }
+          if (!profile) throw error;
+          streamController.stopReason = 'Free quota accounting unavailable';
+          void streamController.stop('Free quota accounting unavailable');
+          throw new UnrecoverableError('Free quota accounting unavailable');
+        }
+        const result = Array.isArray(data) ? data[0] : data;
+        if (result?.tracked === false) return { tracked: false, exhausted: false };
+        if (result?.exhausted === true || Number(result?.remaining_seconds) <= 0 || Number(result?.used_seconds) >= 3600) {
+          streamController.stopReason = 'Free lifetime streaming quota exhausted';
+        }
+        return result;
       },
       stop: async (reason) => {
         if (freeQuotaTimer) clearInterval(freeQuotaTimer);
         freeQuotaTimer = null;
+        streamController.stopReason = reason;
         await streamController.stop(reason);
       },
     }) : null;
-    const flushFreeQuota = () => freeQuota?.addSeconds(0) ?? Promise.resolve();
     const setFreeQuotaLive = (isLive) => {
       if (!freeQuota || streamController.isIntentionalStop) return;
       if (isLive && !freeQuotaTimer) {
@@ -497,8 +525,9 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           const now = Date.now();
           const delta = Math.max(0, Math.floor((now - freeQuotaLastTickAt) / 1000));
           freeQuotaLastTickAt += delta * 1000;
-          void freeQuota.addSeconds(delta).catch((error) => {
+          freeQuotaFlushPromise = freeQuotaFlushPromise.then(() => freeQuota.addSeconds(delta)).catch((error) => {
             console.error('[Free Quota] Usage accounting failed; stopping stream:', error?.message || error);
+            streamController.stopReason = 'Free quota accounting unavailable';
             void streamController.stop('Free quota accounting unavailable');
           });
         }, 1000);
@@ -508,10 +537,12 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         freeQuotaTimer = null;
         const delta = Math.max(0, Math.floor((Date.now() - freeQuotaLastTickAt) / 1000));
         freeQuotaLastTickAt = null;
-        void freeQuota.addSeconds(delta).catch((error) => {
-          console.error('[Free Quota] Usage accounting failed; stopping stream:', error?.message || error);
-          void streamController.stop('Free quota accounting unavailable');
-        });
+        freeQuotaFlushPromise = freeQuotaFlushPromise.then(() => freeQuota.addSeconds(delta))
+          .then(() => freeQuota.drain()).catch((error) => {
+            console.error('[Free Quota] Usage accounting failed; stopping stream:', error?.message || error);
+            streamController.stopReason = 'Free quota accounting unavailable';
+            void streamController.stop('Free quota accounting unavailable');
+          });
       }
     };
 
@@ -530,20 +561,27 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       isIntentionalStop: false,
       stop: async (reason = 'User requested stop', { startupReconciliation = false } = {}) => {
         isTerminated = true;
+        streamController.stopReason = reason;
         streamController.isIntentionalStop = true;
         streamStartController.abort();
         if (freeQuotaTimer) {
-          const elapsed = Math.max(0, Math.floor((Date.now() - freeQuotaLastTickAt) / 1000));
-          freeQuotaLastTickAt = null;
           clearInterval(freeQuotaTimer);
           freeQuotaTimer = null;
-          await freeQuota?.addSeconds(elapsed).catch(() => {});
+          if (!['Free lifetime streaming quota exhausted', 'Free quota accounting unavailable'].includes(reason)) {
+            const elapsed = Math.max(0, Math.floor((Date.now() - freeQuotaLastTickAt) / 1000));
+            freeQuotaLastTickAt = null;
+            freeQuotaFlushPromise = freeQuotaFlushPromise.then(() => freeQuota?.addSeconds(elapsed)).catch(() => {});
+          }
         }
-        setFreeQuotaLive(false);
         try {
-          await flushFreeQuota();
+          await freeQuotaFlushPromise;
+          await freeQuota?.drain();
         } catch (error) {
           console.error('[Free Quota] Final usage write failed:', error?.message || error);
+          if (reason !== 'Free lifetime streaming quota exhausted') {
+            streamController.stopReason = 'Free quota accounting unavailable';
+            reason = 'Free quota accounting unavailable';
+          }
         }
         if (reconnectTimeout) {
           clearTimeout(reconnectTimeout);
@@ -570,9 +608,11 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (activeStreams.get(streamId) === streamController) activeStreams.delete(streamId);
 
         const released = startupReconciliation ? true : await updateOwnedStream({
-          status: 'stopped',
+          status: ['Free lifetime streaming quota exhausted', 'Free quota accounting unavailable'].includes(reason) ? 'failed' : 'stopped',
           ffmpeg_pid: null,
-          last_error: null,
+          last_error: reason === 'Free lifetime streaming quota exhausted'
+            ? 'Your 60-minute lifetime Free Plan streaming quota has been used. Upgrade to a paid plan to continue streaming.'
+            : streamController.stopReason === 'Free quota accounting unavailable' ? 'Free quota accounting unavailable' : null,
           updated_at: new Date().toISOString(),
           last_stopped_at: new Date().toISOString(),
         }, true).catch(() => false);
@@ -587,8 +627,11 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (!startupReconciliation) {
           await publishTelemetry({
             streamId,
-            status: 'stopped',
-            health_status: 'warning',
+            status: ['Free lifetime streaming quota exhausted', 'Free quota accounting unavailable'].includes(reason) ? 'failed' : 'stopped',
+            health_status: ['Free lifetime streaming quota exhausted', 'Free quota accounting unavailable'].includes(reason) ? 'error' : 'warning',
+            last_error: reason === 'Free lifetime streaming quota exhausted'
+              ? 'Your 60-minute lifetime Free Plan streaming quota has been used. Upgrade to a paid plan to continue streaming.'
+              : reason === 'Free quota accounting unavailable' ? 'Free quota accounting unavailable' : undefined,
             timestamp: new Date().toISOString(),
           });
         }
@@ -1198,9 +1241,20 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
         if (progressWatchdogTimer) { clearInterval(progressWatchdogTimer); progressWatchdogTimer = null; }
         if (freeQuota) {
-          setFreeQuotaLive(false);
-          try { await flushFreeQuota(); } catch (error) {
+          if (streamController.stopReason === 'Free lifetime streaming quota exhausted') {
+            if (freeQuotaTimer) clearInterval(freeQuotaTimer);
+            freeQuotaTimer = null;
+            freeQuotaLastTickAt = null;
+          } else {
+            setFreeQuotaLive(false);
+          }
+          try {
+            await freeQuotaFlushPromise;
+            await freeQuota.drain();
+          } catch (error) {
             console.error('[Free Quota] Usage flush at FFmpeg close failed:', error?.message || error);
+            streamController.stopReason = 'Free quota accounting unavailable';
+            void streamController.stop('Free quota accounting unavailable');
           }
         }
 
@@ -1209,13 +1263,20 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (streamController.isIntentionalStop || isTerminated) {
           try {
             await updateOwnedStream({
-              status: 'stopped',
+              status: ['Free lifetime streaming quota exhausted', 'Free quota accounting unavailable'].includes(streamController.stopReason) ? 'failed' : 'stopped',
               ffmpeg_pid: null,
-              last_error: null,
+              last_error: streamController.stopReason === 'Free lifetime streaming quota exhausted'
+                ? 'Your 60-minute lifetime Free Plan streaming quota has been used. Upgrade to a paid plan to continue streaming.'
+                : streamController.stopReason === 'Free quota accounting unavailable' ? 'Free quota accounting unavailable' : null,
               updated_at: new Date().toISOString(),
             }, true);
           } catch {}
-          await publishTelemetry({ streamId, status: 'stopped', health_status: 'warning', timestamp: new Date().toISOString() });
+          await publishTelemetry({
+            streamId,
+            status: ['Free lifetime streaming quota exhausted', 'Free quota accounting unavailable'].includes(streamController.stopReason) ? 'failed' : 'stopped',
+            health_status: ['Free lifetime streaming quota exhausted', 'Free quota accounting unavailable'].includes(streamController.stopReason) ? 'error' : 'warning',
+            timestamp: new Date().toISOString(),
+          });
           await releaseCachedR2Source();
           console.log(`[FFmpeg Exit] Stream ${streamId} idle (intentionally stopped/terminated)`);
           resolve();
@@ -1466,22 +1527,44 @@ export const streamWorker = new Worker(
     if (job.name === 'start-stream') {
       const streamId = job.data?.streamId;
       if (typeof streamId !== 'string' || !streamId) throw new Error('Stream start job is missing its stream ID.');
-      const result = await runWithStreamLease({
-        redis: redisClient,
-        streamId,
-        run: async (lease) => {
-          const abortController = new AbortController();
-          const pendingStart = { abortController, jobId: job.id };
-          pendingStreamStarts.set(streamId, pendingStart);
-          try {
-            return await launchFfmpegStream(job, lease, abortController.signal);
-          } finally {
-            if (pendingStreamStarts.get(streamId) === pendingStart) pendingStreamStarts.delete(streamId);
+      if (!job.data?.userId) throw new Error('Stream start job is missing its owner ID.');
+      try {
+        const result = await runWithStreamLease({
+          redis: redisClient,
+          streamId,
+          run: async (lease) => {
+            const abortController = new AbortController();
+            const pendingStart = { abortController, jobId: job.id };
+            pendingStreamStarts.set(streamId, pendingStart);
+            try {
+              return await launchFfmpegStream(job, lease, abortController.signal);
+            } finally {
+              if (pendingStreamStarts.get(streamId) === pendingStart) pendingStreamStarts.delete(streamId);
+            }
           }
-        },
-      });
-      if (!result.acquired) {
-        console.log(`[Distributed Stream Lock] Stream ${streamId} is owned by another worker; duplicate job will not spawn FFmpeg.`);
+        });
+        if (!result.acquired) {
+          console.log(`[Distributed Stream Lock] Stream ${streamId} is owned by another worker; duplicate job will not spawn FFmpeg.`);
+        }
+      } catch (error) {
+        const quotaMessage = 'Your 60-minute lifetime Free Plan streaming quota has been used. Upgrade to a paid plan to continue streaming.';
+        const streamController = activeStreams.get(streamId);
+        const quotaAccountingFailed = streamController?.stopReason === 'Free quota accounting unavailable';
+        if ((error?.name === 'UnrecoverableError' && error.message === quotaMessage) || quotaAccountingFailed) {
+          const { data: current, error: readError } = await supabase.from('streams').select('user_id').eq('id', streamId).maybeSingle();
+          if (readError) console.error(`[Free Quota] Could not read stream owner for ${streamId}:`, readError.message);
+          const userId = current?.user_id || job.data?.userId;
+          if (userId) {
+            const { error: persistError } = await supabase.from('streams').update({
+              status: 'failed', ffmpeg_pid: null, last_error: quotaAccountingFailed ? 'Free quota accounting unavailable' : quotaMessage, updated_at: new Date().toISOString(),
+            }).eq('id', streamId).eq('user_id', userId);
+            if (persistError) console.error(`[Free Quota] Could not persist exhausted stream ${streamId}:`, persistError.message);
+          }
+          const payload = JSON.stringify({ streamId, status: 'failed', health_status: 'error', last_error: quotaAccountingFailed ? 'Free quota accounting unavailable' : quotaMessage, timestamp: new Date().toISOString() });
+          await redisClient.publish(`stream:telemetry:${streamId}`, payload).catch(() => {});
+          await redisClient.publish('stream-telemetry-events', payload).catch(() => {});
+        }
+        throw error;
       }
     }
   },
