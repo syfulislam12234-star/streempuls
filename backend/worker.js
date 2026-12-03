@@ -43,6 +43,7 @@ import { retryCachePreparation } from './cacheFallback.js';
 import { downloadVideoToLocalFile, resolveLocalUpload } from './localVideoSource.js';
 import { parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryMb, sampleProcessCpuPercent } from './ffmpegProgress.js';
 import { inspectVideoPlanLimits } from './planVideoLimits.js';
+import { createFreeStreamQuota } from './freeStreamQuota.js';
 
 dotenv.config();
 
@@ -448,78 +449,50 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       updates,
       release,
     });
-    const freeQuota = job.data.freePlan === true ? {
+    const { data: ownerProfile, error: ownerProfileError } = await supabase
+      .from('profiles').select('subscription_tier').eq('id', job.data.userId).maybeSingle();
+    if (ownerProfileError) throw ownerProfileError;
+    const isFreePlan = String(ownerProfile?.subscription_tier || '').toLowerCase() === 'free';
+    let freeQuotaTimer = null;
+    let freeQuotaLastTickAt = null;
+    const freeQuota = isFreePlan ? createFreeStreamQuota({
       maxSeconds: Math.max(1, Number(job.data.freeMaxSeconds) || 3600),
-      pendingSeconds: 0,
-      timer: null,
-      flushPromise: Promise.resolve(),
-      lastTickAt: null,
-      busy: false,
-    } : null;
-    const flushFreeQuota = () => {
-      if (!freeQuota) return Promise.resolve();
-      if (freeQuota.busy) return freeQuota.flushPromise;
-      if (freeQuota.pendingSeconds <= 0) return freeQuota.flushPromise;
-      freeQuota.busy = true;
-      const seconds = freeQuota.pendingSeconds;
-      freeQuota.pendingSeconds = 0;
-      freeQuota.flushPromise = (async () => {
-        try {
-          const { data, error } = await supabase.rpc('consume_free_stream_seconds', {
-            p_user_id: job.data.userId,
-            p_seconds: seconds,
-            p_max_seconds: freeQuota.maxSeconds,
-          });
-          if (error) throw error;
-          const result = Array.isArray(data) ? data[0] : data;
-          if (result?.tracked === false) {
-            freeQuota.timer && clearInterval(freeQuota.timer);
-            freeQuota.timer = null;
-            freeQuota.pendingSeconds = 0;
-            void streamController.stop('Free quota account changed');
-          } else if (result?.exhausted === true || Number(result?.used_seconds) >= freeQuota.maxSeconds) {
-            if (freeQuota.timer) clearInterval(freeQuota.timer);
-            freeQuota.timer = null;
-            freeQuota.pendingSeconds = 0;
-            void streamController.stop('Free lifetime streaming quota exhausted');
-          }
-        } catch (error) {
-          freeQuota.pendingSeconds += seconds;
-          throw error;
-        } finally {
-          freeQuota.busy = false;
-          if (freeQuota.pendingSeconds > 0 && !streamController.isIntentionalStop) {
-            queueMicrotask(() => void flushFreeQuota().catch((error) => {
-              console.error('[Free Quota] Usage accounting failed; stopping stream:', error?.message || error);
-              void streamController.stop('Free quota accounting unavailable');
-            }));
-          }
-        }
-      })();
-      return freeQuota.flushPromise;
-    };
+      consumeSeconds: async (seconds) => {
+        const { data, error } = await supabase.rpc('consume_free_stream_seconds', {
+          p_user_id: job.data.userId,
+          p_seconds: seconds,
+          p_max_seconds: Math.max(1, Number(job.data.freeMaxSeconds) || 3600),
+        });
+        if (error) throw error;
+        return Array.isArray(data) ? data[0] : data;
+      },
+      stop: async (reason) => {
+        if (freeQuotaTimer) clearInterval(freeQuotaTimer);
+        freeQuotaTimer = null;
+        await streamController.stop(reason);
+      },
+    }) : null;
+    const flushFreeQuota = () => freeQuota?.addSeconds(0) ?? Promise.resolve();
     const setFreeQuotaLive = (isLive) => {
       if (!freeQuota || streamController.isIntentionalStop) return;
-      if (isLive && !freeQuota.timer) {
-        freeQuota.lastTickAt = Date.now();
-        freeQuota.timer = setInterval(() => {
+      if (isLive && !freeQuotaTimer) {
+        freeQuotaLastTickAt = Date.now();
+        freeQuotaTimer = setInterval(() => {
           const now = Date.now();
-          const delta = Math.max(0, Math.floor((now - freeQuota.lastTickAt) / 1000));
-          freeQuota.lastTickAt += delta * 1000;
-          freeQuota.pendingSeconds += delta;
-          void flushFreeQuota().catch((error) => {
+          const delta = Math.max(0, Math.floor((now - freeQuotaLastTickAt) / 1000));
+          freeQuotaLastTickAt += delta * 1000;
+          void freeQuota.addSeconds(delta).catch((error) => {
             console.error('[Free Quota] Usage accounting failed; stopping stream:', error?.message || error);
             void streamController.stop('Free quota accounting unavailable');
           });
         }, 1000);
-        freeQuota.timer.unref?.();
-      } else if (!isLive && freeQuota.timer) {
-        clearInterval(freeQuota.timer);
-        freeQuota.timer = null;
-        const delta = Math.max(0, Math.floor((Date.now() - freeQuota.lastTickAt) / 1000));
-        freeQuota.pendingSeconds += delta;
-        freeQuota.lastTickAt = null;
-        void flushFreeQuota().catch((error) => {
+        freeQuotaTimer.unref?.();
+      } else if (!isLive && freeQuotaTimer) {
+        clearInterval(freeQuotaTimer);
+        freeQuotaTimer = null;
+        const delta = Math.max(0, Math.floor((Date.now() - freeQuotaLastTickAt) / 1000));
+        freeQuotaLastTickAt = null;
+        void freeQuota.addSeconds(delta).catch((error) => {
           console.error('[Free Quota] Usage accounting failed; stopping stream:', error?.message || error);
           void streamController.stop('Free quota accounting unavailable');
         });
@@ -543,17 +516,16 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         isTerminated = true;
         streamController.isIntentionalStop = true;
         streamStartController.abort();
-        if (freeQuota?.timer) {
-          const elapsed = Math.max(0, Math.floor((Date.now() - freeQuota.lastTickAt) / 1000));
-          freeQuota.pendingSeconds += elapsed;
-          freeQuota.lastTickAt = null;
-          clearInterval(freeQuota.timer);
-          freeQuota.timer = null;
+        if (freeQuotaTimer) {
+          const elapsed = Math.max(0, Math.floor((Date.now() - freeQuotaLastTickAt) / 1000));
+          freeQuotaLastTickAt = null;
+          clearInterval(freeQuotaTimer);
+          freeQuotaTimer = null;
+          await freeQuota?.addSeconds(elapsed).catch(() => {});
         }
         setFreeQuotaLive(false);
         try {
           await flushFreeQuota();
-          await freeQuota?.flushPromise;
         } catch (error) {
           console.error('[Free Quota] Final usage write failed:', error?.message || error);
         }
