@@ -194,7 +194,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <img
                 src={logoImg}
                 alt="StreamPulse"
-                className="w-full h-full object-contain p-0.5"
+                className="w-full h-full object-contain scale-[1.45]"
               />
               {activeStreamsCount > 0 && (
                 <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-emerald-500 ring-1 ring-slate-950" />
