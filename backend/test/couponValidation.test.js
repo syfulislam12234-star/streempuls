@@ -59,6 +59,18 @@ test('manual payment charges the 33%-off catalog price for every paid tier', asy
   }
 });
 
+test('weekly manual payment charges exactly 300 BDT without coupon or sale discount', async () => {
+  const pricing = await resolveManualPaymentPricing({ planTier: 'weekly', couponCode: 'IGNORED' }, {
+    getTierConfigForPurchase: () => ({ price_bdt: 300 }),
+    validateCoupon: async () => ({ ok: false, status: 400, error: 'Weekly must not validate coupons' }),
+  });
+
+  assert.equal(pricing.ok, true);
+  assert.equal(pricing.originalPrice, 300);
+  assert.equal(pricing.discountedPrice, 300);
+  assert.equal(pricing.amountBdt, 300);
+});
+
 test('manual payment pricing ignores client amounts and applies the fixed Basic coupon discount', async () => {
   let validationArgs;
   const pricing = await resolveManualPaymentPricing({

@@ -27,6 +27,17 @@ test('recognizes active paid subscriptions created before entitlement retention'
   assert.deepEqual(lock, { tier: 'business', expiresAt: Date.parse(future) });
 });
 
+test('recognizes the weekly plan as a paid seven-day entitlement', () => {
+  const profile = {
+    plan_tier: 'weekly',
+    subscription_tier: 'weekly',
+    subscription_status: 'active',
+    expires_at: future,
+  };
+  assert.equal(isPaidPlanTier('weekly'), true);
+  assert.deepEqual(getActivePaidPlanLock(profile, now), { tier: 'weekly', expiresAt: Date.parse(future) });
+});
+
 test('does not lock expired or unpaid plans', () => {
   assert.equal(getActivePaidPlanLock({
     subscription_tier: 'basic', subscription_status: 'active', expires_at: '2026-11-12T11:59:59.999Z',
