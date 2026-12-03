@@ -386,7 +386,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
           Subscription Plans &amp; Quotas
         </h2>
         <p className="text-sm text-slate-400">
-          Select a subscription tier to configure your live broadcast channels, video storage, and streaming hours.
+          Choose a plan for your stream slots, video storage, and streaming time.
         </p>
       </div>
 

@@ -158,20 +158,20 @@ INSERT INTO public.app_plans
    is_brand_free, badge_text, price_note, is_popular, features, display_order, is_active, is_visible)
 VALUES
   ('free', 'Free Plan', 0, NULL, 1, 1, 1, 3600, 1, 720, 4000, TRUE, FALSE,
-   '60 Minutes Lifetime', '60 minutes total lifetime streaming · 720p · up to 4 Mbps', FALSE,
-   '["1 Channel live broadcast","1 Video live loop","60 minutes total streaming for the lifetime of your account (never resets)","Crystal-clear 720p HD quality (up to 4 Mbps)","No live backup","Automated Power of StreamPulse watermark"]'::jsonb, 1, TRUE, TRUE),
+    '60 Minutes Lifetime', '60 minutes of lifetime streaming · 720p HD', FALSE,
+    '["1 Stream Slot live broadcast","1 Video live loop","60 minutes of lifetime streaming (never resets)","Crystal-clear 720p HD quality","No live backup","Automated Power of StreamPulse watermark & app link in description"]'::jsonb, 1, TRUE, TRUE),
   ('weekly', '7-Day Plan', 300, 7, 1, 1, NULL, NULL, 5, 1080, 6000, FALSE, TRUE,
-   '7 Days', '7-day subscription · single channel · up to 6 Mbps', FALSE,
-   '["1 Channel live broadcast","1 Video live loop","720p HD or 1080p Full HD quality (up to 6 Mbps)","Secure 5 GB video storage","7 days from manual activation","Brand-Free (No Watermark)"]'::jsonb, 2, TRUE, TRUE),
+    '7 Days', '7-day subscription · 1 stream slot', FALSE,
+    '["1 Stream Slot live broadcast","1 Video live loop","720p HD or 1080p Full HD quality","Secure 5 GB video storage","7 days from manual activation","Brand-Free (No Watermark)"]'::jsonb, 2, TRUE, TRUE),
   ('basic', 'Basic Plan', 1200, 30, 1, 1, NULL, NULL, 5, 1080, 6000, FALSE, TRUE,
-   '30 Days', 'Single channel continuous stream · up to 6 Mbps', FALSE,
-   '["1 Channel live broadcast","1 Video live loop","720p HD or 1080p Full HD quality (up to 6 Mbps)","Secure 5 GB video storage","Free live backup","Non-stop 24/7 continuous streaming","Brand-Free (No Watermark)"]'::jsonb, 3, TRUE, TRUE),
+    '30 Days', '1 stream slot · continuous streaming', FALSE,
+    '["1 Stream Slot live broadcast","1 Video live loop","720p HD or 1080p Full HD quality","Secure 5 GB video storage","Free live backup","Non-stop 24/7 continuous streaming","Brand-Free (No Watermark)"]'::jsonb, 3, TRUE, TRUE),
   ('pro', 'Pro Plan', 3500, 30, 3, 3, NULL, NULL, 15, 1080, 8000, FALSE, TRUE,
-   '30 Days', 'Multi-channel 24/7 broadcasting · up to 8 Mbps', TRUE,
-   '["3 Channels live broadcast","3 Videos live loops","720p HD or 1080p Full HD quality (up to 8 Mbps)","Secure 15 GB video storage","Free live backup","Non-stop 24/7 continuous streaming","Brand-Free (No Watermark)"]'::jsonb, 4, TRUE, TRUE),
+    '30 Days', '3 stream slots · continuous streaming', TRUE,
+    '["3 Stream Slots live broadcast","3 Videos live loops","720p HD or 1080p Full HD quality","Secure 15 GB video storage","Free live backup","Non-stop 24/7 continuous streaming","Brand-Free (No Watermark)"]'::jsonb, 4, TRUE, TRUE),
   ('business', 'Business Plan', 8000, 30, 5, 5, NULL, NULL, 50, 1080, 8000, FALSE, TRUE,
-   '30 Days', 'High-capacity continuous studio · 1080p only · up to 8 Mbps', FALSE,
-   '["5 Channels live broadcast","5 Videos live loops","1080p Full HD only (up to 8 Mbps)","Secure 50 GB video storage","Free live backup","Non-stop 24/7 continuous streaming","Brand-Free (No Watermark)"]'::jsonb, 5, TRUE, TRUE)
+    '30 Days', '5 stream slots · continuous streaming', FALSE,
+    '["5 Stream Slots live broadcast","5 Videos live loops","1080p Full HD quality","Secure 50 GB video storage","Free live backup","Non-stop 24/7 continuous streaming","Brand-Free (No Watermark)"]'::jsonb, 5, TRUE, TRUE)
 ON CONFLICT (tier) DO UPDATE SET
   display_name = EXCLUDED.display_name,
   price_bdt = EXCLUDED.price_bdt,

@@ -41,9 +41,11 @@ test('plan catalog keeps defaults when Supabase is unavailable', async () => {
   assert.equal(DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === 'weekly').duration_days, 7);
   const planText = DEFAULT_PLAN_CATALOG.map((plan) => [plan.price_note, ...plan.features].join(' ')).join(' ');
   assert.doesNotMatch(planText, /2K|QHD/i);
-  assert.match(DEFAULT_PLAN_CATALOG[2].price_note, /6 Mbps/);
-  assert.match(DEFAULT_PLAN_CATALOG[3].price_note, /8 Mbps/);
-  assert.match(DEFAULT_PLAN_CATALOG[4].price_note, /1080p only.*8 Mbps/);
+  assert.doesNotMatch(planText, /Mbps/i);
+  assert.doesNotMatch(planText, /\bchannels?\b/i);
+  assert.match(DEFAULT_PLAN_CATALOG[0].features[0], /^1 Stream Slot live broadcast$/);
+  assert.match(DEFAULT_PLAN_CATALOG[3].features[0], /^3 Stream Slots live broadcast$/);
+  assert.match(DEFAULT_PLAN_CATALOG[4].features[0], /^5 Stream Slots live broadcast$/);
 });
 
 test('tier config merges catalog values over defaults', async () => {
