@@ -213,6 +213,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
             )}
           </div>
 
+          <span className="hidden sm:inline text-[10px] font-medium text-slate-500 shrink-0 mr-2">26.1.0</span>
+
           {/* Desktop Collapse / Expand Toggle Button */}
           <button
             onClick={onToggleCollapse}
