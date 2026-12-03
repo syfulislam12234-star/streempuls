@@ -448,6 +448,83 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       updates,
       release,
     });
+    const freeQuota = job.data.freePlan === true ? {
+      maxSeconds: Math.max(1, Number(job.data.freeMaxSeconds) || 3600),
+      pendingSeconds: 0,
+      timer: null,
+      flushPromise: Promise.resolve(),
+      lastTickAt: null,
+      busy: false,
+    } : null;
+    const flushFreeQuota = () => {
+      if (!freeQuota) return Promise.resolve();
+      if (freeQuota.busy) return freeQuota.flushPromise;
+      if (freeQuota.pendingSeconds <= 0) return freeQuota.flushPromise;
+      freeQuota.busy = true;
+      const seconds = freeQuota.pendingSeconds;
+      freeQuota.pendingSeconds = 0;
+      freeQuota.flushPromise = (async () => {
+        try {
+          const { data, error } = await supabase.rpc('consume_free_stream_seconds', {
+            p_user_id: job.data.userId,
+            p_seconds: seconds,
+            p_max_seconds: freeQuota.maxSeconds,
+          });
+          if (error) throw error;
+          const result = Array.isArray(data) ? data[0] : data;
+          if (result?.tracked === false) {
+            freeQuota.timer && clearInterval(freeQuota.timer);
+            freeQuota.timer = null;
+            freeQuota.pendingSeconds = 0;
+            void streamController.stop('Free quota account changed');
+          } else if (result?.exhausted === true || Number(result?.used_seconds) >= freeQuota.maxSeconds) {
+            if (freeQuota.timer) clearInterval(freeQuota.timer);
+            freeQuota.timer = null;
+            freeQuota.pendingSeconds = 0;
+            void streamController.stop('Free lifetime streaming quota exhausted');
+          }
+        } catch (error) {
+          freeQuota.pendingSeconds += seconds;
+          throw error;
+        } finally {
+          freeQuota.busy = false;
+          if (freeQuota.pendingSeconds > 0 && !streamController.isIntentionalStop) {
+            queueMicrotask(() => void flushFreeQuota().catch((error) => {
+              console.error('[Free Quota] Usage accounting failed; stopping stream:', error?.message || error);
+              void streamController.stop('Free quota accounting unavailable');
+            }));
+          }
+        }
+      })();
+      return freeQuota.flushPromise;
+    };
+    const setFreeQuotaLive = (isLive) => {
+      if (!freeQuota || streamController.isIntentionalStop) return;
+      if (isLive && !freeQuota.timer) {
+        freeQuota.lastTickAt = Date.now();
+        freeQuota.timer = setInterval(() => {
+          const now = Date.now();
+          const delta = Math.max(0, Math.floor((now - freeQuota.lastTickAt) / 1000));
+          freeQuota.lastTickAt += delta * 1000;
+          freeQuota.pendingSeconds += delta;
+          void flushFreeQuota().catch((error) => {
+            console.error('[Free Quota] Usage accounting failed; stopping stream:', error?.message || error);
+            void streamController.stop('Free quota accounting unavailable');
+          });
+        }, 1000);
+        freeQuota.timer.unref?.();
+      } else if (!isLive && freeQuota.timer) {
+        clearInterval(freeQuota.timer);
+        freeQuota.timer = null;
+        const delta = Math.max(0, Math.floor((Date.now() - freeQuota.lastTickAt) / 1000));
+        freeQuota.pendingSeconds += delta;
+        freeQuota.lastTickAt = null;
+        void flushFreeQuota().catch((error) => {
+          console.error('[Free Quota] Usage accounting failed; stopping stream:', error?.message || error);
+          void streamController.stop('Free quota accounting unavailable');
+        });
+      }
+    };
 
   console.log("[FFmpeg Engine] Preparing stream " + streamId + " | Destinations: " + activeDestinations.length);
   console.log("[FFmpeg Engine] Source: " + redactUrlQuery(inputSource) + " | Vertical: " + isVertical + " | DirectCopy: true");
@@ -466,6 +543,20 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         isTerminated = true;
         streamController.isIntentionalStop = true;
         streamStartController.abort();
+        if (freeQuota?.timer) {
+          const elapsed = Math.max(0, Math.floor((Date.now() - freeQuota.lastTickAt) / 1000));
+          freeQuota.pendingSeconds += elapsed;
+          freeQuota.lastTickAt = null;
+          clearInterval(freeQuota.timer);
+          freeQuota.timer = null;
+        }
+        setFreeQuotaLive(false);
+        try {
+          await flushFreeQuota();
+          await freeQuota?.flushPromise;
+        } catch (error) {
+          console.error('[Free Quota] Final usage write failed:', error?.message || error);
+        }
         if (reconnectTimeout) {
           clearTimeout(reconnectTimeout);
           reconnectTimeout = null;
@@ -1056,6 +1147,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           }
           rtmpConfirmed = true;
           telemetryPayload.status = 'live';
+          setFreeQuotaLive(true);
         }
 
         await publishTelemetry(telemetryPayload);
@@ -1117,6 +1209,12 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (leaseLostError) return;
         if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
         if (progressWatchdogTimer) { clearInterval(progressWatchdogTimer); progressWatchdogTimer = null; }
+        if (freeQuota) {
+          setFreeQuotaLive(false);
+          try { await flushFreeQuota(); } catch (error) {
+            console.error('[Free Quota] Usage flush at FFmpeg close failed:', error?.message || error);
+          }
+        }
 
         console.log(`[FFmpeg Close] Stream ${streamId} exited (code=${code ?? 'N/A'}, signal=${signal ?? 'NONE'})`);
 
@@ -1171,9 +1269,9 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             streamId,
             persist: (id, updates, release) => updateStreamWhenOwned(supabase, {
               streamId: id, token: ownershipToken, updates, release,
-            }),
-            publish: (payload) => publishTelemetry(payload),
-          });
+        void streamController.stop('Free lifetime streaming quota exhausted');
+      }
+    };
         } else {
           await updateOwnedStream({
             status: 'failed', ffmpeg_pid: null, last_error: message, updated_at: new Date().toISOString(),

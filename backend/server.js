@@ -22,6 +22,7 @@ import { getSupabaseStreamChannelUsage, StreamChannelLimitError, RUNNING_STREAM_
 import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getDiscountedPrice, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
+import { evaluateFreePlanQuota } from './freePlanQuota.js';
 import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
@@ -392,7 +393,7 @@ function normalizeStreamPayload(payload = {}) {
 
 function normalizeSubscriptionTier(tier) {
   const normalized = typeof tier === 'string' ? tier.trim().toLowerCase() : '';
-  return ['free', 'starter', 'basic', 'pro', 'business'].includes(normalized) ? normalized : 'free';
+  return ['free', 'starter', 'weekly', 'basic', 'pro', 'business'].includes(normalized) ? normalized : 'free';
 }
 
 function getProfileTier(profile) {
@@ -404,9 +405,9 @@ function getProfileTier(profile) {
   const legacyTier = typeof profile?.plan_tier === 'string'
     ? profile.plan_tier.trim().toLowerCase()
     : '';
-  const tier = ['free', 'starter', 'basic', 'pro', 'business'].includes(currentTier)
+  const tier = ['free', 'starter', 'weekly', 'basic', 'pro', 'business'].includes(currentTier)
     ? currentTier
-    : ['free', 'starter', 'basic', 'pro', 'business'].includes(legacyTier) ? legacyTier : 'free';
+    : ['free', 'starter', 'weekly', 'basic', 'pro', 'business'].includes(legacyTier) ? legacyTier : 'free';
   if (isPaidPlanTier(tier)) {
     const expiresAt = profile?.expires_at ? Date.parse(profile.expires_at) : NaN;
     return Number.isFinite(expiresAt) && expiresAt > Date.now() ? tier : 'free';
@@ -812,7 +813,7 @@ app.post('/api/subscription/manual-payment', requireStreamAuthentication, async 
       couponCode,
     } = req.body || {};
 
-    if (!['basic', 'pro', 'business'].includes(planTier)) {
+    if (!['basic', 'weekly', 'pro', 'business'].includes(planTier)) {
       return res.status(400).json({ success: false, error: 'A valid paid plan tier is required.' });
     }
     if (!['bkash', 'nagad', 'rocket'].includes(paymentMethod)) {
@@ -1806,8 +1807,11 @@ app.post('/api/auth/register', authRateLimit, async (req, res) => {
       email: normalizedEmail,
       full_name: normalizedName || normalizedEmail.split('@')[0],
       role: 'user',
+      plan_tier: 'free',
       subscription_tier: 'free',
-      subscription_status: 'unpaid',
+      subscription_status: 'active',
+      free_plan_claimed: true,
+      free_seconds_used: 0,
       ...tierConfig,
       password_hash: passwordHash,
       auth_token_hash: createHash('sha256').update(accessToken).digest('hex'),
@@ -1915,11 +1919,8 @@ app.post('/api/subscription/select-plan', requireStreamAuthentication, async (re
     // account. Never trust a browser-supplied user ID for plan ownership.
     const profile = req.streamUser;
     const requestedTier = typeof requestedPlanTier === 'string' ? requestedPlanTier.trim().toLowerCase() : '';
-    if (!['free', 'starter', 'basic', 'pro', 'business'].includes(requestedTier)) {
+    if (!['free', 'starter', 'weekly', 'basic', 'pro', 'business'].includes(requestedTier)) {
       return res.status(400).json({ success: false, error: 'A valid planTier is required' });
-    }
-    if (!isStreamAdmin(req.streamUser) && requestedTier === 'free') {
-      return res.status(403).json({ success: false, error: 'Free plan is no longer available. Please choose a paid plan.' });
     }
     const planTier = requestedTier === 'starter' ? 'free' : requestedTier;
     const tierConfig = getTierConfig(planTier);
@@ -1957,12 +1958,32 @@ app.post('/api/subscription/select-plan', requireStreamAuthentication, async (re
     const existingTier = normalizeSubscriptionTier(profile.plan_tier || profile.subscription_tier);
     const existingExpiry = profile.expires_at ? Date.parse(profile.expires_at) : NaN;
     if (planTier === 'free' && existingTier === 'free'
-      && profile.subscription_status === 'active' && Number.isFinite(existingExpiry) && existingExpiry > Date.now()) {
+      && profile.subscription_status === 'active' && profile.free_plan_claimed === true) {
       return res.status(200).json({ success: true, user: safeUser(profile), message: 'FREE plan activated successfully.' });
     }
 
     const now = new Date();
-    const expiresAt = now.getTime() + tierConfig.duration_days * 86400000;
+    const expiresAt = now.getTime() + (Number(tierConfig.duration_days) || 0) * 86400000;
+    if (planTier === 'free' && profile.free_plan_claimed && (Number(profile.free_seconds_used) > 0 || normalizeSubscriptionTier(profile.plan_tier || profile.subscription_tier) !== 'free')) {
+      return res.status(409).json({ success: false, error: 'Your lifetime Free Plan has already been claimed. Please upgrade to a paid plan.' });
+    }
+    if (planTier === 'free') {
+      const { data: claimed, error: claimError } = await supabase.rpc('claim_free_plan', {
+        p_user_id: profile.id,
+        p_channel_limit: tierConfig.channel_limit,
+        p_video_limit: tierConfig.video_limit,
+        p_max_stream_seconds: tierConfig.max_stream_seconds,
+        p_max_height: tierConfig.max_height,
+        p_max_bitrate_kbps: tierConfig.max_bitrate_kbps,
+        p_storage_limit_gb: tierConfig.storage_limit_gb,
+        p_has_watermark: tierConfig.has_watermark,
+        p_is_brand_free: tierConfig.is_brand_free,
+      });
+      if (claimError) throw claimError;
+      const result = Array.isArray(claimed) ? claimed[0] : claimed;
+      if (!result?.claimed) return res.status(409).json({ success: false, error: 'Your lifetime Free Plan has already been claimed. Please upgrade to a paid plan.' });
+      return res.status(200).json({ success: true, user: safeUser(result.profile), message: 'FREE plan activated successfully.' });
+    }
     const updatedFields = isPaidPlanTier(planTier)
       ? paidPlanProfileFields(planTier, expiresAt, now)
       : {
@@ -1970,6 +1991,7 @@ app.post('/api/subscription/select-plan', requireStreamAuthentication, async (re
         subscription_tier: planTier,
         subscription_status: 'active',
         expires_at: new Date(expiresAt).toISOString(),
+        ...(planTier === 'free' ? { free_plan_claimed: true } : {}),
         ...tierConfig,
         duration_days: tierConfig.duration_days,
         updated_at: now.toISOString(),
@@ -2006,7 +2028,7 @@ app.post('/api/subscription/checkout', requireStreamAuthentication, async (req, 
     const planTier = normalizeSubscriptionTier(requestedPlanTier);
     const tierConfig = getTierConfig(planTier);
     const discountedPrice = getDiscountedPrice(planTier);
-    if (!userId || !['basic', 'pro', 'business'].includes(planTier) || !tierConfig) {
+    if (!userId || !['basic', 'weekly', 'pro', 'business'].includes(planTier) || !tierConfig) {
       return res.status(400).json({ success: false, error: 'A valid userId and planTier are required' });
     }
 
@@ -2359,7 +2381,7 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
       if (paidPlanLock) return paidPlanLock.tier;
       const tier = normalizeSubscriptionTier(profile?.plan_tier || profile?.subscription_tier);
       const expiresAt = profile?.expires_at ? Date.parse(profile.expires_at) : NaN;
-      return ['basic', 'pro', 'business'].includes(tier) && Number.isFinite(expiresAt) && expiresAt <= Date.now()
+      return ['basic', 'weekly', 'pro', 'business'].includes(tier) && Number.isFinite(expiresAt) && expiresAt <= Date.now()
         ? 'free'
         : tier === 'starter' ? 'free' : tier;
     };
@@ -2420,6 +2442,13 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
       maxBitrateKbps,
       getStream: () => readStreams().find((stream) => stream.id === req.params.id),
       getSubscriptionTier: async (stream) => effectiveOwnerTier(await loadStreamOwnerProfile(stream)),
+      authorizeFreeQuota: async (stream) => {
+        const owner = await loadStreamOwnerProfile(stream);
+        if (effectiveOwnerTier(owner) !== 'free') return { allowed: true };
+        const maxSeconds = Math.max(1, Number(getTierConfig('free').max_stream_seconds) || 3600);
+        const quota = evaluateFreePlanQuota(owner, maxSeconds);
+        return quota.allowed ? { ...quota, freePlan: true } : quota;
+      },
       authorizeStream: (stream) => getAuthorizedStream(req.streamUser, [stream], stream.id) !== null,
       ensureStreamRecord: async (stream) => {
         if (!SUPABASE_ADMIN_CONFIGURED) {
@@ -2473,17 +2502,25 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
           throw error;
         }
       },
-      markStarting: (stream) => {
+      markStarting: async (stream) => {
         const streams = readStreams();
         const index = streams.findIndex((item) => item.id === stream.id);
         if (index === -1) throw new Error('Stream not found');
+        const startedAt = new Date().toISOString();
         streams[index] = {
           ...streams[index],
           status: 'starting',
-          updated_at: new Date().toISOString(),
-          last_started_at: streams[index].last_started_at || new Date().toISOString(),
+          updated_at: startedAt,
+          last_started_at: startedAt,
         };
         writeStreams(streams);
+        stream.last_started_at = startedAt;
+        if (SUPABASE_ADMIN_CONFIGURED) {
+          const { error } = await supabase.from('streams').update({
+            last_started_at: startedAt,
+          }).eq('id', stream.id).eq('user_id', stream.user_id);
+          if (error) throw error;
+        }
       },
     });
 
@@ -2514,6 +2551,15 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
         maxAllowed: result.planMaxStreams,
         planTier: result.planTier,
         error: `Your ${result.planTier || 'current'} plan allows ${result.planMaxStreams} concurrent active stream(s); ${result.activeCount} are already active. Stop one to free a slot.`,
+      });
+    }
+    if (result.kind === 'free-quota-exhausted') {
+      return res.status(403).json({
+        success: false,
+        code: 'FREE_LIFETIME_QUOTA_EXHAUSTED',
+        error: 'Your 60-minute lifetime Free Plan streaming quota has been used. Upgrade to a paid plan to continue streaming.',
+        usedSeconds: result.usedSeconds,
+        maxSeconds: result.maxSeconds,
       });
     }
 
@@ -2917,6 +2963,9 @@ async function attachStreamStatusBridge() {
               ? 'warning'
               : current.health_status || 'unknown',
         };
+        if (nextStatus === 'live' && current.status !== 'live') {
+          next.last_started_at = new Date().toISOString();
+        }
         for (const field of [
           'speed', 'output_time_seconds', 'playback_delay_seconds', 'video_mode', 'transcode_reason',
           'cache_status', 'cache_fallback_reason', 'cache_progress_pct', 'cache_bytes_downloaded', 'cache_total_bytes',

@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DIRECT_STREAM_COPY_PROFILE, UPLOAD_PREPROCESS_PROFILE } from './videoPreprocess.js';
+import { DATA_STORE, claimAsset, deleteAsset, getAsset, listAssets, patchAsset, upsertAsset } from './dataStore.js';
+import { supabase } from './supabase.js';
 
 const ASSETS_FILE = 'uploaded_assets.json';
 const STREAMS_FILE = 'streams.json';
@@ -102,6 +104,23 @@ export async function confirmVideoUpload(dataDir, {
   sourceUrl,
   storageProvider,
 } = {}) {
+  if (DATA_STORE === 'supabase') {
+    const previous = await getAsset(supabase, '', sourceKey, ownerUserId);
+    if (!previous) return { kind: 'missing', asset: null };
+    if (isReadyAsset(previous)) return { kind: 'ready', asset: previous };
+    if (previous.status === 'deleting') return { kind: 'deleting', asset: previous };
+    const cleanTitle = String(previous.fileName || '').replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
+    const asset = {
+      ...previous, status: 'confirmed', sizeBytes, fileSizeMb: +(sizeBytes / (1024 * 1024)).toFixed(1),
+      contentType, url: sourceUrl, source_url: sourceUrl, source_object_key: sourceKey, storageProvider,
+      normalized: true, normalization_status: 'ready', normalized_object_key: sourceKey,
+      normalization_error: null, preprocess_profile: DIRECT_STREAM_COPY_PROFILE,
+      preprocessingReadyAt: previous.preprocessingReadyAt || new Date().toISOString(),
+      resolution: 'Not analyzed', codec: 'Not analyzed', titleSuggestion: cleanTitle || previous.fileName,
+    };
+    const saved = await patchAsset(supabase, dataDir, '', sourceKey, ownerUserId, asset);
+    return saved ? { kind: 'ready', asset: saved } : { kind: 'missing', asset: null };
+  }
   return withCatalogLock(dataDir, async () => {
     const assetsPath = path.join(dataDir, ASSETS_FILE);
     const assets = await readJson(assetsPath, []);
@@ -151,6 +170,13 @@ export async function confirmVideoUpload(dataDir, {
 
 /** Mark an asset as deleting before its objects are removed from R2. */
 export async function markVideoUploadDeleting(dataDir, sourceKey, ownerUserId) {
+  if (DATA_STORE === 'supabase') {
+    return claimAsset(supabase, '', sourceKey, ownerUserId, {
+      status: 'deleting', statusBeforeDeletion: 'confirmed', deletionStartedAt: new Date().toISOString(),
+    }, {
+      status: 'confirmed',
+    });
+  }
   return withCatalogLock(dataDir, async () => {
     const assetsPath = path.join(dataDir, ASSETS_FILE);
     const assets = await readJson(assetsPath, []);
@@ -174,6 +200,14 @@ export async function markVideoUploadDeleting(dataDir, sourceKey, ownerUserId) {
 
 /** Restore a visible catalog record when object deletion could not complete. */
 export async function restoreVideoUploadDeleting(dataDir, sourceKey, ownerUserId) {
+  if (DATA_STORE === 'supabase') {
+    const asset = await getAsset(supabase, '', sourceKey, ownerUserId);
+    if (!asset || asset.status !== 'deleting') return null;
+    return claimAsset(supabase, '', sourceKey, ownerUserId, {
+      status: asset.statusBeforeDeletion || 'confirmed', deletionErrorAt: new Date().toISOString(),
+      statusBeforeDeletion: null,
+    }, { status: 'deleting', deletionStartedAt: asset.deletionStartedAt });
+  }
   return withCatalogLock(dataDir, async () => {
     const assetsPath = path.join(dataDir, ASSETS_FILE);
     const assets = await readJson(assetsPath, []);
@@ -199,6 +233,11 @@ export async function restoreVideoUploadDeleting(dataDir, sourceKey, ownerUserId
 
 /** Remove only an asset that this caller previously placed into deleting. */
 export async function removeDeletingVideoUpload(dataDir, sourceKey, ownerUserId) {
+  if (DATA_STORE === 'supabase') {
+    const asset = await getAsset(supabase, '', sourceKey, ownerUserId);
+    if (asset?.status !== 'deleting') return false;
+    return deleteAsset(supabase, dataDir, '', sourceKey, ownerUserId);
+  }
   return withCatalogLock(dataDir, async () => {
     const assetsPath = path.join(dataDir, ASSETS_FILE);
     const assets = await readJson(assetsPath, []);
@@ -215,6 +254,17 @@ export async function removeDeletingVideoUpload(dataDir, sourceKey, ownerUserId)
 }
 
 export async function updateVideoPreprocessStatus(dataDir, sourceKey, updates) {
+  if (DATA_STORE === 'supabase') {
+    const asset = await getAsset(supabase, '', sourceKey);
+    if (!asset || !canApplyStatusUpdate(asset, updates)) return asset;
+    const expected = {
+      status: asset.status ?? null,
+      normalization_status: asset.normalization_status ?? null,
+    };
+    const saved = await claimAsset(supabase, '', sourceKey, asset.ownerUserId, updates, expected);
+    if (!saved) throw new Error('Uploaded asset changed concurrently; retry the status update.');
+    return saved;
+  }
   return withCatalogLock(dataDir, async () => {
     const assetsPath = path.join(dataDir, ASSETS_FILE);
     const assets = await readJson(assetsPath, []);
@@ -234,6 +284,20 @@ export async function updateVideoPreprocessStatus(dataDir, sourceKey, updates) {
  * encode the same source twice.
  */
 export async function claimVideoPreprocessEncoding(dataDir, sourceKey) {
+  if (DATA_STORE === 'supabase') {
+    const asset = await getAsset(supabase, '', sourceKey);
+    if (!asset) return { asset: null, claimed: false, reason: 'missing' };
+    if (isReadyAsset(asset)) return { asset, claimed: false, reason: 'ready' };
+    if (!isConfirmedAsset(asset)) return { asset, claimed: false, reason: 'unavailable' };
+    if (asset.normalization_status === 'failed') return { asset, claimed: false, reason: 'failed' };
+    if (asset.preprocessingEncodingStartedAt) return { asset, claimed: false, reason: 'already-started' };
+    const claimed = await claimAsset(supabase, '', sourceKey, asset.ownerUserId, {
+      normalized: false, normalization_status: 'processing', normalization_error: null,
+      preprocessingEncodingStartedAt: new Date().toISOString(),
+    }, { preprocessingEncodingStartedAt: asset.preprocessingEncodingStartedAt ?? null });
+    return claimed ? { asset: claimed, claimed: true, reason: 'claimed' }
+      : { asset, claimed: false, reason: 'already-started' };
+  }
   return withCatalogLock(dataDir, async () => {
     const assetsPath = path.join(dataDir, ASSETS_FILE);
     const assets = await readJson(assetsPath, []);
@@ -264,6 +328,13 @@ export async function claimVideoPreprocessEncoding(dataDir, sourceKey) {
 
 /** Return confirmed sources that should be restored to the queue on startup. */
 export async function listRecoverableVideoPreprocessAssets(dataDir) {
+  if (DATA_STORE === 'supabase') {
+    const assets = await listAssets(supabase, '', null);
+    return assets.filter((asset) => asset.status === 'confirmed'
+      && typeof (asset.source_object_key || asset.key) === 'string'
+      && (asset.source_object_key || asset.key).startsWith('media/')
+      && !isReadyAsset(asset) && asset.normalization_status !== 'failed');
+  }
   const assetsPath = path.join(dataDir, ASSETS_FILE);
   const assets = await readJson(assetsPath, []);
   return assets.filter((asset) => (
@@ -285,6 +356,19 @@ export async function markVideoPreprocessReady(dataDir, sourceKey, {
   processedUrl,
   metadata,
 } = {}) {
+  if (DATA_STORE === 'supabase') {
+    const previous = await getAsset(supabase, '', sourceKey);
+    if (!previous || !isConfirmedAsset(previous)) return null;
+    if (isReadyAsset(previous)) return previous;
+    const sourceUrl = previous.source_url || previous.original_url || previous.url;
+    const asset = await patchAsset(supabase, dataDir, '', sourceKey, previous.ownerUserId, {
+      source_object_key: previous.source_object_key || sourceKey, source_url: sourceUrl, url: processedUrl,
+      normalized: true, normalization_status: 'ready', normalized_object_key: processedKey,
+      normalization_error: null, preprocess_profile: UPLOAD_PREPROCESS_PROFILE,
+      processedAt: new Date().toISOString(), resolution: `${metadata.width}x${metadata.height}`, codec: 'H.264 / AAC',
+    });
+    return asset;
+  }
   return withCatalogLock(dataDir, async () => {
     const assetsPath = path.join(dataDir, ASSETS_FILE);
     const streamsPath = path.join(dataDir, STREAMS_FILE);

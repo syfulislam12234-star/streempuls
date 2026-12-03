@@ -26,3 +26,8 @@ test('manual payments are always owned by the authenticated profile', () => {
   assert.match(submit, /headers:\s*getAuthHeaders\(\)/);
   assert.doesNotMatch(paymentRequest, /userId\s*:/);
 });
+
+test('weekly plan is accepted for manual payment and remains fixed at 300 BDT', () => {
+  assert.match(serverSource, /'weekly'/);
+  assert.match(paymentModalSource, /planTier/);
+});

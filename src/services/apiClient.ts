@@ -5,10 +5,10 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
  * Connects directly to server-side Express API gateway endpoints.
  */
 
-export type SubscriptionTier = 'basic' | 'pro' | 'business';
+export type SubscriptionTier = 'free' | 'weekly' | 'basic' | 'pro' | 'business';
 export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'paid' | 'cancelled' | 'expired' | 'blocked';
-const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['basic', 'pro', 'business'];
-const PAID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['basic', 'pro', 'business'];
+const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'weekly', 'basic', 'pro', 'business'];
+const PAID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['weekly', 'basic', 'pro', 'business'];
 
 export interface PlanCatalogEntry {
   tier: SubscriptionTier;
@@ -19,6 +19,8 @@ export interface PlanCatalogEntry {
   channel_limit: number;
   video_limit: number;
   hour_limit: number | null;
+  max_stream_seconds?: number | null;
+  storage_limit_gb?: number;
   has_watermark: boolean;
   is_brand_free: boolean;
   badge_text: string;
@@ -30,9 +32,11 @@ export interface PlanCatalogEntry {
 }
 
 export const DEFAULT_PLAN_CATALOG: PlanCatalogEntry[] = [
-  { tier: 'basic', display_name: 'Basic Plan', price_bdt: 1200, duration_days: 30, channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'Single channel continuous stream · up to 7 Mbps', is_popular: false, features: ['1 Channel live broadcast', '1 Video live loop', 'Sharp 720p HD or 1080p Full HD quality (up to 7 Mbps)', 'Secure 5 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 1, is_active: true },
-  { tier: 'pro', display_name: 'Pro Plan', price_bdt: 3500, duration_days: 30, channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'Multi-channel 24/7 broadcasting · up to 10 Mbps', is_popular: true, features: ['3 Channels live broadcast', '3 Videos live loops', 'Smooth 720p HD or 1080p Full HD quality (up to 10 Mbps)', 'Secure 15 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 2, is_active: true },
-  { tier: 'business', display_name: 'Business Plan', price_bdt: 8000, duration_days: 30, channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'High-capacity continuous studio · up to 12 Mbps', is_popular: false, features: ['5 Channels live broadcast', '5 Videos live loops', 'Ultra-sharp 1080p Full HD or 2K QHD quality (up to 12 Mbps)', 'Secure 50 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 3, is_active: true },
+  { tier: 'free', display_name: 'Free Plan', price_bdt: 0, duration_days: 0, channel_limit: 1, video_limit: 1, hour_limit: 1, max_stream_seconds: 3600, storage_limit_gb: 1, has_watermark: true, is_brand_free: false, badge_text: '60 Minutes Lifetime', price_note: '60 minutes total lifetime streaming · 720p · up to 4 Mbps', is_popular: false, features: ['1 Channel live broadcast', '1 Video live loop', '60 minutes total lifetime streaming (never resets)', '720p HD quality (up to 4 Mbps)'], display_order: 1, is_active: true },
+  { tier: 'weekly', display_name: '7-Day Plan', price_bdt: 300, duration_days: 7, channel_limit: 1, video_limit: 1, hour_limit: null, max_stream_seconds: null, storage_limit_gb: 5, has_watermark: false, is_brand_free: true, badge_text: '7 Days', price_note: '7-day subscription · single channel · up to 6 Mbps', is_popular: false, features: ['1 Channel live broadcast', '1 Video live loop', '720p HD or 1080p Full HD (up to 6 Mbps)', 'Secure 5 GB video storage', '7 days from manual activation'], display_order: 2, is_active: true },
+  { tier: 'basic', display_name: 'Basic Plan', price_bdt: 1200, duration_days: 30, channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'Single channel continuous stream · up to 6 Mbps', is_popular: false, features: ['1 Channel live broadcast', '1 Video live loop', 'Sharp 720p HD or 1080p Full HD quality (up to 6 Mbps)', 'Secure 5 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 3, is_active: true },
+  { tier: 'pro', display_name: 'Pro Plan', price_bdt: 3500, duration_days: 30, channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'Multi-channel 24/7 broadcasting · up to 8 Mbps', is_popular: true, features: ['3 Channels live broadcast', '3 Videos live loops', 'Smooth 720p HD or 1080p Full HD quality (up to 8 Mbps)', 'Secure 15 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 4, is_active: true },
+  { tier: 'business', display_name: 'Business Plan', price_bdt: 8000, duration_days: 30, channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'High-capacity continuous studio · 1080p only · up to 8 Mbps', is_popular: false, features: ['5 Channels live broadcast', '5 Videos live loops', '1080p Full HD only (up to 8 Mbps)', 'Secure 50 GB video storage'], display_order: 5, is_active: true },
 ];
 
 export function applyPlanCatalog(plans: PlanCatalogEntry[]): void {
@@ -67,6 +71,8 @@ export const SUBSCRIPTION_TIER_LIMITS: Record<SubscriptionTier, {
   has_watermark: boolean;
   is_brand_free: boolean;
 }> = {
+  free: { channel_limit: 1, video_limit: 1, hour_limit: 1, has_watermark: true, is_brand_free: false },
+  weekly: { channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true },
   basic: { channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true },
   pro: { channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true },
   business: { channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true },
@@ -173,8 +179,7 @@ export function hasActiveSubscription(
     return ['active', 'paid'].includes(status) && !isSubscriptionExpired(user, now);
   }
 
-  // No paid tier grants active paid access
-  if (!['active', 'paid'].includes(status)) return false;
+  if (normalizedTier === 'free') return status === 'active';
   return false;
 }
 
@@ -403,7 +408,7 @@ export interface InAppNotification {
 }
 
 export interface ManualPaymentSubmission {
-  planTier: 'basic' | 'pro' | 'business';
+    planTier: SubscriptionTier;
   amountBdt: number;
   originalPriceBdt?: number;
   discountAmountBdt?: number;

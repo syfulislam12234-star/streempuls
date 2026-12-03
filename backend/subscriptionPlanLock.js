@@ -1,4 +1,4 @@
-const PAID_TIERS = new Set(['basic', 'pro', 'business']);
+const PAID_TIERS = new Set(['weekly', 'basic', 'pro', 'business']);
 
 function normalizeTier(value) {
   const tier = typeof value === 'string' ? value.trim().toLowerCase() : '';
