@@ -161,7 +161,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Main Collapsible Sidebar & Mobile Slide-Over */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-50 flex flex-col bg-slate-950 border-r border-slate-800/80 transition-all duration-300 ease-in-out ${
+        className={`fixed top-0 bottom-0 left-0 z-50 flex flex-col bg-slate-950 transition-all duration-300 ease-in-out ${
           isMobileOpen
             ? 'translate-x-0 shadow-2xl'
             : '-translate-x-full lg:translate-x-0'
@@ -169,7 +169,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         {/* Sidebar Header / Brand Logo & Toggle Controls */}
         <div
-          className={`h-16 flex items-center justify-between border-b border-slate-800/80 shrink-0 w-full transition-all ${
+          className={`h-16 flex items-center justify-between shrink-0 w-full transition-all ${
             isCollapsed && !isMobileOpen ? 'px-2.5' : 'px-4'
           }`}
         >
@@ -323,7 +323,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Operational Status Footnote */}
         {(!isCollapsed || isMobileOpen) && (
-          <div className="px-4 py-2 border-t border-slate-900 flex items-center justify-between text-[11px] text-slate-400 shrink-0">
+          <div className="px-4 py-2 flex items-center justify-between text-[11px] text-slate-400 shrink-0">
             <span className="flex items-center space-x-1.5">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
               <span>Platform Status</span>
@@ -333,7 +333,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
 
         {/* Sidebar Footer: User Profile & Legal Policies */}
-        <div className="p-3 border-t border-slate-800/80 bg-slate-950 shrink-0 space-y-2">
+        <div className="p-3 bg-slate-950 shrink-0 space-y-2">
           {currentUser ? (
             <div
               className={`flex items-center rounded-xl p-2 bg-slate-900/60 border border-slate-800 ${
@@ -383,7 +383,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 onOpenAuthModal();
                 onCloseMobile();
               }}
-              className={`w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium cursor-pointer flex items-center ${
+              className={`w-full py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-medium cursor-pointer flex items-center ${
                 isCollapsed && !isMobileOpen
                   ? 'justify-center'
                   : 'justify-center space-x-2'
