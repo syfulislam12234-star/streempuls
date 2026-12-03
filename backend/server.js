@@ -1957,15 +1957,16 @@ app.post('/api/subscription/select-plan', requireStreamAuthentication, async (re
 
     const existingTier = normalizeSubscriptionTier(profile.plan_tier || profile.subscription_tier);
     const existingExpiry = profile.expires_at ? Date.parse(profile.expires_at) : NaN;
+    const freeQuota = evaluateFreePlanQuota(profile, getTierConfig('free').max_stream_seconds);
     if (planTier === 'free' && existingTier === 'free'
-      && profile.subscription_status === 'active' && profile.free_plan_claimed === true) {
+      && profile.subscription_status === 'active' && freeQuota.allowed) {
       return res.status(200).json({ success: true, user: safeUser(profile), message: 'FREE plan activated successfully.' });
     }
 
     const now = new Date();
     const expiresAt = now.getTime() + (Number(tierConfig.duration_days) || 0) * 86400000;
-    if (planTier === 'free' && profile.free_plan_claimed && (Number(profile.free_seconds_used) > 0 || normalizeSubscriptionTier(profile.plan_tier || profile.subscription_tier) !== 'free')) {
-      return res.status(409).json({ success: false, error: 'Your lifetime Free Plan has already been claimed. Please upgrade to a paid plan.' });
+    if (planTier === 'free' && !freeQuota.allowed) {
+      return res.status(409).json({ success: false, error: 'Your 60-minute lifetime Free Plan streaming quota has been used. Upgrade to a paid plan to continue streaming.' });
     }
     if (planTier === 'free') {
       const { data: claimed, error: claimError } = await supabase.rpc('claim_free_plan', {
@@ -1981,7 +1982,19 @@ app.post('/api/subscription/select-plan', requireStreamAuthentication, async (re
       });
       if (claimError) throw claimError;
       const result = Array.isArray(claimed) ? claimed[0] : claimed;
-      if (!result?.claimed) return res.status(409).json({ success: false, error: 'Your lifetime Free Plan has already been claimed. Please upgrade to a paid plan.' });
+      if (!result?.claimed) {
+        const { data: latestProfile, error: profileError } = await supabase
+          .from('profiles').select('*').eq('id', profile.id).maybeSingle();
+        if (profileError) throw profileError;
+        const latestQuota = evaluateFreePlanQuota(latestProfile, getTierConfig('free').max_stream_seconds);
+        if (latestQuota.allowed && effectiveOwnerTier(latestProfile) === 'free') {
+          return res.status(200).json({ success: true, user: safeUser(latestProfile), message: 'FREE plan activated successfully.' });
+        }
+        return res.status(409).json({
+          success: false,
+          error: 'Your 60-minute lifetime Free Plan streaming quota has been used. Upgrade to a paid plan to continue streaming.',
+        });
+      }
       return res.status(200).json({ success: true, user: safeUser(result.profile), message: 'FREE plan activated successfully.' });
     }
     const updatedFields = isPaidPlanTier(planTier)

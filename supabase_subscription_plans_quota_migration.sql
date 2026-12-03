@@ -223,11 +223,8 @@ BEGIN
       duration_days = 0, expires_at = NULL,
       updated_at = now()
   WHERE id::text = p_user_id
-    AND free_plan_claimed = FALSE
     AND free_seconds_used < p_max_stream_seconds
     AND (paid_plan_expires_at IS NULL OR paid_plan_expires_at <= now())
-    AND COALESCE(NULLIF(plan_tier::text, ''), 'free') = 'free'
-    AND COALESCE(NULLIF(subscription_tier::text, ''), 'free') = 'free'
     AND subscription_status IN ('unpaid', 'pending', 'active', 'expired');
 
   IF NOT FOUND THEN

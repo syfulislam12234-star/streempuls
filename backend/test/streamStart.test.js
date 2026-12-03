@@ -114,6 +114,7 @@ function startRequestOptions({
   redis, queue, stream, database, userId, planMaxStreams, maxHeight, maxBitrateKbps,
   markStarting = async (value) => { value.status = 'starting'; },
   ensureStreamRecord = async () => {},
+  authorizeFreeQuota,
 }) {
   const preparedStream = {
     normalized: true,
@@ -135,6 +136,7 @@ function startRequestOptions({
     getSubscriptionTier: async () => 'free',
     markStarting,
     authorizeStream: async () => true,
+    authorizeFreeQuota,
     ensureStreamRecord,
   };
 }
@@ -197,6 +199,46 @@ test('enqueues server-selected plan limits and ignores request-body-shaped value
   assert.equal(job.data.normalizationStatus, 'ready');
   assert.equal(job.data.normalizedObjectKey, 'processed/clip.mp4');
   assert.equal(job.data.preprocessProfile, 'youtube-stream-copy-v1');
+});
+
+test('enqueues a Free stream when the quota is unused even if the claim marker is false', async () => {
+  const redis = new FakeRedis();
+  const queue = new FakeQueue();
+  const stream = { id: 'free-unused', status: 'idle', video_url: '/uploads/clip.mp4', stream_key: 'key-value', user_id: 'owner' };
+  const result = await enqueueStreamStart(startRequestOptions({
+    redis,
+    queue,
+    stream,
+    authorizeFreeQuota: async () => ({
+      allowed: true,
+      claimed: false,
+      usedSeconds: 0,
+      maxSeconds: 3600,
+      remainingSeconds: 3600,
+      freePlan: true,
+    }),
+  }));
+
+  assert.equal(result.kind, 'started');
+  const job = queue.jobs.get(result.jobId);
+  assert.equal(job.data.freePlan, true);
+  assert.equal(job.data.freeSecondsRemaining, 3600);
+  assert.equal(job.data.freeMaxSeconds, 3600);
+});
+
+test('refuses a Free stream only when the quota authorizer reports exhausted usage', async () => {
+  const redis = new FakeRedis();
+  const queue = new FakeQueue();
+  const stream = { id: 'free-used-up', status: 'idle', video_url: '/uploads/clip.mp4', stream_key: 'key-value', user_id: 'owner' };
+  const result = await enqueueStreamStart(startRequestOptions({
+    redis,
+    queue,
+    stream,
+    authorizeFreeQuota: async () => ({ allowed: false, usedSeconds: 3600, maxSeconds: 3600 }),
+  }));
+
+  assert.deepEqual(result, { kind: 'free-quota-exhausted', usedSeconds: 3600, maxSeconds: 3600 });
+  assert.equal(queue.addCount, 0);
 });
 
 test('clears terminal (failed/stopped) records for the user before starting', async () => {

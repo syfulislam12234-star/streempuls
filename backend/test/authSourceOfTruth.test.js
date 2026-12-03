@@ -47,7 +47,10 @@ test('subscription mutations require authentication and do not write users.json'
   assert.match(selectPlan, /const profile = req\.streamUser/);
   assert.match(selectPlan, /if \(planTier === 'free'\)/);
   assert.match(selectPlan, /claim_free_plan/);
-  assert.match(selectPlan, /lifetime Free Plan has already been claimed/);
+  assert.match(selectPlan, /evaluateFreePlanQuota\(profile/);
+  assert.match(selectPlan, /evaluateFreePlanQuota\(latestProfile/);
+  assert.match(selectPlan, /evaluateFreePlanQuota\(latestProfile/);
+  assert.doesNotMatch(selectPlan, /lifetime Free Plan has already been claimed/);
   assert.match(selectPlan, /Paid plans are activated after payment verification\./);
   assert.doesNotMatch(selectPlan, /userId && userId !== req\.streamUser\.id/);
   assert.match(checkout, /requireStreamAuthentication/);

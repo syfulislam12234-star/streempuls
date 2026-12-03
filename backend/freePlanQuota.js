@@ -7,7 +7,10 @@ export function evaluateFreePlanQuota(profile, maxSeconds = DEFAULT_FREE_MAX_STR
   const usedSeconds = Math.min(limit, Math.max(0, Math.floor(Number(profile?.free_seconds_used) || 0)));
   const claimed = profile?.free_plan_claimed === true;
   return {
-    allowed: claimed && usedSeconds < limit,
+    // Claim state is metadata, not evidence of consumed streaming time. A
+    // Free account remains entitled to stream until its lifetime usage reaches
+    // the limit, including legacy/unclaimed profiles with zero recorded usage.
+    allowed: usedSeconds < limit,
     claimed,
     usedSeconds,
     maxSeconds: limit,
