@@ -549,6 +549,31 @@ function readUploadedAssets() {
   return Array.isArray(assets) ? assets : [];
 }
 
+function getStorageQuotaBytes(user) {
+  const requestedTier = user?.plan_tier || user?.subscription_tier || 'free';
+  const tier = requestedTier === 'starter' ? 'basic' : requestedTier;
+  const configuredLimitGb = Number(getTierConfig(tier).storage_limit_gb);
+  return Number.isFinite(configuredLimitGb) && configuredLimitGb > 0
+    ? configuredLimitGb * 1024 ** 3
+    : 0;
+}
+
+function getStoredAndPendingUploadBytes(userId, assets) {
+  return assets.reduce((total, asset) => {
+    if (asset.ownerUserId !== userId || asset.status === 'deleting') return total;
+    const sizeBytes = asset.status === 'confirmed'
+      ? Number(asset.sizeBytes)
+      : asset.status === 'pending' ? Number(asset.quotaReservedBytes ?? asset.expectedSizeBytes) : 0;
+    return total + (Number.isSafeInteger(sizeBytes) && sizeBytes > 0 ? sizeBytes : 0);
+  }, 0);
+}
+
+function exceedsStorageQuota(user, assets, incomingBytes) {
+  const limitBytes = getStorageQuotaBytes(user);
+  return !Number.isSafeInteger(incomingBytes) || incomingBytes <= 0
+    || getStoredAndPendingUploadBytes(user.id, assets) + incomingBytes > limitBytes;
+}
+
 async function enqueueVideoPreprocessing(asset) {
   if (asset.normalized === true && asset.normalization_status === 'ready') return null;
   if (asset.normalization_status === 'failed') {
@@ -971,12 +996,21 @@ app.post('/api/storage/presigned-upload', requireStreamAuthentication, async (re
     const key = `media/${Date.now()}-${randomUUID()}-${safeFileName}`;
     const ttl = Math.min(Math.max(Number(expiresIn) || 900, 60), 3600);
 
+    const fileSizeBytes = Math.ceil(Number(fileSizeMb) * 1024 * 1024);
+    if (!Number.isSafeInteger(fileSizeBytes) || fileSizeBytes <= 0) {
+      return res.status(400).json({ success: false, error: 'fileSizeMb is required to enforce your plan storage limit.' });
+    }
     const assets = readUploadedAssets();
+    if (exceedsStorageQuota(user, assets, fileSizeBytes)) {
+      const limitGb = getStorageQuotaBytes(user) / (1024 ** 3);
+      return res.status(413).json({ success: false, error: `This upload would exceed your ${limitGb} GB plan storage limit.` });
+    }
     assets.unshift({
       key,
       ownerUserId: user.id,
       fileName: safeFileName,
       contentType: uploadContentType,
+      quotaReservedBytes: fileSizeBytes,
       status: 'pending',
       createdAt: new Date().toISOString(),
     });
@@ -1067,6 +1101,12 @@ app.post('/api/storage/multipart/initiate', requireStreamAuthentication, async (
       return res.status(403).json({ success: false, error: `Frontend origin '${requestOrigin}' is not allowed to request direct Cloudflare R2 uploads.` });
     }
 
+    const assets = readUploadedAssets();
+    if (exceedsStorageQuota(user, assets, size)) {
+      const limitGb = getStorageQuotaBytes(user) / (1024 ** 3);
+      return res.status(413).json({ success: false, error: `This upload would exceed your ${limitGb} GB plan storage limit.` });
+    }
+
     const { bucket } = getR2Configuration();
     const safeFileName = path.basename(fileName.trim()).replace(/[^a-zA-Z0-9._-]/g, '_');
     const key = `media/${Date.now()}-${randomUUID()}-${safeFileName}`;
@@ -1077,13 +1117,13 @@ app.post('/api/storage/multipart/initiate', requireStreamAuthentication, async (
     createdUploadId = created.UploadId;
     createdKey = key;
 
-    const assets = readUploadedAssets();
     assets.unshift({
       key,
       ownerUserId: user.id,
       fileName: safeFileName,
       contentType,
       expectedSizeBytes: size,
+      quotaReservedBytes: size,
       expectedPartCount: partCount,
       partSizeBytes: partSize,
       multipartUploadId: created.UploadId,
@@ -1922,7 +1962,7 @@ app.post('/api/subscription/select-plan', requireStreamAuthentication, async (re
     if (!['free', 'starter', 'weekly', 'basic', 'pro', 'business'].includes(requestedTier)) {
       return res.status(400).json({ success: false, error: 'A valid planTier is required' });
     }
-    const planTier = requestedTier === 'starter' ? 'free' : requestedTier;
+    const planTier = requestedTier === 'starter' ? 'basic' : requestedTier;
     const tierConfig = getTierConfig(planTier);
     if (!tierConfig) {
       return res.status(400).json({ success: false, error: 'A valid planTier is required' });

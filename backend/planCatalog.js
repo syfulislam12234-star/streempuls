@@ -22,40 +22,40 @@ function withDiscountedPrice(plan) {
 export const DEFAULT_PLAN_CATALOG = [
   {
     tier: 'free', display_name: 'Free Plan', price_bdt: 0, duration_days: 0, channel_limit: 1, video_limit: 1,
-    hour_limit: 1, max_stream_seconds: 3600, storage_limit_gb: 1, max_height: 720, max_bitrate_kbps: 4000, has_watermark: true, is_brand_free: false, badge_text: '60 Minutes Lifetime',
-    price_note: '60 minutes of lifetime streaming · 720p HD', is_popular: false,
-    features: ['1 Stream Slot live broadcast', '1 Video live loop', '60 minutes of lifetime streaming (never resets)', 'Crystal-clear 720p HD quality', 'No live backup', 'Automated "Power of StreamPulse" watermark & app link in description'],
+    hour_limit: 1, max_stream_seconds: 3600, storage_limit_gb: 2, max_height: 720, max_bitrate_kbps: 4000, has_watermark: true, is_brand_free: false, badge_text: '60 Minutes Lifetime',
+    price_note: '2 GB storage · 60 minutes of lifetime streaming · 720p HD', is_popular: false,
+    features: ['1 Stream Slot live broadcast', '1 Video live loop', '2 GB video storage', '60 minutes of lifetime streaming (never resets)', 'Crystal-clear 720p HD quality', 'No live backup', 'Automated "Power of StreamPulse" watermark & app link in description'],
     display_order: 1, is_active: true,
   },
   {
     tier: 'weekly', display_name: '7-Day Plan', price_bdt: 300, duration_days: 7, channel_limit: 1, video_limit: 1,
     hour_limit: null, max_stream_seconds: null, storage_limit_gb: 5, has_watermark: false, is_brand_free: true, badge_text: '7 Days',
     max_height: 1080, max_bitrate_kbps: 6000,
-    price_note: '7-day subscription · 1 stream slot', is_popular: false,
+    price_note: '7-day subscription · 1 stream slot · 5 GB storage', is_popular: false,
     features: ['1 Stream Slot live broadcast', '1 Video live loop', '720p HD or 1080p Full HD quality', 'Secure 5 GB video storage', '7 days from manual activation', 'Brand-Free (No Watermark)'],
     display_order: 2, is_active: true,
   },
   {
     tier: 'basic', display_name: 'Basic Plan', price_bdt: 1200, duration_days: 30, channel_limit: 1, video_limit: 1,
-    hour_limit: null, storage_limit_gb: 5, has_watermark: false, is_brand_free: true, badge_text: '30 Days',
+    hour_limit: null, storage_limit_gb: 10, has_watermark: false, is_brand_free: true, badge_text: '30 Days',
     max_height: 1080, max_bitrate_kbps: 6000,
-    price_note: '1 stream slot · continuous streaming', is_popular: false,
-    features: ['1 Stream Slot live broadcast', '1 Video live loop', '720p HD or 1080p Full HD quality', 'Secure 5 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'],
+    price_note: '1 stream slot · 10 GB storage · continuous streaming', is_popular: false,
+    features: ['1 Stream Slot live broadcast', '1 Video live loop', '720p HD or 1080p Full HD quality', 'Secure 10 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'],
     display_order: 3, is_active: true,
   },
   {
     tier: 'pro', display_name: 'Pro Plan', price_bdt: 3500, duration_days: 30, channel_limit: 3, video_limit: 3,
-    hour_limit: null, storage_limit_gb: 15, has_watermark: false, is_brand_free: true, badge_text: '30 Days',
+    hour_limit: null, storage_limit_gb: 30, has_watermark: false, is_brand_free: true, badge_text: '30 Days',
     max_height: 1080, max_bitrate_kbps: 8000,
-    price_note: '3 stream slots · continuous streaming', is_popular: true,
-    features: ['3 Stream Slots live broadcast', '3 Videos live loops', '720p HD or 1080p Full HD quality', 'Secure 15 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'],
+    price_note: '3 stream slots · 30 GB storage · continuous streaming', is_popular: true,
+    features: ['3 Stream Slots live broadcast', '3 Videos live loops', '720p HD or 1080p Full HD quality', 'Secure 30 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'],
     display_order: 4, is_active: true,
   },
   {
     tier: 'business', display_name: 'Business Plan', price_bdt: 8000, duration_days: 30, channel_limit: 5, video_limit: 5,
     hour_limit: null, storage_limit_gb: 50, has_watermark: false, is_brand_free: true, badge_text: '30 Days',
     max_height: 1080, max_bitrate_kbps: 8000,
-    price_note: '5 stream slots · continuous streaming', is_popular: false,
+    price_note: '5 stream slots · 50 GB storage · continuous streaming', is_popular: false,
     features: ['5 Stream Slots live broadcast', '5 Videos live loops', '1080p Full HD quality', 'Secure 50 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'],
     display_order: 5, is_active: true,
   },
@@ -97,7 +97,7 @@ export async function loadPlanCatalog(client = supabase) {
 }
 
 export function getPlanSync(tier) {
-  const normalizedTier = tier === 'starter' ? 'free' : tier;
+  const normalizedTier = tier === 'starter' ? 'basic' : tier;
   return planCatalog.find((plan) => plan.tier === normalizedTier) || DEFAULTS_BY_TIER.free;
 }
 

@@ -25,6 +25,12 @@ test('plan catalog keeps defaults when Supabase is unavailable', async () => {
   assert.equal(getTierConfig('weekly').price_bdt, 300);
   assert.equal(getDiscountedPrice('weekly'), 300);
   assert.equal(getTierConfig('pro').price_bdt, 3500);
+  const expectedStorageByTier = { free: 2, weekly: 5, basic: 10, pro: 30, business: 50 };
+  for (const [tier, storageLimitGb] of Object.entries(expectedStorageByTier)) {
+    assert.equal(getTierConfig(tier).storage_limit_gb, storageLimitGb, `${tier} storage quota`);
+    assert.ok(DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === tier).features.some((feature) => feature.includes(`${storageLimitGb} GB`) && /storage/i.test(feature)), `${tier} storage feature`);
+  }
+  assert.equal(getTierConfig('starter').storage_limit_gb, 10, 'starter alias uses Basic storage quota');
   assert.deepEqual(
     ['basic', 'pro', 'business'].map((tier) => getDiscountedPrice(tier)),
     [804, 2345, 5360],
@@ -77,7 +83,7 @@ test('tier config merges catalog values over defaults', async () => {
     max_stream_seconds: null,
     max_height: 1080,
     max_bitrate_kbps: 8000,
-    storage_limit_gb: 15,
+    storage_limit_gb: 30,
     has_watermark: false,
     is_brand_free: true,
     price_bdt: 3750,
