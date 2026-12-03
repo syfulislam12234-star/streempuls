@@ -391,8 +391,8 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
       </div>
 
       {/* 4 Required Subscription Plan Cards */}
-      <div className="relative mx-auto mb-12 w-full before:pointer-events-none before:absolute before:inset-y-0 before:left-0 before:z-10 before:w-8 before:bg-gradient-to-r before:from-slate-950 before:to-transparent after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:z-10 after:w-8 after:bg-gradient-to-l after:from-slate-950 after:to-transparent">
-        <div className="flex w-full flex-nowrap gap-6 overflow-x-auto overscroll-x-contain pt-5 pb-4">
+      <div className="relative mx-auto mb-12 w-full">
+        <div className="flex w-full flex-nowrap gap-6 overflow-x-auto overscroll-x-contain pt-5 pb-4 [mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)] [-webkit-mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)]">
         {plans.filter((plan) => plan.is_active).map((plan) => {
           const style = PLAN_STYLES[plan.tier] || PLAN_STYLES.basic;
           const isCurrentPlan = plan.tier === activePlanTier;
