@@ -520,6 +520,8 @@ export interface StreamSlotLimitError extends Error {
   activeCount?: number;
   maxAllowed?: number;
   planTier?: string;
+  usedSeconds?: number;
+  maxSeconds?: number;
 }
 
 /** Operational columns persisted in Supabase public.streams. */
@@ -1543,6 +1545,8 @@ export const apiClient = {
       error.activeCount = data.activeCount;
       error.maxAllowed = data.maxAllowed;
       error.planTier = data.planTier;
+      error.usedSeconds = data.usedSeconds;
+      error.maxSeconds = data.maxSeconds;
       throw error;
     }
     return { pid: data.pid, status: data.status };

@@ -241,6 +241,50 @@ test('refuses a Free stream only when the quota authorizer reports exhausted usa
   assert.equal(queue.addCount, 0);
 });
 
+test('does not create a job when the live Free profile reports 3600 seconds used', async () => {
+  const queue = new FakeQueue();
+  let startingCalled = false;
+  const stream = { id: 'free-live-db-exhausted', status: 'idle', video_url: '/uploads/clip.mp4', stream_key: 'key', user_id: 'owner' };
+  const result = await enqueueStreamStart(startRequestOptions({
+    redis: new FakeRedis(), queue, stream,
+    markStarting: async () => { startingCalled = true; },
+    authorizeFreeQuota: async () => ({ allowed: false, usedSeconds: 3600, maxSeconds: 3600 }),
+  }));
+
+  assert.deepEqual(result, { kind: 'free-quota-exhausted', usedSeconds: 3600, maxSeconds: 3600 });
+  assert.equal(queue.addCount, 0);
+  assert.equal(startingCalled, false);
+});
+
+test('refreshes Free quota authorization for every start attempt', async () => {
+  const queue = new FakeQueue();
+  let authorizationReads = 0;
+  const stream = { id: 'fresh-quota', status: 'idle', video_url: '/uploads/clip.mp4', stream_key: 'key', user_id: 'owner' };
+  const result = await enqueueStreamStart(startRequestOptions({
+    redis: new FakeRedis(), queue, stream,
+    authorizeFreeQuota: async () => {
+      authorizationReads++;
+      return { allowed: false, usedSeconds: 3600, maxSeconds: 3600 };
+    },
+  }));
+
+  assert.equal(authorizationReads, 1);
+  assert.equal(result.kind, 'free-quota-exhausted');
+  assert.equal(queue.addCount, 0);
+});
+
+test('does not apply the Free quota rejection to paid plan users', async () => {
+  const queue = new FakeQueue();
+  const stream = { id: 'paid-plan', status: 'idle', video_url: '/uploads/clip.mp4', stream_key: 'key', user_id: 'owner' };
+  const result = await enqueueStreamStart(startRequestOptions({
+    redis: new FakeRedis(), queue, stream,
+    authorizeFreeQuota: async () => ({ allowed: true }),
+  }));
+
+  assert.equal(result.kind, 'started');
+  assert.equal(queue.addCount, 1);
+});
+
 test('clears terminal (failed/stopped) records for the user before starting', async () => {
   const now = Date.now();
   const database = new FakeDatabase([

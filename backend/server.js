@@ -2418,8 +2418,8 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
     const user = req.streamUser;
     const userId = user.id;
     let streamOwnerProfile = null;
-    const loadStreamOwnerProfile = async (stream) => {
-      if (streamOwnerProfile?.id === stream?.user_id) return streamOwnerProfile;
+    const loadStreamOwnerProfile = async (stream, { refresh = false } = {}) => {
+      if (!refresh && streamOwnerProfile?.id === stream?.user_id) return streamOwnerProfile;
       const { data, error } = await supabase
         .from('profiles')
         .select('*')
@@ -2496,7 +2496,7 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
       getStream: () => readStreams().find((stream) => stream.id === req.params.id),
       getSubscriptionTier: async (stream) => effectiveOwnerTier(await loadStreamOwnerProfile(stream)),
       authorizeFreeQuota: async (stream) => {
-        const owner = await loadStreamOwnerProfile(stream);
+        const owner = await loadStreamOwnerProfile(stream, { refresh: true });
         if (effectiveOwnerTier(owner) !== 'free') return { allowed: true };
         const maxSeconds = Math.max(1, Number(getTierConfig('free').max_stream_seconds) || 3600);
         const quota = evaluateFreePlanQuota(owner, maxSeconds);

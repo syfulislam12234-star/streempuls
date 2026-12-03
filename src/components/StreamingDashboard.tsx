@@ -256,9 +256,11 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       await apiClient.startStream(stream.id);
       await loadStreams(false);
     } catch (err: any) {
-      setActionError(err.code === 'STREAM_SLOT_LIMIT_REACHED'
-        ? `${err.message} Active: ${err.activeCount} / ${err.maxAllowed}.`
-        : err.message || 'Unable to start live stream. Please check your destination key.');
+      setActionError(err.code === 'FREE_LIFETIME_QUOTA_EXHAUSTED'
+        ? 'Your 60-minute lifetime Free streaming limit has been used. Upgrade to a paid plan to start streaming again.'
+        : err.code === 'STREAM_SLOT_LIMIT_REACHED'
+          ? `${err.message} Active: ${err.activeCount} / ${err.maxAllowed}.`
+          : err.message || 'Unable to start live stream. Please check your destination key.');
     } finally {
       setActionLoadingId(null);
     }
@@ -411,6 +413,11 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
             <AlertCircle className="w-5 h-5 text-red-400 shrink-0" />
             <span>{actionError}</span>
           </div>
+          {actionError.includes('Upgrade to a paid plan') && onOpenPlanModal && (
+            <button onClick={onOpenPlanModal} className="ml-3 shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400">
+              Upgrade plan
+            </button>
+          )}
           <button
             onClick={() => setActionError(null)}
             className="text-red-400 hover:text-white font-bold px-2 py-1 cursor-pointer"

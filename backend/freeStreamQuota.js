@@ -1,4 +1,8 @@
 /** Serially account live Free-stream seconds and stop at the lifetime limit. */
+export function isFreeQuotaExhausted(profile, maxSeconds = 3600) {
+  return Math.max(0, Number(profile?.free_seconds_used) || 0) >= maxSeconds;
+}
+
 export function createFreeStreamQuota({ consumeSeconds, stop, maxSeconds = 3600 }) {
   let pendingSeconds = 0;
   let flushPromise = null;

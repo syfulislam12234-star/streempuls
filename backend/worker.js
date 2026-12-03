@@ -43,7 +43,8 @@ import { retryCachePreparation } from './cacheFallback.js';
 import { downloadVideoToLocalFile, resolveLocalUpload } from './localVideoSource.js';
 import { parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryMb, sampleProcessCpuPercent } from './ffmpegProgress.js';
 import { inspectVideoPlanLimits } from './planVideoLimits.js';
-import { createFreeStreamQuota } from './freeStreamQuota.js';
+import { createFreeStreamQuota, isFreeQuotaExhausted } from './freeStreamQuota.js';
+import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
 
 dotenv.config();
 
@@ -244,6 +245,24 @@ async function launchFfmpegStream(job, lease, abortSignal) {
   const ownershipToken = lease?.token;
   if (typeof ownershipToken !== 'string' || !ownershipToken) {
     throw new Error('A distributed ownership token is required before FFmpeg can start.');
+  }
+
+  const { data: ownerProfile, error: ownerProfileError } = await supabase
+    .from('profiles').select('subscription_tier, plan_tier, free_seconds_used, expires_at, subscription_status, paid_plan_tier, paid_plan_expires_at')
+    .eq('id', job.data.userId).maybeSingle();
+  if (ownerProfileError) throw ownerProfileError;
+  const effectiveTier = getActivePaidPlanLock(ownerProfile)?.tier
+    || (isSubscriptionExpired(ownerProfile) ? 'free' : String(ownerProfile?.subscription_tier || ownerProfile?.plan_tier || 'free').toLowerCase());
+  const isFreePlan = !isPaidPlanTier(effectiveTier);
+  if (isFreePlan && isFreeQuotaExhausted(ownerProfile, 3600)) {
+    const message = 'Your 60-minute lifetime Free Plan streaming quota has been used. Upgrade to a paid plan to continue streaming.';
+    await updateStreamWhenOwned(supabase, {
+      streamId,
+      token: ownershipToken,
+      updates: { status: 'failed', ffmpeg_pid: null, last_error: message, updated_at: new Date().toISOString() },
+      release: true,
+    });
+    throw new UnrecoverableError(message);
   }
 
   // Keep the YouTube backup separate from secondary tee outputs; the backup
@@ -449,10 +468,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       updates,
       release,
     });
-    const { data: ownerProfile, error: ownerProfileError } = await supabase
-      .from('profiles').select('subscription_tier').eq('id', job.data.userId).maybeSingle();
-    if (ownerProfileError) throw ownerProfileError;
-    const isFreePlan = String(ownerProfile?.subscription_tier || '').toLowerCase() === 'free';
+    const isFreePlan = !isPaidPlanTier(effectiveTier);
     let freeQuotaTimer = null;
     let freeQuotaLastTickAt = null;
     const freeQuota = isFreePlan ? createFreeStreamQuota({
@@ -1241,9 +1257,8 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             streamId,
             persist: (id, updates, release) => updateStreamWhenOwned(supabase, {
               streamId: id, token: ownershipToken, updates, release,
-        void streamController.stop('Free lifetime streaming quota exhausted');
-      }
-    };
+            }),
+          });
         } else {
           await updateOwnedStream({
             status: 'failed', ffmpeg_pid: null, last_error: message, updated_at: new Date().toISOString(),

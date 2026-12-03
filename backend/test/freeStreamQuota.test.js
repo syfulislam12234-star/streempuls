@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createFreeStreamQuota } from '../freeStreamQuota.js';
+import { createFreeStreamQuota, isFreeQuotaExhausted } from '../freeStreamQuota.js';
+
+test('recognizes an exhausted live profile before a worker starts FFmpeg', () => {
+  assert.equal(isFreeQuotaExhausted({ free_seconds_used: 3599 }), false);
+  assert.equal(isFreeQuotaExhausted({ free_seconds_used: 3600 }), true);
+  assert.equal(isFreeQuotaExhausted({ free_seconds_used: 5000 }), true);
+});
 
 test('stops a live Free stream when cumulative lifetime usage reaches 3600 seconds', async () => {
   let used = 3598;
