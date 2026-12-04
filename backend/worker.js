@@ -658,6 +658,15 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       leaseLostError = error || new Error('Distributed stream lock was lost.');
       isTerminated = true;
       streamStartController.abort();
+      if (freeQuota) {
+        setFreeQuotaLive(false);
+        try {
+          await freeQuotaFlushPromise;
+          await freeQuota.drain();
+        } catch (quotaError) {
+          console.error('[Free Quota] Usage flush after lease loss failed:', quotaError?.message || quotaError);
+        }
+      }
       if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
       streamController.isIntentionalStop = true;
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
@@ -676,6 +685,15 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           finalized = true;
           clearInterval(retainClaimHeartbeat);
           if (progressWatchdogTimer) { clearInterval(progressWatchdogTimer); progressWatchdogTimer = null; }
+          if (freeQuota) {
+            setFreeQuotaLive(false);
+            try {
+              await freeQuotaFlushPromise;
+              await freeQuota.drain();
+            } catch (quotaError) {
+              console.error('[Free Quota] Usage flush after lease-loss child exit failed:', quotaError?.message || quotaError);
+            }
+          }
           activeStreams.delete(streamId);
           abortSignal?.removeEventListener('abort', handleAbort);
           try {
@@ -1127,6 +1145,10 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           if (progress.outputTimeSeconds !== null) previousOutputTime = progress.outputTimeSeconds;
           if (progress.frame !== null) previousProgressFrame = progress.frame;
           lastOutputAdvanceAt = now;
+          // Begin charging as soon as FFmpeg demonstrates forward output. The
+          // separate three-record threshold below remains the stream's status
+          // confirmation rule, but must not defer quota accounting.
+          if (!rtmpConfirmed) setFreeQuotaLive(true);
           if (!rtmpConfirmed) telemetryUpdateCount++;
         }
 
