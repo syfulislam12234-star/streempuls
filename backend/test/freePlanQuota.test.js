@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { evaluateFreePlanQuota } from '../freePlanQuota.js';
+import { evaluateFreePlanQuota, getEffectiveQuotaTier } from '../freePlanQuota.js';
 
 test('a newly activated Free profile can stream up to the lifetime limit', () => {
   assert.deepEqual(evaluateFreePlanQuota({ free_plan_claimed: true, free_seconds_used: 3599 }), {
@@ -28,4 +28,12 @@ test('caps invalid or overreported lifetime usage to the configured maximum', ()
   assert.equal(quota.allowed, false);
   assert.equal(quota.usedSeconds, 3600);
   assert.equal(quota.remainingSeconds, 0);
+});
+
+test('only effectively Free profiles are subject to lifetime usage, and expired paid plans fall back to Free', () => {
+  for (const tier of ['weekly', 'basic', 'pro', 'business']) {
+    assert.equal(getEffectiveQuotaTier({ plan_tier: tier, subscription_tier: tier, subscription_status: 'active', expires_at: '2099-01-01', free_seconds_used: 9420 }), tier);
+  }
+  assert.equal(getEffectiveQuotaTier({ role: 'admin', plan_tier: 'free', free_seconds_used: 9420 }), 'admin');
+  assert.equal(getEffectiveQuotaTier({ plan_tier: 'basic', subscription_tier: 'basic', expires_at: '2000-01-01' }), 'free');
 });

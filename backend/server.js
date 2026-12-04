@@ -18,12 +18,13 @@ import {
 } from './streamPersistence.js';
 import { createStreamAuthMiddleware, getAccessibleStreams, getAuthorizedStream, isStreamAdmin, getStoredUserByEmail, createStoredUser, saveUser, verifyStoredPassword } from './streamAccess.js';
 import { DATA_STORE } from './dataStore.js';
+import { createUploadedAssetStore } from './uploadedAssetStore.js';
 import { enqueueStreamStart } from './streamStart.js';
 import { getSupabaseStreamChannelUsage, StreamChannelLimitError, RUNNING_STREAM_STATUSES } from './streamChannelLimit.js';
 import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getDiscountedPrice, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
-import { evaluateFreePlanQuota } from './freePlanQuota.js';
+import { createFreeQuotaStartAuthorizer } from './freeQuotaEnforcer.js';
 import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
@@ -66,6 +67,7 @@ const DATA_DIR = process.env.DATA_DIR || path.resolve(__dirname, '../data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const STREAMS_FILE = path.join(DATA_DIR, 'streams.json');
 const UPLOADED_ASSETS_FILE = path.join(DATA_DIR, 'uploaded_assets.json');
+const uploadedAssetStore = createUploadedAssetStore({ database: supabase, dataDir: DATA_DIR, filePath: UPLOADED_ASSETS_FILE });
 const DIST_DIR = path.resolve(__dirname, '../dist');
 const UPLOADS_DIR = process.env.UPLOADS_DIR || path.resolve(__dirname, '../uploads');
 const PAYMENT_SETTINGS_FILE = path.join(DATA_DIR, 'payment_settings.json');
@@ -297,15 +299,9 @@ function getAllowedR2RequestOrigin(req) {
   }
 }
 
-function findOwnedMultipartUpload(userId, key, uploadId) {
-  const assets = readUploadedAssets();
-  const assetIndex = assets.findIndex((asset) => (
-    asset.key === key &&
-    asset.ownerUserId === userId &&
-    asset.multipartUploadId === uploadId &&
-    asset.status === 'pending'
-  ));
-  return assetIndex < 0 ? null : { assets, assetIndex, asset: assets[assetIndex] };
+async function findOwnedMultipartUpload(userId, key, uploadId) {
+  const asset = await uploadedAssetStore.get(key, userId);
+  return asset?.multipartUploadId === uploadId && asset.status === 'pending' ? asset : null;
 }
 
 function readUsers() {
@@ -545,11 +541,6 @@ function broadcastStreamTelemetry(streamId, payload) {
   }
 }
 
-function readUploadedAssets() {
-  const assets = readJsonFile(UPLOADED_ASSETS_FILE, []);
-  return Array.isArray(assets) ? assets : [];
-}
-
 async function enqueueVideoPreprocessing(asset) {
   if (asset.normalized === true && asset.normalization_status === 'ready') return null;
   if (asset.normalization_status === 'failed') {
@@ -590,7 +581,7 @@ async function enqueueVideoPreprocessing(asset) {
 }
 
 /** Resolve an owner-scoped source URL to its only permitted live-copy state. */
-function resolveUploadedVideoForStream(videoUrl, ownerUserId) {
+async function resolveUploadedVideoForStream(videoUrl, ownerUserId) {
   if (TRUSTED_PACKAGED_STREAM_SOURCES.has(videoUrl)) {
     return {
       videoUrl,
@@ -604,10 +595,8 @@ function resolveUploadedVideoForStream(videoUrl, ownerUserId) {
       },
     };
   }
-  const assets = readUploadedAssets();
-  const asset = assets.find((a) => (
+  const asset = await uploadedAssetStore.find(ownerUserId, (a) => (
     a.status === 'confirmed'
-    && a.ownerUserId === ownerUserId
     && (a.url === videoUrl || a.source_url === videoUrl || a.publicUrl === videoUrl)
   ));
   if (!asset) {
@@ -954,8 +943,7 @@ app.post('/api/storage/presigned-upload', requireStreamAuthentication, async (re
     const key = `media/${Date.now()}-${randomUUID()}-${safeFileName}`;
     const ttl = Math.min(Math.max(Number(expiresIn) || 900, 60), 3600);
 
-    const assets = readUploadedAssets();
-    assets.unshift({
+    await uploadedAssetStore.create({
       key,
       ownerUserId: user.id,
       fileName: safeFileName,
@@ -963,7 +951,6 @@ app.post('/api/storage/presigned-upload', requireStreamAuthentication, async (re
       status: 'pending',
       createdAt: new Date().toISOString(),
     });
-    writeJsonFile(UPLOADED_ASSETS_FILE, assets);
 
     // Bucket CORS must be configured out-of-band; presigning should not require
     // bucket-configuration permissions on the R2 upload credential.
@@ -1060,8 +1047,7 @@ app.post('/api/storage/multipart/initiate', requireStreamAuthentication, async (
     createdUploadId = created.UploadId;
     createdKey = key;
 
-    const assets = readUploadedAssets();
-    assets.unshift({
+    await uploadedAssetStore.create({
       key,
       ownerUserId: user.id,
       fileName: safeFileName,
@@ -1074,7 +1060,6 @@ app.post('/api/storage/multipart/initiate', requireStreamAuthentication, async (
       status: 'pending',
       createdAt: new Date().toISOString(),
     });
-    writeJsonFile(UPLOADED_ASSETS_FILE, assets);
     return res.status(200).json({
       success: true,
       key,
@@ -1111,7 +1096,7 @@ app.post('/api/storage/multipart/presign-part', requireStreamAuthentication, asy
     if (typeof key !== 'string' || !key.startsWith('media/') || key.split('/').includes('..') || typeof uploadId !== 'string') {
       return res.status(400).json({ success: false, error: 'A valid key and uploadId are required.' });
     }
-    const owned = findOwnedMultipartUpload(user.id, key, uploadId);
+    const owned = await findOwnedMultipartUpload(user.id, key, uploadId);
     if (!owned || owned.asset.multipartStatus !== 'in_progress') {
       return res.status(404).json({ success: false, error: 'Multipart upload was not found for this user.' });
     }
@@ -1157,12 +1142,8 @@ app.post('/api/storage/multipart/complete', requireStreamAuthentication, async (
     if (typeof key !== 'string' || !key.startsWith('media/') || key.split('/').includes('..') || typeof uploadId !== 'string' || !Array.isArray(parts)) {
       return res.status(400).json({ success: false, error: 'A valid key, uploadId, and parts array are required.' });
     }
-    const assets = readUploadedAssets();
-    const assetIndex = assets.findIndex((asset) => (
-      asset.key === key && asset.ownerUserId === user.id && asset.multipartUploadId === uploadId && asset.status === 'pending'
-    ));
-    if (assetIndex < 0) return res.status(404).json({ success: false, error: 'Multipart upload was not found for this user.' });
-    const asset = assets[assetIndex];
+    const asset = await findOwnedMultipartUpload(user.id, key, uploadId);
+    if (!asset) return res.status(404).json({ success: false, error: 'Multipart upload was not found for this user.' });
     if (asset.multipartStatus === 'completed') {
       return res.status(200).json({ success: true, key, alreadyCompleted: true });
     }
@@ -1191,8 +1172,10 @@ app.post('/api/storage/multipart/complete', requireStreamAuthentication, async (
       UploadId: uploadId,
       MultipartUpload: { Parts: normalizedParts },
     }));
-    assets[assetIndex] = { ...asset, multipartStatus: 'completed', multipartCompletedAt: new Date().toISOString() };
-    writeJsonFile(UPLOADED_ASSETS_FILE, assets);
+    await uploadedAssetStore.patch(key, user.id, {
+      multipartStatus: 'completed',
+      multipartCompletedAt: new Date().toISOString(),
+    });
     return res.status(200).json({ success: true, key, etag: result.ETag || null });
   } catch (error) {
     return next(error);
@@ -1206,20 +1189,16 @@ app.post('/api/storage/multipart/abort', requireStreamAuthentication, async (req
     if (typeof key !== 'string' || !key.startsWith('media/') || key.split('/').includes('..') || typeof uploadId !== 'string') {
       return res.status(400).json({ success: false, error: 'A valid key and uploadId are required.' });
     }
-    const assets = readUploadedAssets();
-    const assetIndex = assets.findIndex((asset) => (
-      asset.key === key && asset.ownerUserId === user.id && asset.multipartUploadId === uploadId && asset.status === 'pending'
-    ));
-    if (assetIndex < 0) return res.status(404).json({ success: false, error: 'Multipart upload was not found for this user.' });
-    if (assets[assetIndex].multipartStatus === 'completed') {
+    const asset = await findOwnedMultipartUpload(user.id, key, uploadId);
+    if (!asset) return res.status(404).json({ success: false, error: 'Multipart upload was not found for this user.' });
+    if (asset.multipartStatus === 'completed') {
       return res.status(200).json({ success: true, alreadyCompleted: true });
     }
     const { bucket } = getR2Configuration();
     const client = await getR2Client();
     const { AbortMultipartUploadCommand } = await import('@aws-sdk/client-s3');
     await client.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key: key, UploadId: uploadId }));
-    assets.splice(assetIndex, 1);
-    writeJsonFile(UPLOADED_ASSETS_FILE, assets);
+    await uploadedAssetStore.delete(key, user.id);
     return res.status(200).json({ success: true, aborted: true });
   } catch (error) {
     return next(error);
@@ -1235,13 +1214,11 @@ app.post('/api/storage/confirm-upload', requireStreamAuthentication, async (req,
       return res.status(400).json({ success: false, error: 'A valid uploaded R2 key is required.' });
     }
 
-    const assets = readUploadedAssets();
-    const assetIndex = assets.findIndex((asset) => asset.key === key && asset.ownerUserId === user.id);
-    if (assetIndex === -1) {
+    const existingAsset = await uploadedAssetStore.get(key, user.id);
+    if (!existingAsset) {
       return res.status(404).json({ success: false, error: 'Upload not found for this user.' });
     }
 
-    const existingAsset = assets[assetIndex];
     if (existingAsset.status === 'deleting') {
       return res.status(409).json({ success: false, error: 'This upload is being deleted.' });
     }
@@ -1356,7 +1333,7 @@ app.get('/api/uploads', requireStreamAuthentication, async (req, res, next) => {
   try {
     const user = req.streamUser;
 
-    const assets = readUploadedAssets().filter(
+    const assets = (await uploadedAssetStore.list(user.id)).filter(
       (asset) => asset.status === 'confirmed' && asset.ownerUserId === user.id,
     );
     const responseAssets = await Promise.all(assets.map(async (asset) => {
@@ -1401,15 +1378,11 @@ app.delete('/api/uploads', requireStreamAuthentication, async (req, res, next) =
       return res.status(400).json({ success: false, error: 'A valid uploaded video key is required.' });
     }
 
-    const assets = readUploadedAssets();
-    const assetIndex = assets.findIndex((asset) => (
-      asset.key === key && asset.ownerUserId === user.id && asset.status === 'confirmed'
-    ));
-    if (assetIndex < 0) {
+    const asset = await uploadedAssetStore.get(key, user.id);
+    if (!asset || asset.status !== 'confirmed') {
       return res.status(404).json({ success: false, error: 'Uploaded video not found for this user.' });
     }
 
-    const asset = assets[assetIndex];
     const isUsedByStream = readStreams().some((stream) => (
       stream.video_url === asset.url
       || stream.video_url === asset.source_url
@@ -1458,7 +1431,7 @@ app.post('/api/storage/preview-url', requireStreamAuthentication, async (req, re
     const videoUrl = typeof req.body?.videoUrl === 'string' ? req.body.videoUrl.trim() : '';
     if (!videoUrl) return res.status(400).json({ success: false, error: 'videoUrl is required.' });
 
-    const asset = readUploadedAssets().find(
+    const asset = await uploadedAssetStore.find(user.id,
       (item) => item.status === 'confirmed' && item.ownerUserId === user.id
         && (item.url === videoUrl || item.source_url === videoUrl),
     );
@@ -2045,7 +2018,7 @@ app.post('/api/streams', async (req, res) => {
 
     const user = req.streamUser;
     const userId = user.id;
-    const resolvedVideo = resolveUploadedVideoForStream(payload.video_url, userId);
+    const resolvedVideo = await resolveUploadedVideoForStream(payload.video_url, userId);
     if (resolvedVideo.readiness.normalization_status === 'required') {
       return res.status(422).json({
         success: false,
@@ -2239,7 +2212,7 @@ app.put('/api/streams/:id', async (req, res, next) => {
 
     const requestedVideoUrl = patch.video_url;
     const resolvedVideo = (req.body?.videoUrl !== undefined || req.body?.video_url !== undefined)
-      ? resolveUploadedVideoForStream(String(requestedVideoUrl || '').trim(), req.streamUser.id)
+      ? await resolveUploadedVideoForStream(String(requestedVideoUrl || '').trim(), req.streamUser.id)
       : null;
     if (resolvedVideo?.readiness.normalization_status === 'required') {
       return res.status(422).json({
@@ -2335,7 +2308,7 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
     if (initialStream && getAuthorizedStream(req.streamUser, [initialStream], initialStream.id)) {
       // Recover the narrow window between publishing the normalized catalog
       // object and updating a previously saved stream record.
-      const resolvedVideo = resolveUploadedVideoForStream(initialStream.video_url, initialStream.user_id);
+      const resolvedVideo = await resolveUploadedVideoForStream(initialStream.video_url, initialStream.user_id);
       const needsReadinessRepair = initialStream.video_url !== resolvedVideo.videoUrl
         || initialStream.normalized !== resolvedVideo.readiness.normalized
         || initialStream.normalization_status !== resolvedVideo.readiness.normalization_status
@@ -2388,13 +2361,13 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
       maxBitrateKbps,
       getStream: () => readStreams().find((stream) => stream.id === req.params.id),
       getSubscriptionTier: async (stream) => effectiveOwnerTier(await loadStreamOwnerProfile(stream)),
-      authorizeFreeQuota: async (stream) => {
-        const owner = await loadStreamOwnerProfile(stream);
-        if (effectiveOwnerTier(owner) !== 'free') return { allowed: true };
-        const maxSeconds = Math.max(1, Number(getTierConfig('free').max_stream_seconds) || 3600);
-        const quota = evaluateFreePlanQuota(owner, maxSeconds);
-        return quota.allowed ? { ...quota, freePlan: true } : quota;
-      },
+      authorizeFreeQuota: async (stream) => createFreeQuotaStartAuthorizer({
+        getProfile: async () => {
+          const owner = await loadStreamOwnerProfile(stream);
+          return isStreamAdmin(owner) ? { ...owner, role: 'admin' } : owner;
+        },
+        isAdmin: isStreamAdmin(user),
+      })(),
       authorizeStream: (stream) => getAuthorizedStream(req.streamUser, [stream], stream.id) !== null,
       ensureStreamRecord: async (stream) => {
         if (!SUPABASE_ADMIN_CONFIGURED) {

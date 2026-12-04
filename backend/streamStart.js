@@ -194,6 +194,8 @@ export async function enqueueStreamStart({
       maxHeight,
       maxBitrateKbps,
       freePlan: freeQuota?.freePlan === true,
+      freeQuotaEnforced: freeQuota?.freePlan === true,
+      freeSecondsUsed: freeQuota?.usedSeconds ?? null,
       freeSecondsRemaining: freeQuota?.remainingSeconds ?? null,
       freeMaxSeconds: freeQuota?.maxSeconds ?? null,
       userId,
