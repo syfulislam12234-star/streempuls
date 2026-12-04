@@ -103,10 +103,13 @@ export async function confirmVideoUpload(dataDir, {
   contentType,
   sourceUrl,
   storageProvider,
-} = {}) {
-  if (DATA_STORE === 'supabase') {
-    const previous = await getAsset(supabase, '', sourceKey, ownerUserId);
-    if (!previous) return { kind: 'missing', asset: null };
+} = {}, { database = supabase, mode = DATA_STORE } = {}) {
+  if (mode === 'supabase') {
+    const previous = await getAsset(database, '', sourceKey, ownerUserId, mode);
+    if (!previous) {
+      console.error(`[Video Asset Catalog] confirm missing key=${sourceKey} owner=${ownerUserId} store=${mode}`);
+      return { kind: 'missing', asset: null };
+    }
     if (isReadyAsset(previous)) return { kind: 'ready', asset: previous };
     if (previous.status === 'deleting') return { kind: 'deleting', asset: previous };
     const cleanTitle = String(previous.fileName || '').replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
@@ -118,7 +121,7 @@ export async function confirmVideoUpload(dataDir, {
       preprocessingReadyAt: previous.preprocessingReadyAt || new Date().toISOString(),
       resolution: 'Not analyzed', codec: 'Not analyzed', titleSuggestion: cleanTitle || previous.fileName,
     };
-    const saved = await patchAsset(supabase, dataDir, '', sourceKey, ownerUserId, asset);
+    const saved = await patchAsset(database, dataDir, '', sourceKey, ownerUserId, asset, mode);
     return saved ? { kind: 'ready', asset: saved } : { kind: 'missing', asset: null };
   }
   return withCatalogLock(dataDir, async () => {

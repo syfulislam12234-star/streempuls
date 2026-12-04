@@ -99,6 +99,16 @@ test('uploaded assets support JSON CRUD and Supabase per-row CRUD without JSON-p
 
   const forbiddenPath = { [Symbol.toPrimitive]() { throw new Error('uploaded_assets.json accessed in Supabase mode'); } };
   const dbRows = [];
+  const uploadedAssetColumns = new Set([
+    'id', 'user_id', 'title', 'file_name', 'mime_type', 'file_size', 'duration_seconds', 'storage_provider',
+    'storage_key', 'bucket_name', 'public_url', 'status', 'created_at', 'updated_at', 'key', 'owner_user_id',
+    'content_type', 'size_bytes', 'file_size_mb', 'expected_size_bytes', 'expected_part_count', 'part_size_bytes',
+    'multipart_upload_id', 'multipart_status', 'multipart_completed_at', 'url', 'source_url', 'source_object_key',
+    'normalized', 'normalization_status', 'normalized_object_key', 'normalization_error', 'preprocess_profile',
+    'preprocessing_started_at', 'preprocessing_encoding_started_at', 'preprocessing_ready_at', 'preprocessing_failed_at',
+    'processed_at', 'deletion_started_at', 'deletion_error_at', 'status_before_deletion', 'resolution', 'codec',
+    'title_suggestion', 'metadata', 'version',
+  ]);
   const supabaseDb = {
     calls: [],
     from(table) {
@@ -117,6 +127,9 @@ test('uploaded assets support JSON CRUD and Supabase per-row CRUD without JSON-p
         },
         async execute() {
           supabaseDb.calls.push({ table, action: this.action, values: this.values, filters: this.filters });
+          if (this.values) {
+            for (const column of Object.keys(this.values)) assert.ok(uploadedAssetColumns.has(column), `unknown uploaded_assets column ${column}`);
+          }
           const matches = (row) => this.filters.every(([field, value]) => row[field] === value);
           let rows = dbRows.filter(matches);
           if (this.action === 'insert') {
@@ -144,7 +157,9 @@ test('uploaded assets support JSON CRUD and Supabase per-row CRUD without JSON-p
   assert.equal(await deleteAsset(supabaseDb, forbiddenPath, forbiddenPath, 'media/db.mp4', 'owner', 'supabase'), true);
   assert.ok(supabaseDb.calls.every((call) => call.table === 'uploaded_assets'));
   assert.ok(supabaseDb.calls.some((call) => call.action === 'insert'));
-  assert.ok(supabaseDb.calls.some((call) => call.action === 'update' && call.filters.some(([field]) => field === 'version')));
+  assert.ok(supabaseDb.calls.some((call) => call.action === 'update'
+    && call.filters.some(([field, value]) => field === 'key' && value === 'media/db.mp4')
+    && call.filters.some(([field, value]) => field === 'owner_user_id' && value === 'owner')));
   assert.ok(supabaseDb.calls.some((call) => call.action === 'delete' && call.filters.some(([field, value]) => field === 'owner_user_id' && value === 'owner')));
 });
 
@@ -177,5 +192,6 @@ test('Supabase asset reads/updates/deletes are owner-scoped and concurrent claim
   assert.equal(lost, null);
   assert.ok(calls.some(({ action, filters }) => action === 'update'
     && filters.some(([field, value]) => field === 'owner_user_id' && value === 'owner')
+    && filters.some(([field, value]) => field === 'key' && value === row.key)
     && filters.some(([field, value]) => field === 'version' && value === 1)));
 });

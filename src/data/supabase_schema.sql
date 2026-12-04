@@ -116,6 +116,14 @@ CREATE TABLE IF NOT EXISTS public.streams (
     updated_at TIMESTAMPTZ DEFAULT timezone('utc'::text, now()) NOT NULL
 );
 
+-- Upload catalog compatibility: R2 object bytes remain in R2; this table
+-- stores owner-scoped metadata. Auxiliary application fields remain in the
+-- existing `metadata` JSONB column; the physical columns are the live
+-- uploaded_assets contract, including key and owner_user_id.
+ALTER TABLE public.uploaded_assets
+    ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
+
 -- ============================================================================
 -- 5. TABLE: system_settings
 -- Dynamic system power configuration, worker concurrency, and Redis caching.
