@@ -1277,7 +1277,7 @@ app.post('/api/storage/confirm-upload', requireStreamAuthentication, async (req,
       contentType,
       sourceUrl: getR2PublicObjectUrl(key),
       storageProvider: 'Cloudflare R2 (Private)',
-    });
+    }, { database: supabase, mode: DATA_STORE });
     if (confirmation.kind === 'missing') {
       return res.status(404).json({ success: false, error: 'Upload not found for this user.' });
     }

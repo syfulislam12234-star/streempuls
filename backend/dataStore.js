@@ -504,31 +504,47 @@ export async function updateSiteContent(database, dataDir, filePath, patch, fall
 }
 
 export const ASSET_COLUMNS = [
-  'key', 'owner_user_id', 'file_name', 'content_type', 'status', 'created_at', 'updated_at',
-  'size_bytes', 'file_size_mb', 'expected_size_bytes', 'expected_part_count', 'part_size_bytes',
-  'multipart_upload_id', 'multipart_status', 'multipart_completed_at', 'url', 'source_url',
-  'source_object_key', 'storage_provider', 'normalized', 'normalization_status',
-  'normalized_object_key', 'normalization_error', 'preprocess_profile',
+  'id', 'user_id', 'title', 'file_name', 'mime_type', 'file_size', 'duration_seconds',
+  'storage_provider', 'storage_key', 'bucket_name', 'public_url', 'status', 'created_at', 'updated_at',
+  'key', 'owner_user_id', 'content_type', 'size_bytes', 'file_size_mb', 'expected_size_bytes',
+  'expected_part_count', 'part_size_bytes', 'multipart_upload_id', 'multipart_status',
+  'multipart_completed_at', 'url', 'source_url', 'source_object_key', 'normalized',
+  'normalization_status', 'normalized_object_key', 'normalization_error', 'preprocess_profile',
   'preprocessing_started_at', 'preprocessing_encoding_started_at', 'preprocessing_ready_at',
   'preprocessing_failed_at', 'processed_at', 'deletion_started_at', 'deletion_error_at',
   'status_before_deletion', 'resolution', 'codec', 'title_suggestion', 'metadata', 'version',
 ];
-const assetFieldMap = Object.fromEntries(ASSET_COLUMNS.map((column) => [column, column]));
-Object.assign(assetFieldMap, {
-  ownerUserId: 'owner_user_id', fileName: 'file_name', contentType: 'content_type',
-  createdAt: 'created_at', updatedAt: 'updated_at', sizeBytes: 'size_bytes', fileSizeMb: 'file_size_mb',
-  expectedSizeBytes: 'expected_size_bytes', expectedPartCount: 'expected_part_count',
-  partSizeBytes: 'part_size_bytes', multipartUploadId: 'multipart_upload_id',
-  multipartStatus: 'multipart_status', multipartCompletedAt: 'multipart_completed_at',
-  sourceUrl: 'source_url', sourceObjectKey: 'source_object_key', storageProvider: 'storage_provider',
-  normalizedObjectKey: 'normalized_object_key', normalizationStatus: 'normalization_status',
-  normalizationError: 'normalization_error', preprocessProfile: 'preprocess_profile',
-  preprocessingStartedAt: 'preprocessing_started_at',
-  preprocessingEncodingStartedAt: 'preprocessing_encoding_started_at',
-  preprocessingReadyAt: 'preprocessing_ready_at', preprocessingFailedAt: 'preprocessing_failed_at',
-  processedAt: 'processed_at', deletionStartedAt: 'deletion_started_at', deletionErrorAt: 'deletion_error_at',
-  statusBeforeDeletion: 'status_before_deletion', titleSuggestion: 'title_suggestion',
-});
+const assetFieldMap = {
+  id: 'id', key: 'key', ownerUserId: 'owner_user_id', owner_user_id: 'owner_user_id',
+  userId: 'user_id', user_id: 'user_id', title: 'title', titleSuggestion: 'title_suggestion',
+  fileName: 'file_name', file_name: 'file_name', mimeType: 'mime_type', mime_type: 'mime_type',
+  contentType: 'content_type', content_type: 'content_type', fileSize: 'file_size', file_size: 'file_size',
+  sizeBytes: 'size_bytes', size_bytes: 'size_bytes', fileSizeMb: 'file_size_mb', file_size_mb: 'file_size_mb',
+  durationSeconds: 'duration_seconds', duration_seconds: 'duration_seconds',
+  storageProvider: 'storage_provider', storage_provider: 'storage_provider',
+  storageKey: 'storage_key', storage_key: 'storage_key', bucketName: 'bucket_name', bucket_name: 'bucket_name',
+  publicUrl: 'public_url', public_url: 'public_url', url: 'url', status: 'status',
+  createdAt: 'created_at', created_at: 'created_at', updatedAt: 'updated_at', updated_at: 'updated_at',
+  expectedSizeBytes: 'expected_size_bytes', expected_size_bytes: 'expected_size_bytes',
+  expectedPartCount: 'expected_part_count', expected_part_count: 'expected_part_count',
+  partSizeBytes: 'part_size_bytes', part_size_bytes: 'part_size_bytes',
+  multipartUploadId: 'multipart_upload_id', multipart_upload_id: 'multipart_upload_id',
+  multipartStatus: 'multipart_status', multipart_status: 'multipart_status',
+  multipartCompletedAt: 'multipart_completed_at', multipart_completed_at: 'multipart_completed_at',
+  sourceUrl: 'source_url', source_url: 'source_url', sourceObjectKey: 'source_object_key', source_object_key: 'source_object_key',
+  normalized: 'normalized', normalizationStatus: 'normalization_status', normalization_status: 'normalization_status',
+  normalizedObjectKey: 'normalized_object_key', normalized_object_key: 'normalized_object_key',
+  normalizationError: 'normalization_error', normalization_error: 'normalization_error',
+  preprocessProfile: 'preprocess_profile', preprocess_profile: 'preprocess_profile',
+  preprocessingStartedAt: 'preprocessing_started_at', preprocessing_started_at: 'preprocessing_started_at',
+  preprocessingEncodingStartedAt: 'preprocessing_encoding_started_at', preprocessing_encoding_started_at: 'preprocessing_encoding_started_at',
+  preprocessingReadyAt: 'preprocessing_ready_at', preprocessing_ready_at: 'preprocessing_ready_at',
+  preprocessingFailedAt: 'preprocessing_failed_at', preprocessing_failed_at: 'preprocessing_failed_at',
+  processedAt: 'processed_at', processed_at: 'processed_at', deletionStartedAt: 'deletion_started_at', deletion_started_at: 'deletion_started_at',
+  deletionErrorAt: 'deletion_error_at', deletion_error_at: 'deletion_error_at',
+  statusBeforeDeletion: 'status_before_deletion', status_before_deletion: 'status_before_deletion',
+  resolution: 'resolution', codec: 'codec', version: 'version', metadata: 'metadata',
+};
 
 export function assetFromDatabase(row) {
   if (!row) return null;
@@ -536,18 +552,49 @@ export function assetFromDatabase(row) {
   for (const [field, column] of Object.entries(assetFieldMap)) {
     if (row[column] !== undefined && row[column] !== null) asset[field] = row[column];
   }
+  asset.ownerUserId ??= asset.owner_user_id;
+  asset.userId ??= asset.user_id;
+  asset.contentType ??= asset.content_type ?? asset.mime_type;
+  asset.mimeType ??= asset.mime_type ?? asset.content_type;
+  asset.sizeBytes ??= asset.size_bytes ?? asset.file_size;
+  asset.fileSize ??= asset.file_size ?? asset.size_bytes;
+  asset.storageKey ??= asset.storage_key ?? asset.key;
+  asset.key ??= asset.storage_key;
+  asset.url ??= asset.public_url;
+  asset.titleSuggestion ??= asset.title_suggestion ?? asset.title;
   return asset;
 }
 
 export function assetToDatabase(asset) {
   const values = {};
-  const metadata = {};
   for (const [field, value] of Object.entries(asset)) {
     const column = assetFieldMap[field];
     if (column && value !== undefined) values[column] = value;
-    else if (field !== 'metadata') metadata[field] = value;
   }
-  values.metadata = { ...(asset.metadata || {}), ...metadata };
+  if (asset.ownerUserId !== undefined) values.user_id = asset.ownerUserId;
+  if (asset.userId !== undefined) values.owner_user_id = asset.userId;
+  if (asset.ownerUserId !== undefined) values.owner_user_id = asset.ownerUserId;
+  if (asset.contentType !== undefined) values.mime_type = asset.contentType;
+  if (asset.mimeType !== undefined) values.content_type = asset.mimeType;
+  if (asset.contentType !== undefined) values.content_type = asset.contentType;
+  if (asset.key !== undefined) values.storage_key = asset.key;
+  if (asset.storageKey !== undefined) values.key = asset.storageKey;
+  if (asset.key !== undefined) values.key = asset.key;
+  if (asset.sizeBytes !== undefined) values.file_size = asset.sizeBytes;
+  if (asset.fileSize !== undefined) values.size_bytes = asset.fileSize;
+  if (asset.sizeBytes !== undefined) values.size_bytes = asset.sizeBytes;
+  if (asset.url !== undefined) values.public_url = asset.url;
+  if (asset.publicUrl !== undefined) values.url = asset.publicUrl;
+  if (asset.sourceUrl !== undefined) values.source_url = asset.sourceUrl;
+  if (asset.source_object_key !== undefined) values.storage_key = asset.source_object_key;
+  if (asset.sourceObjectKey !== undefined) values.source_object_key = asset.sourceObjectKey;
+  if (asset.titleSuggestion !== undefined) values.title = asset.titleSuggestion;
+  if (asset.title !== undefined) values.title_suggestion = asset.title;
+  const metadata = { ...(asset.metadata || {}) };
+  for (const [field, value] of Object.entries(asset)) {
+    if (!assetFieldMap[field] && field !== 'metadata') metadata[field] = value;
+  }
+  values.metadata = metadata;
   return values;
 }
 
@@ -621,15 +668,15 @@ export async function claimAsset(database, filePath, key, ownerId, patch, expect
   const current = await getAsset(database, filePath, key, ownerId, mode);
   if (!current || Object.entries(expected).some(([field, value]) => current[field] !== value)) return null;
   const next = { ...current, ...patch, updatedAt: new Date().toISOString() };
+  const values = assetToDatabase(next);
   let query = database.from('uploaded_assets').update({
-    ...assetToDatabase(next),
+    ...values,
     version: (current.version || 1) + 1,
   }).eq('key', key).eq('owner_user_id', current.ownerUserId).eq('version', current.version || 1);
   for (const [field, value] of Object.entries(expected)) {
     const column = assetFieldMap[field] || field;
     query = query.eq(column, value);
   }
-  query = query.eq('version', current.version || 1);
   const { data, error } = await query.select('*').maybeSingle();
   if (error) throw error;
   return assetFromDatabase(data);

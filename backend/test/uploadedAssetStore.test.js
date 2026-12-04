@@ -66,6 +66,17 @@ for (const mode of ['json', 'supabase']) {
     };
 
     await store.create(pending);
+    if (mode === 'supabase') {
+      assert.equal(database.rows[0].key, pending.key, 'the upload key is persisted as the Supabase lookup key');
+      assert.equal(database.rows[0].owner_user_id, pending.ownerUserId, 'the authenticated owner is persisted on the Supabase row');
+      assert.equal(database.rows[0].user_id, pending.ownerUserId);
+      assert.equal(database.rows[0].mime_type, pending.contentType);
+      assert.equal(database.rows[0].content_type, pending.contentType);
+      assert.equal(database.rows[0].status, 'pending');
+      assert.equal(typeof database.rows[0].metadata, 'object');
+      assert.equal(database.rows[0].key, pending.key);
+      assert.equal(database.rows[0].storage_key, pending.key);
+    }
     const found = await store.get(pending.key, 'owner-a');
     assert.equal(found?.ownerUserId, 'owner-a');
     assert.equal(found?.status, 'pending');
@@ -76,6 +87,14 @@ for (const mode of ['json', 'supabase']) {
     });
     assert.equal(confirmed?.status, 'confirmed');
     assert.equal(confirmed?.sizeBytes, 12);
+    if (mode === 'supabase') {
+      assert.equal(database.rows[0].file_size, 12);
+      assert.equal(database.rows[0].size_bytes, 12);
+      assert.equal(database.rows[0].url, 'https://assets.example/clip.mp4');
+      assert.equal(database.rows[0].source_object_key, undefined);
+      assert.equal(database.rows[0].storage_key, pending.key);
+      assert.equal((await store.get(pending.key, 'owner-a')).sizeBytes, 12);
+    }
     assert.equal((await store.list('owner-a')).length, 1);
     assert.equal((await store.list('owner-b')).length, 0);
 
