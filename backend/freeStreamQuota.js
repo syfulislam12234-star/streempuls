@@ -13,29 +13,44 @@ export function getEffectiveQuotaTier(profile) {
   const paidTier = [profile?.paid_plan_tier, profile?.subscription_tier, profile?.plan_tier]
     .find((candidate) => ['weekly', 'basic', 'pro', 'business'].includes(String(candidate || '').trim().toLowerCase()));
   const status = String(profile?.subscription_status || '').trim().toLowerCase();
-  const retainedPlanActive = Boolean(profile?.paid_plan_tier && profile?.paid_plan_expires_at
-    && Date.parse(profile.paid_plan_expires_at) > Date.now());
-  const expiryValue = profile?.paid_plan_tier
-    ? profile.paid_plan_expires_at
-    : profile?.current_period_end ?? profile?.expires_at;
-  const expiry = typeof expiryValue === 'number' && expiryValue < 1_000_000_000_000
-    ? expiryValue * 1000
-    : Date.parse(String(expiryValue ?? ''));
-  if (paidTier && (retainedPlanActive || (['active', 'paid'].includes(status)
-    && (!Number.isFinite(expiry) || expiry > Date.now())))) {
+  const retainedExpiry = parsePlanExpiry(profile?.paid_plan_expires_at);
+  const retainedPlanActive = Boolean(profile?.paid_plan_tier && retainedExpiry !== null && retainedExpiry > Date.now());
+  const currentExpiries = [profile?.current_period_end, profile?.expires_at, profile?.paid_plan_expires_at]
+    .map(parsePlanExpiry)
+    .filter((expiry) => expiry !== null);
+  const currentPlanActive = ['active', 'paid'].includes(status)
+    && (!currentExpiries.length || currentExpiries.some((expiry) => expiry > Date.now()));
+  if (paidTier && (retainedPlanActive || currentPlanActive)) {
     return String(paidTier).trim().toLowerCase();
   }
   if (tier === 'starter') return 'free';
   if (['weekly', 'basic', 'pro', 'business'].includes(tier)) {
     const status = String(profile?.subscription_status || '').trim().toLowerCase();
-    if (status && !['active', 'paid'].includes(status)) return 'free';
-    const expiresValue = profile?.current_period_end ?? profile?.expires_at ?? profile?.paid_plan_expires_at;
-    const expiresAt = typeof expiresValue === 'number' && expiresValue < 1_000_000_000_000
-      ? expiresValue * 1000
-      : Date.parse(String(expiresValue ?? ''));
-    return status === 'expired' || (Number.isFinite(expiresAt) && expiresAt <= Date.now()) ? 'free' : tier;
+    const expiresAt = [profile?.current_period_end, profile?.expires_at, profile?.paid_plan_expires_at]
+      .map(parsePlanExpiry)
+      .filter((expiry) => expiry !== null);
+    return status === 'expired' || (status && !['active', 'paid'].includes(status) && !retainedPlanActive)
+      || (expiresAt.length > 0 && !expiresAt.some((expiry) => expiry > Date.now())) ? 'free' : tier;
   }
   return tier;
+}
+
+function parsePlanExpiry(value) {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value < 1_000_000_000_000 ? value * 1000 : value;
+  }
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const text = value.trim();
+  const numeric = Number(text);
+  if (Number.isFinite(numeric) && /^\d+(?:\.\d+)?$/.test(text)) {
+    return numeric < 1_000_000_000_000 ? numeric * 1000 : numeric;
+  }
+  // Treat timezone-less SQL timestamps as UTC, not process-local time.
+  const normalized = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(text)
+    ? `${text.replace(' ', 'T')}Z`
+    : text;
+  const parsed = Date.parse(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 /** Read fresh plan/usage state and reject exhausted Free jobs before FFmpeg. */

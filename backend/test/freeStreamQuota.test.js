@@ -96,6 +96,27 @@ test('expired or inactive paid tenure does not bypass Free quota', async () => {
   }
 });
 
+test('paid profile expiry values accept SQL timestamps and Unix epochs without masking a future entitlement', async () => {
+  const futureEpochSeconds = Math.floor((Date.now() + 86_400_000) / 1000);
+  for (const paidExpiry of [
+    '2099-12-31 23:59:59',
+    futureEpochSeconds,
+    String(futureEpochSeconds),
+  ]) {
+    const result = await inspectFreeQuotaAtWorkerEntry({
+      userId: 'paid-user',
+      loadProfile: async () => ({
+        plan_tier: 'free', subscription_tier: 'pro', subscription_status: 'paid', paid_plan_tier: 'pro',
+        expires_at: new Date(Date.now() - 86_400_000).toISOString(), paid_plan_expires_at: paidExpiry,
+        free_seconds_used: 3600,
+      }),
+      markExhausted: async () => assert.fail('Future paid tenure must take precedence over stale expired fields'),
+    });
+    assert.equal(result.free, false);
+    assert.equal(result.exhausted, false);
+  }
+});
+
 test('worker quota lookup fetches the latest profile tier and lifetime usage', async () => {
   const calls = [];
   const query = {

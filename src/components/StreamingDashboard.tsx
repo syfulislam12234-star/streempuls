@@ -26,7 +26,7 @@ import {
 } from 'lucide-react';
 import { CreateLiveStreamModal } from './CreateLiveStreamModal';
 import { VideoPreviewModal } from './VideoPreviewModal';
-import { apiClient, getSubscriptionTier, hasActiveSubscription, refreshCurrentUserProfile, SUBSCRIPTION_TIER_LIMITS, StreamRecord, UserProfile } from '../services/apiClient';
+import { apiClient, getSubscriptionTier, hasActiveSubscription, parseSubscriptionDate, refreshCurrentUserProfile, SUBSCRIPTION_TIER_LIMITS, StreamRecord, UserProfile } from '../services/apiClient';
 
 interface StreamingDashboardProps {
   currentUser?: UserProfile | null;
@@ -72,21 +72,27 @@ const LiveElapsedTimer: React.FC<{ startedAt: string | null }> = ({ startedAt })
 
 const hasValidPaidPlan = (profile: UserProfile | null | undefined): boolean => {
   const paidTiers = ['weekly', 'basic', 'pro', 'business'];
-  const tier = [profile?.paid_plan_tier, profile?.subscription_tier, profile?.plan_tier]
+  const retainedTier = typeof profile?.paid_plan_tier === 'string'
+    && paidTiers.includes(profile.paid_plan_tier.trim().toLowerCase())
+    ? profile.paid_plan_tier.trim().toLowerCase()
+    : null;
+  const retainedExpiryValue = profile?.paid_plan_expires_at;
+  const retainedExpiry = retainedExpiryValue === undefined || retainedExpiryValue === null || retainedExpiryValue === ''
+    ? null
+    : parseSubscriptionDate(retainedExpiryValue);
+  if (retainedTier && retainedExpiry !== null && retainedExpiry > Date.now()) return true;
+
+  const tier = [profile?.subscription_tier, profile?.plan_tier]
     .find((value) => typeof value === 'string' && paidTiers.includes(value.trim().toLowerCase()));
   const status = String(profile?.subscription_status || profile?.status || '').trim().toLowerCase();
-  const paidPlanLockActive = Boolean(profile?.paid_plan_tier && profile?.paid_plan_expires_at
-    && Date.parse(profile.paid_plan_expires_at) > Date.now());
-  if (!tier || (!paidPlanLockActive && !['active', 'paid'].includes(status))) return false;
-  const expiryValue = profile?.paid_plan_expires_at ?? profile?.current_period_end ?? profile?.expires_at;
-  if (expiryValue === undefined || expiryValue === null || expiryValue === '') return true;
-  const numericExpiry = typeof expiryValue === 'number' || /^\d+(?:\.\d+)?$/.test(String(expiryValue).trim())
-    ? Number(expiryValue)
-    : NaN;
-  const expiry = Number.isFinite(numericExpiry)
-    ? (numericExpiry < 1_000_000_000_000 ? numericExpiry * 1000 : numericExpiry)
-    : Date.parse(String(expiryValue));
-  return Number.isFinite(expiry) && expiry > Date.now();
+  if (!tier || !['active', 'paid'].includes(status)) return false;
+  const expiryValues = [profile?.current_period_end, profile?.expires_at, profile?.paid_plan_expires_at]
+    .filter((value) => value !== undefined && value !== null && value !== '');
+  if (!expiryValues.length) return true;
+  return expiryValues.some((value) => {
+    const expiry = parseSubscriptionDate(value);
+    return expiry !== null && expiry > Date.now();
+  });
 };
 
 interface BroadcastCardMediaProps {
@@ -430,7 +436,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
         </div>
       </section>
 
-      {isFreeQuotaExhausted && (
+      {isFreeQuotaExhausted && !isPaidPlanActive && (
         <section role="alert" className="flex flex-col gap-3 rounded-2xl border border-amber-700/60 bg-amber-950/50 p-4 text-sm text-amber-100 sm:flex-row sm:items-center sm:justify-between">
           <span>Your 60-minute lifetime Free streaming limit has been reached. Upgrade to a paid plan to start streaming again.</span>
           {onOpenPlanModal && <button type="button" onClick={onOpenPlanModal} className="shrink-0 rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950 hover:bg-amber-400">Upgrade plan</button>}

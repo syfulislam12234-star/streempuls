@@ -92,7 +92,7 @@ function getProfileSubscriptionStatus(user: Partial<UserProfile> | null | undefi
   return typeof statusValue === 'string' ? statusValue.trim().toLowerCase() : '';
 }
 
-function parseSubscriptionDate(value: unknown): number | null {
+export function parseSubscriptionDate(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) {
     // Payment providers commonly return Unix seconds; JavaScript dates use ms.
     return value < 1_000_000_000_000 ? value * 1000 : value;
