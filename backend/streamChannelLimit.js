@@ -29,7 +29,7 @@ export async function getSupabaseStreamChannelUsage(database, userId, { mode = D
 
   let channelLimit;
   const readFromJson = mode === 'json' && Boolean(streamsFile);
-  if (mode === 'json' || (!streamsFile && database.profiles)) {
+  if (mode === 'json' || (!streamsFile && (typeof database.from === 'function' || database.profiles))) {
     const { data: profile, error } = await database.from('profiles').select('id,channel_limit').eq('id', userId).maybeSingle();
     if (error) throw new StreamChannelLimitError('STREAM_CHANNEL_LIMIT_LOOKUP_FAILED', 'Could not load the stream channel limit from Supabase.', error);
     if (!profile) throw new StreamChannelLimitError('STREAM_CHANNEL_LIMIT_PROFILE_NOT_FOUND', 'The stream owner profile was not found in Supabase.');
