@@ -10,9 +10,25 @@ export function getEffectiveQuotaTier(profile) {
   const paidPlanLock = getActivePaidPlanLock(profile);
   if (paidPlanLock) return paidPlanLock.tier;
   const tier = String(profile?.plan_tier || profile?.subscription_tier || 'free').trim().toLowerCase();
+  const paidTier = [profile?.paid_plan_tier, profile?.subscription_tier, profile?.plan_tier]
+    .find((candidate) => ['weekly', 'basic', 'pro', 'business'].includes(String(candidate || '').trim().toLowerCase()));
+  const status = String(profile?.subscription_status || '').trim().toLowerCase();
+  const retainedPlanActive = Boolean(profile?.paid_plan_tier && profile?.paid_plan_expires_at
+    && Date.parse(profile.paid_plan_expires_at) > Date.now());
+  const expiryValue = profile?.paid_plan_tier
+    ? profile.paid_plan_expires_at
+    : profile?.current_period_end ?? profile?.expires_at;
+  const expiry = typeof expiryValue === 'number' && expiryValue < 1_000_000_000_000
+    ? expiryValue * 1000
+    : Date.parse(String(expiryValue ?? ''));
+  if (paidTier && (retainedPlanActive || (['active', 'paid'].includes(status)
+    && (!Number.isFinite(expiry) || expiry > Date.now())))) {
+    return String(paidTier).trim().toLowerCase();
+  }
   if (tier === 'starter') return 'free';
   if (['weekly', 'basic', 'pro', 'business'].includes(tier)) {
     const status = String(profile?.subscription_status || '').trim().toLowerCase();
+    if (status && !['active', 'paid'].includes(status)) return 'free';
     const expiresValue = profile?.current_period_end ?? profile?.expires_at ?? profile?.paid_plan_expires_at;
     const expiresAt = typeof expiresValue === 'number' && expiresValue < 1_000_000_000_000
       ? expiresValue * 1000

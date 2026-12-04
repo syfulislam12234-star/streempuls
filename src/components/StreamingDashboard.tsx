@@ -70,6 +70,25 @@ const LiveElapsedTimer: React.FC<{ startedAt: string | null }> = ({ startedAt })
   return <span className="inline-flex items-center rounded-md bg-slate-950/80 px-2 py-1 font-mono text-xs font-semibold tabular-nums text-white">{duration}</span>;
 };
 
+const hasValidPaidPlan = (profile: UserProfile | null | undefined): boolean => {
+  const paidTiers = ['weekly', 'basic', 'pro', 'business'];
+  const tier = [profile?.paid_plan_tier, profile?.subscription_tier, profile?.plan_tier]
+    .find((value) => typeof value === 'string' && paidTiers.includes(value.trim().toLowerCase()));
+  const status = String(profile?.subscription_status || profile?.status || '').trim().toLowerCase();
+  const paidPlanLockActive = Boolean(profile?.paid_plan_tier && profile?.paid_plan_expires_at
+    && Date.parse(profile.paid_plan_expires_at) > Date.now());
+  if (!tier || (!paidPlanLockActive && !['active', 'paid'].includes(status))) return false;
+  const expiryValue = profile?.paid_plan_expires_at ?? profile?.current_period_end ?? profile?.expires_at;
+  if (expiryValue === undefined || expiryValue === null || expiryValue === '') return true;
+  const numericExpiry = typeof expiryValue === 'number' || /^\d+(?:\.\d+)?$/.test(String(expiryValue).trim())
+    ? Number(expiryValue)
+    : NaN;
+  const expiry = Number.isFinite(numericExpiry)
+    ? (numericExpiry < 1_000_000_000_000 ? numericExpiry * 1000 : numericExpiry)
+    : Date.parse(String(expiryValue));
+  return Number.isFinite(expiry) && expiry > Date.now();
+};
+
 interface BroadcastCardMediaProps {
   title: string;
   thumbnailUrl: string | null;
@@ -174,10 +193,14 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   const quotaProfileTier = getSubscriptionTier(quotaProfile);
   const freeQuotaUsedSeconds = Math.max(0, Math.floor(Number(quotaProfile?.free_seconds_used) || 0));
   const isFreeQuotaExhausted = quotaProfileTier === 'free' && freeQuotaUsedSeconds >= 3600;
+  const isPaidPlanActive = hasValidPaidPlan(quotaProfile);
   const [streams, setStreams] = useState<StreamRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const quotaLimitError = actionError?.includes('60-minute lifetime Free streaming limit')
+    || actionError?.includes('60-minute lifetime Free Plan streaming quota');
+  const visibleActionError = quotaLimitError && isPaidPlanActive ? null : actionError;
 
   // Modal States
   const [editingStream, setEditingStream] = useState<StreamRecord | null>(null);
@@ -190,6 +213,13 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   useEffect(() => {
     setQuotaProfile(currentUser || null);
   }, [currentUser]);
+
+  useEffect(() => {
+    if (isPaidPlanActive) {
+      setActionError((error) => error?.includes('60-minute lifetime Free streaming limit')
+        || error?.includes('60-minute lifetime Free Plan streaming quota') ? null : error);
+    }
+  }, [isPaidPlanActive]);
 
   useEffect(() => {
     if (!currentUser?.id) return;
@@ -280,12 +310,13 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
     }
     setQuotaProfile(latestProfile);
     const latestTier = getSubscriptionTier(latestProfile);
-    if (latestTier === 'free' && (Number(latestProfile?.free_seconds_used) >= 3600
+    const latestPaidPlanActive = hasValidPaidPlan(latestProfile);
+    if (!latestPaidPlanActive && latestTier === 'free' && (Number(latestProfile?.free_seconds_used) >= 3600
       || 3600 - Number(latestProfile?.free_seconds_used || 0) <= 0)) {
       setActionError('Your 60-minute lifetime Free streaming limit has been reached. Upgrade to a paid plan to start streaming again.');
       return;
     }
-    if (isFreeQuotaExhausted) {
+    if (!latestPaidPlanActive && isFreeQuotaExhausted) {
       setActionError('Your 60-minute lifetime Free streaming limit has been reached. Upgrade to a paid plan to start streaming again.');
       return;
     }
@@ -295,6 +326,12 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       await apiClient.startStream(stream.id);
       await loadStreams(false);
     } catch (err: any) {
+      const latestProfile = await refreshCurrentUserProfile();
+      if (latestProfile?.id === currentUser?.id) setQuotaProfile(latestProfile);
+      if (err.code === 'FREE_LIFETIME_QUOTA_EXHAUSTED' && hasValidPaidPlan(latestProfile)) {
+        setActionError(null);
+        return;
+      }
       setActionError(err.code === 'FREE_LIFETIME_QUOTA_EXHAUSTED'
         ? 'Your 60-minute lifetime Free streaming limit has been used. Upgrade to a paid plan to start streaming again.'
         : err.code === 'STREAM_SLOT_LIMIT_REACHED'
@@ -457,13 +494,13 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       </div>
 
       {/* Global Error Banner (Friendly feedback) */}
-      {actionError && (
+      {visibleActionError && (
         <div className="p-4 rounded-2xl bg-red-950/70 border border-red-800 text-red-200 text-sm flex items-center justify-between shadow-lg">
           <div className="flex items-center space-x-2.5">
             <AlertCircle className="w-5 h-5 text-red-400 shrink-0" />
-            <span>{actionError}</span>
+            <span>{visibleActionError}</span>
           </div>
-          {actionError.includes('Upgrade to a paid plan') && onOpenPlanModal && (
+          {visibleActionError.includes('Upgrade to a paid plan') && onOpenPlanModal && (
             <button onClick={onOpenPlanModal} className="ml-3 shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400">
               Upgrade plan
             </button>

@@ -64,6 +64,38 @@ test('worker entry recognizes active paid tiers and caps starter accounts', asyn
   assert.equal(starter.exhausted, true);
 });
 
+test('valid paid tenure bypasses Free quota even when the displayed tier is Free', async () => {
+  for (const tenure of [
+    { subscription_status: 'active', subscription_tier: 'pro', expires_at: new Date(Date.now() + 86_400_000).toISOString() },
+    { subscription_status: 'active', subscription_tier: 'pro' },
+    { paid_plan_tier: 'pro', paid_plan_expires_at: new Date(Date.now() + 86_400_000).toISOString() },
+  ]) {
+    const result = await inspectFreeQuotaAtWorkerEntry({
+      userId: 'paid-user',
+      loadProfile: async () => ({ plan_tier: 'free', free_seconds_used: 3600, ...tenure }),
+      markExhausted: async () => assert.fail('A valid paid plan must bypass Free quota'),
+    });
+    assert.equal(result.free, false);
+    assert.equal(result.exhausted, false);
+  }
+});
+
+test('expired or inactive paid tenure does not bypass Free quota', async () => {
+  for (const tenure of [
+    { subscription_status: 'expired', expires_at: new Date(Date.now() + 86_400_000).toISOString() },
+    { subscription_status: 'cancelled', expires_at: new Date(Date.now() + 86_400_000).toISOString() },
+    { subscription_status: 'active', expires_at: new Date(Date.now() - 86_400_000).toISOString() },
+  ]) {
+    const result = await inspectFreeQuotaAtWorkerEntry({
+      userId: 'formerly-paid-user',
+      loadProfile: async () => ({ plan_tier: 'pro', free_seconds_used: 3600, ...tenure }),
+      markExhausted: async () => {},
+    });
+    assert.equal(result.free, true);
+    assert.equal(result.exhausted, true);
+  }
+});
+
 test('worker quota lookup fetches the latest profile tier and lifetime usage', async () => {
   const calls = [];
   const query = {
