@@ -1102,10 +1102,10 @@ app.post('/api/storage/multipart/presign-part', requireStreamAuthentication, asy
       return res.status(400).json({ success: false, error: 'A valid key and uploadId are required.' });
     }
     const owned = await findOwnedMultipartUpload(user.id, key, uploadId);
-    if (!owned || owned.asset.multipartStatus !== 'in_progress') {
+    if (!owned || owned.multipartStatus !== 'in_progress') {
       return res.status(404).json({ success: false, error: 'Multipart upload was not found for this user.' });
     }
-    if (!Number.isInteger(number) || number < 1 || number > owned.asset.expectedPartCount || number > 10_000) {
+    if (!Number.isInteger(number) || number < 1 || number > owned.expectedPartCount || number > 10_000) {
       return res.status(400).json({ success: false, error: 'partNumber is outside the expected upload range.' });
     }
     const requestOrigin = req.get('origin');
@@ -1127,7 +1127,7 @@ app.post('/api/storage/multipart/presign-part', requireStreamAuthentication, asy
       success: true,
       uploadUrl,
       partNumber: number,
-      headers: owned.asset.contentType ? { 'Content-Type': owned.asset.contentType } : {},
+      headers: owned.contentType ? { 'Content-Type': owned.contentType } : {},
       cors: {
         allowedOrigin: allowedOrigin || null,
         allowedMethods: ['PUT'],
