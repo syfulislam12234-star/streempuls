@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
-import { DATA_STORE, createStoredUser as createStoredUserRow, updateUser as updateUserRow, getUserByEmail, readJsonStore, writeJsonStore, verifyStoredPassword as verifyPasswordHash } from './dataStore.js';
+import { DATA_STORE, createStoredUser as createStoredUserRow, updateUser as updateUserRow, getUserByEmail, listUsers as listUsersRow, readJsonStore, writeJsonStore, verifyStoredPassword as verifyPasswordHash } from './dataStore.js';
 
 const USERS_FILE = path.join(
   process.env.DATA_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../data'),
@@ -22,7 +22,7 @@ async function readLocalUsers() {
 
 /** Fetch profile rows used for custom-auth sessions from Supabase. */
 export async function fetchUsersFromSupabase() {
-  if (DATA_STORE === 'json') return readLocalUsers();
+  if (DATA_STORE === 'json' && process.env.DATA_STORE !== 'supabase') return readLocalUsers();
   if (!SUPABASE_ADMIN_CONFIGURED) throw new Error('Supabase user storage is not configured.');
   let databaseUsers = [];
   if (SUPABASE_ADMIN_CONFIGURED) {
@@ -40,18 +40,24 @@ export async function fetchUsersFromSupabase() {
 }
 
 export async function readUsers() {
-  if (DATA_STORE === 'supabase') throw new Error('users.json is unavailable when DATA_STORE=supabase.');
+  if (DATA_STORE === 'supabase' || process.env.DATA_STORE?.trim().toLowerCase() === 'supabase') {
+    throw new Error('users.json is unavailable when DATA_STORE=supabase.');
+  }
   return readLocalUsers();
 }
 
 export function writeUsers(users) {
-  if (DATA_STORE === 'supabase') throw new Error('users.json is unavailable when DATA_STORE=supabase.');
+  if (DATA_STORE === 'supabase' || process.env.DATA_STORE?.trim().toLowerCase() === 'supabase') throw new Error('users.json is unavailable when DATA_STORE=supabase.');
   writeJsonStore(path.dirname(USERS_FILE), USERS_FILE, users);
 }
 
 export async function createStoredUser(user, database = supabase, mode = DATA_STORE) {
   if (mode === 'supabase' && Object.hasOwn(user || {}, 'password')) throw new TypeError('Plaintext passwords may not be stored.');
   return createStoredUserRow(database, path.dirname(USERS_FILE), USERS_FILE, user, mode);
+}
+
+export async function listStoredUsers(database = supabase, mode = DATA_STORE, filePath = USERS_FILE) {
+  return listUsersRow(database, filePath, mode);
 }
 
 export async function saveUser(user, database = supabase, mode = DATA_STORE, expected = {}) {
@@ -65,6 +71,15 @@ export async function saveUser(user, database = supabase, mode = DATA_STORE, exp
 
 export async function verifyStoredPassword(user, password, options = {}) {
   return verifyPasswordHash(user, password, options);
+}
+
+export async function getStoredUserByEmail(email, database = supabase, mode = DATA_STORE, filePath = USERS_FILE) {
+  return getUserByEmail(database, filePath, email, mode);
+}
+
+export async function getStoredUserById(userId, database = supabase, mode = DATA_STORE, filePath = USERS_FILE) {
+  const { getUserById } = await import('./dataStore.js');
+  return getUserById(database, filePath, userId, mode);
 }
 
 /** Persist custom-auth credentials and profile data in public.profiles. */

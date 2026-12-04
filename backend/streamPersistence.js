@@ -541,10 +541,10 @@ export async function ensureStreamRecord(database, stream, owner) {
         .filter((field) => Object.hasOwn(stream, field) && stream[field] !== undefined)
         .map((field) => [field, stream[field]]));
       if (Object.keys(uiMetadata).length) {
-        const query = database.from('streams').update({ ui_metadata: uiMetadata })
+        const metadataQuery = database.from('streams').update({ ui_metadata: uiMetadata })
           .eq('id', stream.id).eq('user_id', profileId)
           .in('status', ['idle', 'failed', 'stopped', 'ERROR']);
-      const { error } = await metadataQuery;
+        const { error } = await metadataQuery;
         if (error) throw databaseFailure(error, 'STREAM_SYNC_FAILED', 'Could not synchronize stream display metadata.');
       }
     }

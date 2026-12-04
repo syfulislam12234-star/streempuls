@@ -7,7 +7,7 @@ import multer from 'multer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { getR2Configuration } from './r2Config.js';
 import { validateStreamConfiguration } from './streamDestinations.js';
@@ -16,7 +16,8 @@ import {
   getRunningStreamSynchronizationState,
   StreamPersistenceError,
 } from './streamPersistence.js';
-import { createStreamAuthMiddleware, getAccessibleStreams, getAuthorizedStream, isStreamAdmin, upsertUserToSupabase } from './streamAccess.js';
+import { createStreamAuthMiddleware, getAccessibleStreams, getAuthorizedStream, isStreamAdmin, getStoredUserByEmail, createStoredUser, saveUser, verifyStoredPassword } from './streamAccess.js';
+import { DATA_STORE } from './dataStore.js';
 import { enqueueStreamStart } from './streamStart.js';
 import { getSupabaseStreamChannelUsage, StreamChannelLimitError, RUNNING_STREAM_STATUSES } from './streamChannelLimit.js';
 import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
@@ -309,13 +310,13 @@ function findOwnedMultipartUpload(userId, key, uploadId) {
 }
 
 function readUsers() {
-  // Keep this accessor synchronous: authentication and route handlers use it
-  // inline. Stream-access code performs Supabase reads through its async API.
+  if (DATA_STORE === 'supabase') throw new Error('users.json is unavailable when DATA_STORE=supabase.');
   const users = readJsonFile(USERS_FILE, []);
   return Array.isArray(users) ? users : [];
 }
 
 function writeUsers(users) {
+  if (DATA_STORE === 'supabase') throw new Error('users.json is unavailable when DATA_STORE=supabase.');
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2), 'utf8');
 }
@@ -690,26 +691,8 @@ async function createR2PreviewUrl(key) {
 }
 
 async function verifyPassword(user, password) {
-  if (typeof user.password_hash === 'string' && /^\$2[aby]\$/.test(user.password_hash)) {
-    try {
-      return await bcrypt.compare(password, user.password_hash);
-    } catch (error) {
-      console.error('[Auth] Password hash verification failed:', error);
-      return false;
-    }
-  }
-
-  if (typeof user.password_hash === 'string' && typeof user.password_salt === 'string') {
-    try {
-      const actualHash = scryptSync(password, user.password_salt, 64);
-      const expectedHash = Buffer.from(user.password_hash, 'hex');
-      return expectedHash.length === actualHash.length && timingSafeEqual(actualHash, expectedHash);
-    } catch {
-      return false;
-    }
-  }
-
-  return false;
+  const result = await verifyStoredPassword(user, password, { mode: DATA_STORE });
+  return result === 'valid';
 }
 
 app.get(['/health', '/healthz', '/api/health'], (_req, res) => {
@@ -1818,24 +1801,9 @@ app.post('/api/auth/register', authRateLimit, async (req, res) => {
     if (!normalizedName || normalizedName.length > 120) {
       return res.status(400).json({ success: false, error: 'Full name is required and must be 120 characters or fewer.' });
     }
-
-    const users = readUsers();
-    if (users.some((user) => String(user.email).trim().toLowerCase() === normalizedEmail)) {
+    const existingUser = await getStoredUserByEmail(normalizedEmail, supabase, DATA_STORE);
+    if (existingUser) {
       return res.status(409).json({ success: false, error: 'An account with this email already exists' });
-    }
-
-    if (SUPABASE_ADMIN_CONFIGURED) {
-      try {
-        const { data: existingProfile, error } = await supabase
-          .from('profiles').select('id').eq('email', normalizedEmail).maybeSingle();
-        if (error) throw error;
-        if (existingProfile) {
-          return res.status(409).json({ success: false, error: 'An account with this email already exists' });
-        }
-      } catch (error) {
-        console.error('[Auth] Supabase profile duplicate check failed:', error);
-        return res.status(503).json({ success: false, error: 'Account services are temporarily unavailable. Please try again later.' });
-      }
     }
 
     const now = new Date().toISOString();
@@ -1860,17 +1828,13 @@ app.post('/api/auth/register', authRateLimit, async (req, res) => {
       updated_at: now,
     };
 
-    if (SUPABASE_ADMIN_CONFIGURED) {
-      try {
-        await upsertUserToSupabase(user);
-      } catch (error) {
-        console.error('[Auth] Supabase profile creation failed:', error);
-        return res.status(503).json({ success: false, error: 'Unable to create your account right now. Please try again later.' });
-      }
+    try {
+      const createdUser = await createStoredUser(user, supabase, DATA_STORE);
+      if (!createdUser) return res.status(409).json({ success: false, error: 'An account with this email already exists' });
+    } catch (error) {
+      console.error('[Auth] User profile creation failed:', error);
+      return res.status(503).json({ success: false, error: 'Unable to create your account right now. Please try again later.' });
     }
-
-    users.unshift(user);
-    writeUsers(users);
 
     return res.status(201).json({
       success: true,
@@ -1894,25 +1858,15 @@ app.post('/api/auth/login', authRateLimit, async (req, res) => {
       return res.status(400).json({ success: false, error: 'A valid email and password are required.' });
     }
 
-    const users = readUsers();
-    let userIndex = users.findIndex((user) => String(user.email || '').trim().toLowerCase() === email);
-    let persistedUser = userIndex === -1 ? null : users[userIndex];
-
-    if (SUPABASE_ADMIN_CONFIGURED) {
-      try {
-        const { data: profile, error } = await supabase
-          .from('profiles').select('*').eq('email', email).maybeSingle();
-        if (error) throw error;
-        if (profile) persistedUser = profile;
-      } catch (error) {
-        console.error('[Auth] Supabase profile lookup failed:', error);
-        return res.status(503).json({ success: false, error: 'Sign-in is temporarily unavailable. Please try again later.' });
-      }
-    }
-
-    if (!persistedUser || !await verifyPassword(persistedUser, password)) {
+    const persistedUser = await getStoredUserByEmail(email, supabase, DATA_STORE);
+    if (!persistedUser) {
       return res.status(401).json({ success: false, error: 'Invalid email or password.' });
     }
+    const passwordResult = await verifyStoredPassword(persistedUser, password, { mode: DATA_STORE });
+    if (passwordResult === 'reset-required') {
+      return res.status(403).json({ success: false, code: 'PASSWORD_RESET_REQUIRED', error: 'Please reset your password before signing in.' });
+    }
+    if (passwordResult !== 'valid') return res.status(401).json({ success: false, error: 'Invalid email or password.' });
 
     const accessToken = randomBytes(32).toString('hex');
     const user = { ...persistedUser };
@@ -1925,23 +1879,15 @@ app.post('/api/auth/login', authRateLimit, async (req, res) => {
     }
     user.auth_token_hash = createHash('sha256').update(accessToken).digest('hex');
     user.updated_at = new Date().toISOString();
-    if (SUPABASE_ADMIN_CONFIGURED) {
-      try {
-        await upsertUserToSupabase(user);
-      } catch (error) {
-        console.error('[Auth] Supabase profile session update failed:', error);
-        return res.status(503).json({ success: false, error: 'Sign-in is temporarily unavailable. Please try again later.' });
-      }
-    }
-
-    if (userIndex === -1) userIndex = users.findIndex((entry) => entry.id === user.id);
-    if (userIndex >= 0) users[userIndex] = user;
-    else users.unshift(user);
-    writeUsers(users);
+    const savedUser = await saveUser(user, supabase, DATA_STORE, {
+      version: persistedUser.version,
+      updated_at: persistedUser.updated_at,
+    });
+    if (!savedUser) return res.status(409).json({ success: false, error: 'Your profile changed during sign-in. Please try again.' });
 
     return res.status(200).json({
       success: true,
-      user: safeUser(user),
+      user: safeUser(savedUser),
       token: accessToken,
       accessToken,
       tokenType: 'Bearer',
@@ -2541,6 +2487,8 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
               checkedColumns: cause.checkedColumns?.length ? cause.checkedColumns : undefined,
               attemptedQuery: cause.attemptedQuery || undefined,
             });
+          } else {
+            console.error('[ensureStreamRecord unexpected error]', cause);
           }
           const error = new Error(cause instanceof StreamPersistenceError
             ? cause.message

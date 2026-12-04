@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import bcrypt from 'bcryptjs';
 import { createUser, getUserByEmail, listUsers, updateUser } from '../dataStore.js';
-import { authenticateBearerToken, createStoredUser, saveUser, verifyStoredPassword } from '../streamAccess.js';
+import { authenticateBearerToken, createStoredUser, getStoredUserByEmail, getStoredUserById, createStreamAuthMiddleware, saveUser, verifyStoredPassword } from '../streamAccess.js';
 
 class ProfilesDb {
   constructor(rows = []) { this.rows = rows; this.calls = []; }
@@ -107,6 +107,28 @@ test('legacy users.json accessors fail closed in Supabase mode', async () => {
   const access = await import('../streamAccess.js');
   await assert.rejects(access.readUsers(), /users\.json is unavailable/);
   assert.throws(() => access.writeUsers([]), /users\.json is unavailable/);
+});
+
+test('Supabase user lookup, auth, and profile access do not touch the users.json sentinel', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'user-sentinel-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sentinel = path.join(dir, 'users.json');
+  const sentinelContents = 'must remain untouched';
+  fs.writeFileSync(sentinel, sentinelContents);
+  const db = new ProfilesDb([{ id: 'profile-sentinel', email: 'sentinel@example.test' }]);
+
+  assert.equal((await getStoredUserByEmail('sentinel@example.test', db, 'supabase', sentinel)).id, 'profile-sentinel');
+  assert.equal((await getStoredUserById('profile-sentinel', db, 'supabase', sentinel)).id, 'profile-sentinel');
+  assert.deepEqual(await listUsers(db, sentinel, 'supabase'), db.rows);
+
+  const middleware = createStreamAuthMiddleware(
+    () => assert.fail('legacy user lookup must not run'),
+    { useSupabaseAuth: true, getSupabaseProfile: async () => db.rows[0] },
+  );
+  const request = { get: (name) => name === 'authorization' ? 'Bearer verified-session' : undefined };
+  await new Promise((resolve, reject) => middleware(request, { status() { return this; }, json() {} }, (error) => error ? reject(error) : resolve()));
+  assert.equal(request.streamUser.id, 'profile-sentinel');
+  assert.equal(fs.readFileSync(sentinel, 'utf8'), sentinelContents);
 });
 
 test('two API replicas updating a profile with the same version have one winner', async () => {
