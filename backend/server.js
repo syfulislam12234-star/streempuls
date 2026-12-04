@@ -2423,6 +2423,8 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
               checkedColumns: cause.checkedColumns?.length ? cause.checkedColumns : undefined,
               attemptedQuery: cause.attemptedQuery || undefined,
             });
+          } else {
+            console.error('[ensureStreamRecord unexpected error]', cause);
           }
           const error = new Error(cause instanceof StreamPersistenceError
             ? cause.message

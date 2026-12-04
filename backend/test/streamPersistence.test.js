@@ -61,17 +61,23 @@ class FakeQuery {
   }
   select(columns) { this.columns = columns; return this; }
   eq(column, value) { this.filters.push([column, value]); return this; }
+  in(column, values) { this.filters.push([column, values]); return this; }
+  matches(row) {
+    return this.filters.every(([key, value]) => Array.isArray(value)
+      ? value.includes(row[key])
+      : row[key] === value);
+  }
   async maybeSingle() {
     const lookupError = this.db.lookupErrors?.[this.table];
     if (lookupError) return { data: null, error: lookupError };
     if (this.action === 'update') {
       if (this.db.streamUpdateError) return { data: null, error: this.db.streamUpdateError };
-      const row = this.db[this.table].find((item) => this.filters.every(([key, value]) => item[key] === value));
+      const row = this.db[this.table].find((item) => this.matches(item));
       if (!row) return { data: null, error: null };
       Object.assign(row, this.payload);
       return { data: { ...row }, error: null };
     }
-    const row = this.db[this.table].find((item) => this.filters.every(([key, value]) => item[key] === value));
+    const row = this.db[this.table].find((item) => this.matches(item));
     return { data: row ? { ...row } : null, error: null };
   }
   update(payload) { this.action = 'update'; this.payload = payload; return this; }
@@ -80,7 +86,7 @@ class FakeQuery {
     try {
       if (this.action === 'update') {
         if (this.db.streamUpdateError) return resolve({ data: null, error: this.db.streamUpdateError });
-        const rows = this.db[this.table].filter((item) => this.filters.every(([key, value]) => item[key] === value));
+        const rows = this.db[this.table].filter((item) => this.matches(item));
         rows.forEach((row) => Object.assign(row, this.payload));
         return resolve({ data: null, error: null });
       }
@@ -470,6 +476,23 @@ test('preserves matching existing relational destinations without duplicate writ
 
   assert.equal(await ensureStreamRecord(database, stream, sampleOwner(stream)), false);
   assert.equal(database.stream_destinations.length, 1);
+});
+
+test('updates ui_metadata for an existing idle stream owned by the matching profile', async () => {
+  const database = new FakeDatabase();
+  const stream = sampleStream({ title: 'Updated title', destinations: [] });
+  database.profiles.push({ id: stream.user_id, email: 'creator@example.test' });
+  database.streams.push({ ...buildStreamInsertPayload(stream), status: 'idle', ui_metadata: {} });
+
+  assert.equal(await ensureStreamRecord(database, stream, sampleOwner(stream)), false);
+  assert.deepEqual(database.streams[0].ui_metadata, {
+    title: 'Updated title',
+    description: stream.description,
+    category: stream.category,
+    visibility: stream.visibility,
+    scheduled_for: stream.scheduled_for,
+    orientation: stream.orientation,
+  });
 });
 
 test('replaces changed existing destinations for the same stream owner', async () => {
