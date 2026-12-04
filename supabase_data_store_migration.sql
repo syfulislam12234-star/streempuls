@@ -85,7 +85,8 @@ COMMENT ON COLUMN public.streams.ui_metadata IS
 -- complete a password reset before they can authenticate from Supabase.
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS needs_password_reset BOOLEAN NOT NULL DEFAULT FALSE,
-  ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
+  ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1,
+  ADD COLUMN IF NOT EXISTS storage_limit_gb NUMERIC;
 
 CREATE UNIQUE INDEX IF NOT EXISTS profiles_email_lower_uidx
   ON public.profiles (lower(email));

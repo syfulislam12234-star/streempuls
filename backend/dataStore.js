@@ -75,7 +75,6 @@ export async function getUserById(database, filePath, userId, mode = DATA_STORE)
 export async function createUser(database, dataDir, filePath, user, mode = DATA_STORE) {
   assertHashedPassword(user);
   if (mode === 'json') {
-    assertHashedPassword(user);
     const users = await listUsers(database, filePath, mode);
     if (users.some((row) => String(row.email || '').trim().toLowerCase() === user.email.toLowerCase())) return null;
     users.unshift(user);
@@ -84,8 +83,14 @@ export async function createUser(database, dataDir, filePath, user, mode = DATA_
   }
   const payload = Object.fromEntries(Object.entries({ ...user, needs_password_reset: false, version: 1 })
     .filter(([key]) => key !== 'password'));
-  const { data, error } = await database.from('profiles').insert(payload)
-    .select('*').maybeSingle();
+  const insert = (values) => database.from('profiles').insert(values);
+  let result = await insert(payload).maybeSingle();
+  if (result.error && payload.storage_limit_gb !== undefined
+    && /storage_limit_gb/i.test(`${result.error.message || ''} ${result.error.details || ''} ${result.error.code || ''}`)) {
+    const { storage_limit_gb, ...compatiblePayload } = payload;
+    result = await insert(compatiblePayload).maybeSingle();
+  }
+  const { data, error } = result;
   if (error?.code === '23505') return null;
   if (error) throw error;
   return data;
@@ -95,6 +100,8 @@ export async function updateUser(database, dataDir, filePath, userId, patch, {
   mode = DATA_STORE, expectedUpdatedAt, expectedVersion,
 } = {}) {
   if (mode === 'json') {
+    if (Object.hasOwn(patch || {}, 'password')) throw new TypeError('Plaintext passwords may not be stored.');
+    if (Object.hasOwn(patch || {}, 'password_hash')) assertHashedPassword({ password_hash: patch.password_hash });
     const users = await listUsers(database, filePath, mode);
     const index = users.findIndex((row) => row.id === userId);
     if (index < 0 || (expectedUpdatedAt !== undefined && users[index].updated_at !== expectedUpdatedAt)) return null;
@@ -108,13 +115,26 @@ export async function updateUser(database, dataDir, filePath, userId, patch, {
   }
   const payload = { ...patch };
   if (expectedVersion !== undefined) payload.version = expectedVersion + 1;
+  else if (expectedUpdatedAt !== undefined) payload.updated_at = new Date().toISOString();
   let query = database.from('profiles').update(payload).eq('id', userId);
   if (expectedVersion !== undefined) query = query.eq('version', expectedVersion);
   else if (expectedUpdatedAt !== undefined) query = query.eq('updated_at', expectedUpdatedAt);
   else return null;
-  const { data, error } = await query.select('*');
+  const updateQuery = query;
+  const { data, error } = await updateQuery;
   if (error) throw error;
-  return Array.isArray(data) ? data[0] || null : data || null;
+  if (Array.isArray(data)) return data[0] || null;
+  if (data) return data;
+  // PostgREST returns no row data without a returning select. Re-read only
+  // the same version predicate to distinguish a successful update from a CAS miss.
+  if (expectedUpdatedAt !== undefined) {
+    let check = database.from('profiles').select('*').eq('id', userId);
+    check = check.eq('updated_at', expectedUpdatedAt);
+    const verification = await check.maybeSingle();
+    if (verification.error) throw verification.error;
+    return verification.data || null;
+  }
+  return null;
 }
 
 export const STREAM_UI_FIELDS = Object.freeze([
