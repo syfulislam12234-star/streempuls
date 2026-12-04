@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import bcrypt from 'bcryptjs';
+import dotenv from 'dotenv';
 import { scryptSync, timingSafeEqual } from 'node:crypto';
+
+// Load backend environment before capturing the store mode. Importing
+// supabase.js elsewhere is not sufficient: sibling ESM dependencies may be
+// evaluated before its dotenv.config() call.
+dotenv.config();
 
 export const DATA_STORE = process.env.DATA_STORE === 'supabase' ? 'supabase' : 'json';
 

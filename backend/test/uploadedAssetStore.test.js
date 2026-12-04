@@ -5,6 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createUploadedAssetStore } from '../uploadedAssetStore.js';
 import { confirmVideoUpload } from '../videoAssetCatalog.js';
+import { createAsset } from '../dataStore.js';
 
 function fakeSupabase() {
   const rows = [];
@@ -123,4 +124,16 @@ test('unknown and wrong-owner upload keys resolve as missing', async (t) => {
   await store.create({ key: 'media/private.mp4', ownerUserId: 'owner-a', status: 'pending' });
   assert.equal(await store.get('media/not-found.mp4', 'owner-a'), null);
   assert.equal(await store.get('media/private.mp4', 'owner-b'), null);
+});
+
+test('Supabase uploaded asset insert errors are propagated to upload initiation', async () => {
+  const insertError = new Error('uploaded_assets insert denied');
+  const database = { from(table) {
+    assert.equal(table, 'uploaded_assets');
+    return { insert() { return this; }, select() { return this; },
+      async single() { return { data: null, error: insertError }; } };
+  } };
+  await assert.rejects(createAsset(database, '', '', {
+    key: 'media/failed.mp4', ownerUserId: 'owner-a', fileName: 'failed.mp4', status: 'pending',
+  }, 'supabase'), (error) => error === insertError);
 });

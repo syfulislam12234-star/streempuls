@@ -68,6 +68,7 @@ const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const STREAMS_FILE = path.join(DATA_DIR, 'streams.json');
 const UPLOADED_ASSETS_FILE = path.join(DATA_DIR, 'uploaded_assets.json');
 const uploadedAssetStore = createUploadedAssetStore({ database: supabase, dataDir: DATA_DIR, filePath: UPLOADED_ASSETS_FILE });
+console.info(`[Upload Storage] DATA_STORE=${DATA_STORE}; asset catalog=${DATA_STORE === 'supabase' ? 'Supabase uploaded_assets' : UPLOADED_ASSETS_FILE}`);
 const DIST_DIR = path.resolve(__dirname, '../dist');
 const UPLOADS_DIR = process.env.UPLOADS_DIR || path.resolve(__dirname, '../uploads');
 const PAYMENT_SETTINGS_FILE = path.join(DATA_DIR, 'payment_settings.json');
@@ -943,6 +944,7 @@ app.post('/api/storage/presigned-upload', requireStreamAuthentication, async (re
     const key = `media/${Date.now()}-${randomUUID()}-${safeFileName}`;
     const ttl = Math.min(Math.max(Number(expiresIn) || 900, 60), 3600);
 
+    console.info(`[Upload Init] single PUT key=${key} user=${user.id} store=${uploadedAssetStore.mode}`);
     await uploadedAssetStore.create({
       key,
       ownerUserId: user.id,
@@ -982,6 +984,7 @@ app.post('/api/storage/presigned-upload', requireStreamAuthentication, async (re
       bypassBackendBandwidth: true,
     });
   } catch (error) {
+    console.error(`[Upload Init] single PUT failed store=${uploadedAssetStore.mode}:`, error?.message || error);
     logR2PresignError(error, req);
     if (error?.code === 'R2_CONFIG_MISSING') {
       return res.status(503).json({ success: false, error: error.message, code: error.code });
@@ -1047,6 +1050,7 @@ app.post('/api/storage/multipart/initiate', requireStreamAuthentication, async (
     createdUploadId = created.UploadId;
     createdKey = key;
 
+    console.info(`[Upload Init] multipart key=${key} user=${user.id} store=${uploadedAssetStore.mode}`);
     await uploadedAssetStore.create({
       key,
       ownerUserId: user.id,
@@ -1076,6 +1080,7 @@ app.post('/api/storage/multipart/initiate', requireStreamAuthentication, async (
       },
     });
   } catch (error) {
+    console.error(`[Upload Init] multipart failed store=${uploadedAssetStore.mode} key=${createdKey || 'not-created'}:`, error?.message || error);
     if (createdUploadId && createdKey) {
       try {
         const client = await getR2Client();
@@ -1216,6 +1221,7 @@ app.post('/api/storage/confirm-upload', requireStreamAuthentication, async (req,
 
     const existingAsset = await uploadedAssetStore.get(key, user.id);
     if (!existingAsset) {
+      console.error(`[Upload Confirm] asset missing key=${key} user=${user.id} store=${uploadedAssetStore.mode}; initiation record was not found for this owner`);
       return res.status(404).json({ success: false, error: 'Upload not found for this user.' });
     }
 
@@ -1322,6 +1328,7 @@ app.post('/api/storage/confirm-upload', requireStreamAuthentication, async (req,
       message: 'Video upload confirmed and ready for direct stream-copy playback.',
     });
   } catch (error) {
+    console.error(`[Upload Confirm] failed key=${typeof req.body?.key === 'string' ? req.body.key : 'invalid'} user=${req.streamUser?.id || 'unknown'} store=${uploadedAssetStore.mode}:`, error?.message || error);
     if (error?.name === 'NotFound' || error?.$metadata?.httpStatusCode === 404) {
       return res.status(404).json({ success: false, error: 'Uploaded R2 object was not found.' });
     }

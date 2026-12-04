@@ -106,7 +106,10 @@ export async function confirmVideoUpload(dataDir, {
 } = {}, { database = supabase, mode = DATA_STORE } = {}) {
   if (mode === 'supabase') {
     const previous = await getAsset(database, '', sourceKey, ownerUserId, mode);
-    if (!previous) return { kind: 'missing', asset: null };
+    if (!previous) {
+      console.error(`[Video Asset Catalog] confirm missing key=${sourceKey} owner=${ownerUserId} store=${mode}`);
+      return { kind: 'missing', asset: null };
+    }
     if (isReadyAsset(previous)) return { kind: 'ready', asset: previous };
     if (previous.status === 'deleting') return { kind: 'deleting', asset: previous };
     const cleanTitle = String(previous.fileName || '').replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
