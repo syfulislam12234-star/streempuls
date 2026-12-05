@@ -1254,6 +1254,28 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if ((isTerminated || streamController.isIntentionalStop)
           && (!currentChild || currentChild.exitCode != null || currentChild.signalCode != null)) return;
         try {
+          const { data: currentStream, error: statusReadError } = await supabase
+            .from('streams')
+            .select('status')
+            .eq('id', streamId)
+            .maybeSingle();
+          if (statusReadError) throw statusReadError;
+          if (currentStream?.status === 'stopped') {
+            streamController.isIntentionalStop = true;
+            streamController.stopReason = 'Stream marked stopped in database';
+            streamController.cancelRestart?.();
+            if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+            await streamController.stop(streamController.stopReason);
+            const now = new Date().toISOString();
+            await supabase.from('streams').update({
+              ffmpeg_pid: null,
+              worker_node_id: null,
+              last_heartbeat: null,
+              updated_at: now,
+              last_stopped_at: now,
+            }).eq('id', streamId).eq('status', 'stopped').eq('worker_node_id', ownershipToken);
+            return;
+          }
           const stillOwned = await updateOwnedStream({
             last_heartbeat: new Date().toISOString(),
             updated_at: new Date().toISOString(),
