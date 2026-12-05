@@ -597,7 +597,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (activeStreams.get(streamId) === streamController) activeStreams.delete(streamId);
 
         const released = startupReconciliation ? true : await updateOwnedStream({
-          status: ['Free 3-day streaming quota exhausted', 'Free quota accounting unavailable'].includes(reason) ? 'failed' : 'stopped',
+          status: reason === 'Free quota accounting unavailable' ? 'failed' : 'stopped',
           ffmpeg_pid: null,
           last_error: reason === 'Free 3-day streaming quota exhausted'
             ? 'Your Free 3-day streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.'
@@ -616,8 +616,8 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (!startupReconciliation) {
           await publishTelemetry({
             streamId,
-            status: ['Free 3-day streaming quota exhausted', 'Free quota accounting unavailable'].includes(reason) ? 'failed' : 'stopped',
-            health_status: ['Free 3-day streaming quota exhausted', 'Free quota accounting unavailable'].includes(reason) ? 'error' : 'warning',
+            status: reason === 'Free quota accounting unavailable' ? 'failed' : 'stopped',
+            health_status: reason === 'Free quota accounting unavailable' ? 'error' : 'warning',
             last_error: reason === 'Free 3-day streaming quota exhausted'
               ? 'Your Free 3-day streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.'
               : reason === 'Free quota accounting unavailable' ? 'Free quota accounting unavailable' : undefined,
@@ -1275,7 +1275,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (streamController.isIntentionalStop || isTerminated) {
           try {
             await updateOwnedStream({
-              status: ['Free 3-day streaming quota exhausted', 'Free quota accounting unavailable'].includes(streamController.stopReason) ? 'failed' : 'stopped',
+              status: streamController.stopReason === 'Free quota accounting unavailable' ? 'failed' : 'stopped',
               ffmpeg_pid: null,
               last_error: streamController.stopReason === 'Free 3-day streaming quota exhausted'
                 ? 'Your Free 3-day streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.'
@@ -1285,8 +1285,8 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           } catch {}
           await publishTelemetry({
             streamId,
-            status: ['Free 3-day streaming quota exhausted', 'Free quota accounting unavailable'].includes(streamController.stopReason) ? 'failed' : 'stopped',
-            health_status: ['Free 3-day streaming quota exhausted', 'Free quota accounting unavailable'].includes(streamController.stopReason) ? 'error' : 'warning',
+            status: streamController.stopReason === 'Free quota accounting unavailable' ? 'failed' : 'stopped',
+            health_status: streamController.stopReason === 'Free quota accounting unavailable' ? 'error' : 'warning',
             timestamp: new Date().toISOString(),
           });
           await releaseCachedR2Source();
