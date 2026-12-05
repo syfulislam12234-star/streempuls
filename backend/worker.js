@@ -424,7 +424,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     await updateStreamWhenOwned(supabase, {
       streamId,
       token: ownershipToken,
-      updates: { status: 'failed', ffmpeg_pid: null, last_error: 'Unable to verify Free streaming quota.', updated_at: new Date().toISOString() },
+        updates: { status: 'stopped', ffmpeg_pid: null, last_error: message, updated_at: new Date().toISOString() },
       release: true,
     }).catch(() => false);
     throw error;
@@ -434,7 +434,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     await updateStreamWhenOwned(supabase, {
       streamId,
       token: ownershipToken,
-      updates: { status: 'failed', ffmpeg_pid: null, last_error: message, updated_at: new Date().toISOString() },
+      updates: { status: 'stopped', ffmpeg_pid: null, last_error: message, updated_at: new Date().toISOString() },
       release: true,
     }).catch(() => false);
     throw new UnrecoverableError(message);
@@ -487,7 +487,32 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     const freeQuota = isFreePlan ? createFreeStreamQuota({
       maxSeconds: 3600,
       consumeSeconds: async (seconds) => {
-        const result = await recordFreeQuotaUsageWithLimit(supabase, { userId: job.data.userId, streamId, seconds });
+        let result;
+        try {
+          result = await recordFreeQuotaUsageWithLimit(supabase, { userId: job.data.userId, streamId, seconds });
+        } catch (error) {
+          const missingRpc = ['PGRST202', '42883'].includes(String(error?.code || ''))
+            || /record_free_stream_usage_event.*(not found|does not exist|schema cache)/i.test(String(error?.message || ''));
+          if (!missingRpc) throw error;
+          console.error('[Free Quota] Atomic usage RPC is unavailable; using direct ledger insert fallback:', error);
+          const cutoff = new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
+          const { data: events, error: readError } = await supabase.from('free_stream_usage_events')
+            .select('seconds_used, recorded_at').eq('user_id', job.data.userId).gte('recorded_at', cutoff);
+          if (readError) throw readError;
+          const used = (events || []).reduce((total, event) => total + Math.max(0, Math.floor(Number(event.seconds_used) || 0)), 0);
+          if (used >= 3600) return { tracked: true, used_seconds: used, remaining_seconds: 0, exhausted: true };
+          const added = Math.min(Math.max(0, Math.floor(Number(seconds) || 0)), 3600 - used);
+          if (added > 0) {
+            const { error: insertError } = await supabase.from('free_stream_usage_events').insert({
+              user_id: job.data.userId,
+              stream_id: streamId,
+              seconds_used: added,
+              recorded_at: new Date().toISOString(),
+            });
+            if (insertError) throw insertError;
+          }
+          result = { tracked: true, used_seconds: used + added, remaining_seconds: 3600 - used - added, exhausted: used + added >= 3600 };
+        }
         if (result.paid) return { ...result, paid: true };
         if (result.tracked === false && result.exhausted === true) return { ...result, exhausted: true };
         const usedSeconds = Number(result.used_seconds) || 0;
@@ -510,7 +535,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           const delta = Math.max(0, Math.floor((now - freeQuotaLastTickAt) / 1000));
           freeQuotaLastTickAt += delta * 1000;
           freeQuotaFlushPromise = freeQuotaFlushPromise.then(() => freeQuota.addSeconds(delta)).catch((error) => {
-            console.error('[Free Quota] Usage accounting failed; stopping stream:', error?.message || error);
+            console.error('[Free Quota] Usage accounting failed; stream usage may not be recorded. Verify service-role access, free_stream_usage_events schema, and record_free_stream_usage_event RPC:', error);
             streamController.stopReason = 'Free quota accounting unavailable';
             void streamController.stop('Free quota accounting unavailable');
           });
@@ -529,7 +554,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         freeQuotaLastTickAt = null;
         freeQuotaFlushPromise = freeQuotaFlushPromise.then(() => freeQuota.addSeconds(delta))
           .then(() => freeQuota.drain()).catch((error) => {
-            console.error('[Free Quota] Usage accounting failed; stopping stream:', error?.message || error);
+            console.error('[Free Quota] Final usage accounting failed; verify service-role access, free_stream_usage_events schema, and record_free_stream_usage_event RPC:', error);
             streamController.stopReason = 'Free quota accounting unavailable';
             void streamController.stop('Free quota accounting unavailable');
           });
@@ -1334,9 +1359,9 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           });
         } else {
           await updateOwnedStream({
-            status: 'failed', ffmpeg_pid: null, last_error: message, updated_at: new Date().toISOString(),
+            status: 'stopped', ffmpeg_pid: null, last_error: message, updated_at: new Date().toISOString(),
           }, true).catch(() => false);
-          await publishTelemetry({ streamId, status: 'failed', health_status: 'error', last_error: message, timestamp: new Date().toISOString() });
+          await publishTelemetry({ streamId, status: 'stopped', health_status: 'warning', last_error: message, timestamp: new Date().toISOString() });
         }
         await releaseCachedR2Source();
         reject(error);
@@ -1568,11 +1593,11 @@ export const streamWorker = new Worker(
           const userId = current?.user_id || job.data?.userId;
           if (userId) {
             const { error: persistError } = await supabase.from('streams').update({
-              status: 'failed', ffmpeg_pid: null, last_error: quotaAccountingFailed ? 'Free quota accounting unavailable' : quotaMessage, updated_at: new Date().toISOString(),
+              status: quotaAccountingFailed ? 'failed' : 'stopped', ffmpeg_pid: null, last_error: quotaAccountingFailed ? 'Free quota accounting unavailable' : quotaMessage, updated_at: new Date().toISOString(),
             }).eq('id', streamId).eq('user_id', userId);
             if (persistError) console.error(`[Free Quota] Could not persist exhausted stream ${streamId}:`, persistError.message);
           }
-          const payload = JSON.stringify({ streamId, status: 'failed', health_status: 'error', last_error: quotaAccountingFailed ? 'Free quota accounting unavailable' : quotaMessage, timestamp: new Date().toISOString() });
+          const payload = JSON.stringify({ streamId, status: quotaAccountingFailed ? 'failed' : 'stopped', health_status: quotaAccountingFailed ? 'error' : 'warning', last_error: quotaAccountingFailed ? 'Free quota accounting unavailable' : quotaMessage, timestamp: new Date().toISOString() });
           await redisClient.publish(`stream:telemetry:${streamId}`, payload).catch(() => {});
           await redisClient.publish('stream-telemetry-events', payload).catch(() => {});
         }

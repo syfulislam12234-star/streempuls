@@ -65,6 +65,24 @@ test('atomic usage RPC receives the exact rolling cutoff and 3600-second cap', a
   assert.equal(result.exhausted, true);
 });
 
+test('usage recorder surfaces missing RPC errors so the worker can log and handle them', async () => {
+  const db = {
+    from() {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        async maybeSingle() { return { data: { plan_tier: 'free' }, error: null }; },
+      };
+    },
+    async rpc() { return { data: null, error: { code: 'PGRST202', message: 'record_free_stream_usage_event not found in schema cache' } }; },
+  };
+  const { recordFreeQuotaUsageWithLimit } = await import('../freeStreamQuota.js');
+  await assert.rejects(
+    recordFreeQuotaUsageWithLimit(db, { userId: 'owner', streamId: 'stream', seconds: 1 }),
+    (error) => error?.code === 'PGRST202' && /record_free_stream_usage_event not found in schema cache/.test(error.message),
+  );
+});
+
 test('a rolling sum reaching 3600 is exhausted while legacy lifetime totals are ignored', () => {
   const now = Date.now();
   const events = [{ seconds_used: 1800, recorded_at: new Date(now - 1000).toISOString() },
@@ -188,7 +206,7 @@ test('worker quota lookup fetches the latest profile and rolling usage events', 
   assert.equal(calls.some((call) => call[1] === 'free_stream_usage_events'), true);
 });
 
-test('stops a live Free stream when cumulative lifetime usage reaches 3600 seconds', async () => {
+test('stops a live Free stream when rolling usage reaches 3600 seconds', async () => {
   let used = 3598;
   const stops = [];
   const quota = createFreeStreamQuota({
