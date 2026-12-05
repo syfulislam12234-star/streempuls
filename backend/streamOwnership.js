@@ -1,3 +1,6 @@
+import { DATA_STORE, getStream, updateStream, listStreams, deleteStream } from './dataStore.js';
+import { buildStreamRuntimePatch } from './streamPersistence.js';
+
 const DEFAULT_STALE_AFTER_MS = 30_000;
 
 function asTimestamp(value) {
@@ -38,8 +41,26 @@ export async function reconcileStaleStreamRecords(database, {
   exceptStreamId = null,
   now = Date.now(),
   staleAfterMs = DEFAULT_STALE_AFTER_MS,
+  mode = DATA_STORE,
+  dataDir,
+  streamsFile,
 } = {}) {
   if (!database?.from || typeof userId !== 'string' || !userId) return 0;
+
+  if (mode === 'json' && dataDir && streamsFile) {
+    const rows = await listStreams(database, streamsFile, mode, userId);
+    let count = 0;
+    for (const row of rows) {
+      if (row.id === exceptStreamId || !['queued', 'starting', 'active', 'live', 'reconnecting', 'stopping'].includes(row.status)
+        || !isStaleHeartbeat(row.last_heartbeat, { now, staleAfterMs })) continue;
+      const updated = await updateStream(database, dataDir, streamsFile, row.id, userId, {
+        status: 'idle', ffmpeg_pid: null, worker_node_id: null,
+        last_error: 'Previous stream owner heartbeat expired; stale state reclaimed.', updated_at: new Date(now).toISOString(),
+      }, { mode, expectedStatus: row.status });
+      if (updated) count++;
+    }
+    return count;
+  }
 
   const { data: rows, error: lookupError } = await database
     .from('streams')
@@ -52,13 +73,15 @@ export async function reconcileStaleStreamRecords(database, {
   for (const row of Array.isArray(rows) ? rows : []) {
     if (row.id === exceptStreamId || !isStaleHeartbeat(row.last_heartbeat, { now, staleAfterMs })) continue;
 
-    let query = database.from('streams').update({
+    const resetPayload = {
       status: 'idle',
       ffmpeg_pid: null,
       worker_node_id: null,
       last_error: 'Previous stream owner heartbeat expired; stale state reclaimed.',
       updated_at: new Date(now).toISOString(),
-    }).eq('id', row.id).eq('user_id', userId).eq('status', row.status);
+    };
+    let query = database.from('streams').update(mode === 'supabase' ? buildStreamRuntimePatch(resetPayload) : resetPayload)
+      .eq('id', row.id).eq('user_id', userId).eq('status', row.status);
     query = row.worker_node_id
       ? query.eq('worker_node_id', row.worker_node_id)
       : query.is('worker_node_id', null);
@@ -91,9 +114,23 @@ export async function claimStreamOwnership(database, {
   updates = {},
   now = Date.now(),
   staleAfterMs = DEFAULT_STALE_AFTER_MS,
+  mode = DATA_STORE,
+  ownerId,
+  dataDir,
+  streamsFile,
 } = {}) {
   if (!database?.from || typeof streamId !== 'string' || !streamId || typeof token !== 'string' || !token) {
     throw new TypeError('A database client, stream ID, and ownership token are required.');
+  }
+
+  if (mode === 'json' && dataDir && streamsFile) {
+    const current = await getStream(database, streamsFile, streamId, mode, ownerId);
+    if (!current) return false;
+    if (current.worker_node_id && current.worker_node_id !== token
+      && hasFreshHeartbeat(current.last_heartbeat, { now, staleAfterMs }) && current.status !== 'idle') return false;
+    return Boolean(await updateStream(database, dataDir, streamsFile, streamId, ownerId, {
+      ...updates, worker_node_id: token,
+    }, { mode, expectedStatus: current.status, expectedUpdatedAt: current.updated_at }));
   }
 
   const { data: current, error: readError } = await database
@@ -114,9 +151,10 @@ export async function claimStreamOwnership(database, {
   // Fenced atomic claim: only update if the row still matches the ownership
   // state we observed. If another worker claimed it between our SELECT and this
   // UPDATE, the WHERE clause matches no rows and we do not become the owner.
+  const claimPayload = { ...updates, worker_node_id: token };
   let query = database
     .from('streams')
-    .update({ ...updates, worker_node_id: token })
+    .update(mode === 'supabase' ? buildStreamRuntimePatch(claimPayload) : claimPayload)
     .eq('id', streamId);
   if (currentToken) {
     query = query.eq('worker_node_id', currentToken);
@@ -149,6 +187,10 @@ export async function updateStreamWhenOwned(database, {
   token,
   updates = {},
   release = false,
+  mode = DATA_STORE,
+  ownerId,
+  dataDir,
+  streamsFile,
 } = {}) {
   if (!database?.from || typeof streamId !== 'string' || !streamId || typeof token !== 'string' || !token) {
     throw new TypeError('A database client, stream ID, and ownership token are required.');
@@ -157,9 +199,16 @@ export async function updateStreamWhenOwned(database, {
   const payload = release
     ? { ...updates, worker_node_id: null, last_heartbeat: null }
     : updates;
+  if (mode === 'json' && dataDir && streamsFile) {
+    const current = await getStream(database, streamsFile, streamId, mode, ownerId);
+    if (!current || current.worker_node_id !== token) return false;
+    return Boolean(await updateStream(database, dataDir, streamsFile, streamId, ownerId, payload, {
+      mode, expectedStatus: current.status, expectedUpdatedAt: current.updated_at,
+    }));
+  }
   const { data, error } = await database
     .from('streams')
-    .update(payload)
+    .update(mode === 'supabase' ? buildStreamRuntimePatch(payload) : payload)
     .eq('id', streamId)
     .eq('worker_node_id', token)
     .select('id')
@@ -186,9 +235,23 @@ export async function reconcileUserStreamsForStart(database, {
   exceptStreamId = null,
   now = Date.now(),
   staleAfterMs = DEFAULT_STALE_AFTER_MS,
+  mode = DATA_STORE,
+  dataDir,
+  streamsFile,
 } = {}) {
   if (!database?.from || typeof userId !== 'string' || !userId) {
     return { deleted: 0, reclaimed: 0 };
+  }
+
+  if (mode === 'json' && dataDir && streamsFile) {
+    const rows = await listStreams(database, streamsFile, mode, userId);
+    let deleted = 0;
+    for (const row of rows) {
+      if (row.id === exceptStreamId || !['failed', 'stopped'].includes(row.status)) continue;
+      if (await deleteStream(database, dataDir, streamsFile, row.id, userId, { mode, allowedStatuses: ['failed', 'stopped'] })) deleted++;
+    }
+    const reclaimed = await reconcileStaleStreamRecords(database, { userId, exceptStreamId, now, staleAfterMs, mode, dataDir, streamsFile });
+    return { deleted, reclaimed };
   }
 
   let deleted = 0;

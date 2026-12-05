@@ -1,6 +1,7 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
 import { UploadCloud, CheckCircle2, Film, RefreshCw, X, ArrowRight, Database, AlertCircle } from 'lucide-react';
 import { apiClient } from '../services/apiClient';
+import { VideoMetadataProbe, VideoOrientation } from './VideoMetadataProbe';
 
 export interface StorageUploadedAsset {
   url: string;
@@ -28,54 +29,6 @@ interface StorageVideoUploaderProps {
   onClose: () => void;
 }
 
-// Curated production video loops stored in Supabase Storage ('stream-assets' bucket)
-const SUPABASE_STORAGE_VAULT: StorageUploadedAsset[] = [
-  {
-    fileName: 'sample_lofi_broadcast_1080p60.mp4',
-    url: '/uploads/sample_lofi_broadcast_1080p60.mp4',
-    fileSizeMb: 12.8,
-    durationSeconds: 180,
-    resolution: '1920x1080 (60 fps)',
-    codec: 'H.264 / AAC (Direct Copy Ready)',
-    previewUrl: '/uploads/sample_lofi_broadcast_1080p60.mp4',
-    titleSuggestion: '24/7 Lofi Ambient Broadcast (1080p 60fps)',
-    storageProvider: 'Supabase Storage (stream-assets)',
-  },
-  {
-    fileName: 'lofi-beats-room-loop-1080p.mp4',
-    url: 'https://wkchgdchgeormxvvlude.supabase.co/storage/v1/object/public/stream-assets/lofi-beats-room-loop-1080p.mp4',
-    fileSizeMb: 142.5,
-    durationSeconds: 180,
-    resolution: '1920x1080 (60 fps)',
-    codec: 'H.264 / AAC (Direct Copy Ready)',
-    previewUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4',
-    titleSuggestion: '24/7 Lofi Hip Hop Study Beats Live Radio',
-    storageProvider: 'Supabase Storage (stream-assets)',
-  },
-  {
-    fileName: 'forest-river-ambient-4k-loop.mp4',
-    url: 'https://wkchgdchgeormxvvlude.supabase.co/storage/v1/object/public/stream-assets/forest-river-ambient-4k-loop.mp4',
-    fileSizeMb: 320.8,
-    durationSeconds: 240,
-    resolution: '3840x2160 (60 fps)',
-    codec: 'H.264 / AAC (Direct Copy Ready)',
-    previewUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4',
-    titleSuggestion: '24/7 Relaxing Nature Forest Ambient 4K Stream',
-    storageProvider: 'Supabase Storage (stream-assets)',
-  },
-  {
-    fileName: 'cyberpunk-neon-drive-synthwave.mp4',
-    url: 'https://wkchgdchgeormxvvlude.supabase.co/storage/v1/object/public/stream-assets/cyberpunk-neon-drive-synthwave.mp4',
-    fileSizeMb: 198.4,
-    durationSeconds: 120,
-    resolution: '1920x1080 (60 fps)',
-    codec: 'H.264 / AAC (Direct Copy Ready)',
-    previewUrl: 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
-    titleSuggestion: '24/7 Synthwave & Retrowave Chill Drive Live Station',
-    storageProvider: 'Supabase Storage (stream-assets)',
-  },
-];
-
 export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ onVideoReady, onClose }) => {
   const [activeTab, setActiveTab] = useState<'upload' | 'library'>('upload');
   const [isDragging, setIsDragging] = useState(false);
@@ -88,9 +41,14 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
   const [isLoadingAssets, setIsLoadingAssets] = useState(false);
   const [activeStorageName, setActiveStorageName] = useState<string>('Supabase Storage');
   const [activeBucket, setActiveBucket] = useState<string>('stream-assets');
+  const [videoOrientations, setVideoOrientations] = useState<Record<string, VideoOrientation | null>>({});
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadControllerRef = useRef<AbortController | null>(null);
+
+  const rememberVideoOrientation = useCallback((src: string, orientation: VideoOrientation | null) => {
+    setVideoOrientations((current) => current[src] === undefined ? { ...current, [src]: orientation } : current);
+  }, []);
 
   // Load real media assets and active storage adapter status from backend API
   const loadAssets = async () => {
@@ -382,18 +340,21 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
                 </div>
 
                 {/* HTML5 Video Asset Player Preview */}
-                <div className="rounded-xl overflow-hidden border border-slate-800 bg-black aspect-video relative group flex items-center justify-center">
-                  {uploadedAsset?.previewUrl && uploadedAsset.previewUrl.trim() ? (
+                <div className={`mx-auto w-full rounded-xl overflow-hidden border border-slate-800 bg-black relative group flex items-center justify-center ${videoOrientations[uploadedAsset.previewUrl] === 'portrait' ? 'max-w-[180px] aspect-[9/16]' : videoOrientations[uploadedAsset.previewUrl] === 'landscape' ? 'max-w-[480px] aspect-video' : 'max-w-[180px] aspect-[9/16]'}`}>
+                  {uploadedAsset?.previewUrl && uploadedAsset.previewUrl.trim() && videoOrientations[uploadedAsset.previewUrl] ? (
                     <video
                       src={uploadedAsset.previewUrl.trim()}
                       controls
                       loop
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-contain"
                     />
                   ) : (
                     <div className="text-slate-500 text-xs">Preview unavailable</div>
                   )}
                 </div>
+                {uploadedAsset?.previewUrl && (
+                  <VideoMetadataProbe src={uploadedAsset.previewUrl} onOrientation={rememberVideoOrientation} />
+                )}
 
                 {/* Metadata Pill Grid */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
@@ -472,15 +433,24 @@ export const SupabaseStorageUploader: React.FC<StorageVideoUploaderProps> = ({ o
             </div>
 
             <div className="space-y-3">
-              {(serverAssets.length > 0 ? serverAssets : SUPABASE_STORAGE_VAULT).map((item, idx) => (
+              {serverAssets.map((item) => (
+                <VideoMetadataProbe key={`metadata-${item.previewUrl}`} src={item.previewUrl} onOrientation={rememberVideoOrientation} />
+              ))}
+                {serverAssets.length === 0 ? (
+                  <p className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-center text-xs text-slate-400">
+                    No uploaded videos found. Upload a video to add it to your library.
+                  </p>
+                ) : serverAssets.map((item) => (
                 <div
-                  key={idx}
+                  key={item.key || item.url}
                   className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-slate-700 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  <div className="flex items-start space-x-3">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-600/10 flex items-center justify-center text-emerald-500 border border-emerald-800/30 shrink-0 mt-0.5">
-                      <Film className="w-5 h-5" />
-                    </div>
+                    <div className="flex items-start space-x-3">
+                    <div className={`shrink-0 rounded-lg overflow-hidden bg-slate-900 border border-slate-800 flex items-center justify-center ${videoOrientations[item.previewUrl] === 'portrait' ? 'w-20 aspect-[9/16]' : videoOrientations[item.previewUrl] === 'landscape' ? 'w-28 aspect-video' : 'w-10 h-10'}`}>
+                      {videoOrientations[item.previewUrl] ? (
+                        <video src={item.previewUrl} muted preload="none" className="w-full h-full object-contain" />
+                      ) : <Film className="w-5 h-5 text-emerald-500" />}
+                      </div>
                     <div>
                       <h4 className="text-xs font-semibold text-white">{item.titleSuggestion}</h4>
                       <p className="text-[11px] font-mono text-slate-400 mt-0.5">{item.fileName}</p>

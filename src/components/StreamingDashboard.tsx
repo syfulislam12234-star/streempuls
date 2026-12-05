@@ -8,8 +8,6 @@ import {
   Pencil,
   Trash2,
   Eye,
-  CheckCircle2,
-  Clock,
   Sparkles,
   Radio,
   RefreshCw,
@@ -18,17 +16,9 @@ import {
   Video,
   ShieldCheck,
   Zap,
-  Lock,
-  Layers,
-  Activity,
   Wifi,
   Bell,
   Users,
-  Smartphone,
-  Monitor,
-  Globe,
-  Calendar,
-  Tag,
   BookOpen,
   CreditCard,
   Cloud,
@@ -36,69 +26,7 @@ import {
 } from 'lucide-react';
 import { CreateLiveStreamModal } from './CreateLiveStreamModal';
 import { VideoPreviewModal } from './VideoPreviewModal';
-import { StreamTelemetryModal } from './StreamTelemetryModal';
-import { apiClient, getSubscriptionTier, hasActiveSubscription, SUBSCRIPTION_TIER_LIMITS, StreamRecord, UserProfile } from '../services/apiClient';
-
-// Fallback curated video thumbnails for friendly preview display
-const THUMBNAIL_MAP: Record<string, string> = {
-  'sample_lofi_broadcast_1080p60.mp4': 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&auto=format&fit=crop&q=80',
-  'forest-river-ambient-4k-loop.mp4': 'https://images.unsplash.com/photo-1448375240586-882707db888b?w=600&auto=format&fit=crop&q=80',
-  'cyberpunk-neon-drive-synthwave.mp4': 'https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=600&auto=format&fit=crop&q=80',
-  'lofi-beats-room-loop-1080p.mp4': 'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=600&auto=format&fit=crop&q=80',
-};
-
-function getFriendlyThumbnail(videoUrl: string): string | null {
-  for (const [key, thumb] of Object.entries(THUMBNAIL_MAP)) {
-    if (videoUrl && videoUrl.includes(key)) {
-      return thumb;
-    }
-  }
-  return null;
-}
-
-function getPlatformLabel(rtmpUrl: string): { label: string; color: string } {
-  const url = (rtmpUrl || '').toLowerCase();
-  if (url.includes('youtube')) {
-    return { label: 'YouTube Live', color: 'bg-red-500/10 text-red-400 border-red-500/20' };
-  }
-  return { label: 'Custom RTMP', color: 'bg-purple-500/10 text-purple-400 border-purple-500/20' };
-}
-
-function formatElapsedLiveTime(seconds: number): string {
-  if (!seconds || seconds <= 0) return '00:00:00';
-  const hrs = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-}
-
-const CATEGORY_STYLES: Record<string, { bg: string; text: string; border: string; emoji: string }> = {
-  Gaming: { bg: 'bg-indigo-500/10', text: 'text-indigo-400', border: 'border-indigo-500/25', emoji: '🎮' },
-  Music: { bg: 'bg-emerald-500/10', text: 'text-emerald-400', border: 'border-emerald-500/25', emoji: '🎵' },
-  Entertainment: { bg: 'bg-amber-500/10', text: 'text-amber-400', border: 'border-amber-500/25', emoji: '🎭' },
-  Education: { bg: 'bg-cyan-500/10', text: 'text-cyan-400', border: 'border-cyan-500/25', emoji: '📚' },
-  'Science & Technology': { bg: 'bg-blue-500/10', text: 'text-blue-400', border: 'border-blue-500/25', emoji: '🔬' },
-  'People & Blogs': { bg: 'bg-purple-500/10', text: 'text-purple-400', border: 'border-purple-500/25', emoji: '👥' },
-  'News & Politics': { bg: 'bg-red-500/10', text: 'text-red-400', border: 'border-red-500/25', emoji: '📰' },
-  'Howto & Style': { bg: 'bg-pink-500/10', text: 'text-pink-400', border: 'border-pink-500/25', emoji: '💡' },
-  'Film & Animation': { bg: 'bg-orange-500/10', text: 'text-orange-400', border: 'border-orange-500/25', emoji: '🎬' },
-  Sports: { bg: 'bg-green-500/10', text: 'text-green-400', border: 'border-green-500/25', emoji: '⚽' },
-  'Travel & Events': { bg: 'bg-teal-500/10', text: 'text-teal-400', border: 'border-teal-500/25', emoji: '✈️' },
-  Comedy: { bg: 'bg-yellow-500/10', text: 'text-yellow-400', border: 'border-yellow-500/25', emoji: '😂' },
-  'Autos & Vehicles': { bg: 'bg-rose-500/10', text: 'text-rose-400', border: 'border-rose-500/25', emoji: '🚗' },
-};
-
-function getCategoryBadge(category?: string) {
-  const cat = category || 'Entertainment';
-  return (
-    CATEGORY_STYLES[cat] || {
-      bg: 'bg-slate-800/80',
-      text: 'text-slate-300',
-      border: 'border-slate-700',
-      emoji: '🏷️',
-    }
-  );
-}
+import { apiClient, getSubscriptionTier, hasActiveSubscription, parseSubscriptionDate, refreshCurrentUserProfile, SUBSCRIPTION_TIER_LIMITS, StreamRecord, UserProfile } from '../services/apiClient';
 
 interface StreamingDashboardProps {
   currentUser?: UserProfile | null;
@@ -110,6 +38,159 @@ interface StreamingDashboardProps {
   onOpenNotificationsModal?: () => void;
 }
 
+const LiveElapsedTimer: React.FC<{ startedAt: string | null }> = ({ startedAt }) => {
+  const startTime = (() => {
+    if (typeof startedAt !== 'string' || !startedAt.trim()) return null;
+    const timestamp = startedAt.trim();
+    // API timestamps are ISO strings. Treat timezone-less ISO values as UTC,
+    // rather than letting the browser interpret them in the viewer's locale.
+    const normalizedTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(timestamp)
+      ? `${timestamp}Z`
+      : timestamp;
+    const parsed = Date.parse(normalizedTimestamp);
+    return Number.isFinite(parsed) ? parsed : null;
+  })();
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  const elapsedSeconds = startTime === null || startTime > now
+    ? 0
+    : Math.floor((now - startTime) / 1000);
+  const hours = Math.floor(elapsedSeconds / 3600);
+  const minutes = Math.floor((elapsedSeconds % 3600) / 60);
+  const seconds = elapsedSeconds % 60;
+  const duration = hours > 0
+    ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+    : `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+
+  return <span className="inline-flex items-center rounded-md bg-slate-950/80 px-2 py-1 font-mono text-xs font-semibold tabular-nums text-white">{duration}</span>;
+};
+
+const hasValidPaidPlan = (profile: UserProfile | null | undefined): boolean => {
+  const paidTiers = ['weekly', 'basic', 'pro', 'business'];
+  const status = String(profile?.subscription_status || '').trim().toLowerCase();
+  if (['cancelled', 'inactive'].includes(status)) return false;
+  const retainedTier = typeof profile?.paid_plan_tier === 'string'
+    && paidTiers.includes(profile.paid_plan_tier.trim().toLowerCase())
+    ? profile.paid_plan_tier.trim().toLowerCase()
+    : null;
+  const retainedExpiryValue = profile?.paid_plan_expires_at;
+  const retainedExpiry = retainedExpiryValue === undefined || retainedExpiryValue === null || retainedExpiryValue === ''
+    ? null
+    : parseSubscriptionDate(retainedExpiryValue);
+  if (retainedTier && retainedExpiry !== null && retainedExpiry > Date.now()) return true;
+
+  const tier = [profile?.subscription_tier, profile?.plan_tier]
+    .find((value) => typeof value === 'string' && paidTiers.includes(value.trim().toLowerCase()));
+  if (!tier || !['active', 'paid', 'expired'].includes(status)) return false;
+  const expiryValues = [profile?.paid_plan_expires_at, profile?.expires_at]
+    .filter((value) => value !== undefined && value !== null && value !== '');
+  if (!expiryValues.length) return false;
+  const parsedExpiries = expiryValues.map(parseSubscriptionDate).filter((value): value is number => value !== null);
+  if (!parsedExpiries.length || !parsedExpiries.some((expiry) => expiry > Date.now())) return false;
+  return true;
+};
+
+const getRollingFreeUsage = (profile: UserProfile | null | undefined): number => {
+  const cutoff = Date.now() - 72 * 60 * 60 * 1000;
+  return Math.min(3600, (profile?.free_stream_usage_events || []).reduce((sum, event) => {
+    const recordedAt = parseSubscriptionDate(event.recorded_at);
+    return recordedAt !== null && recordedAt >= cutoff && recordedAt <= Date.now()
+      ? sum + Math.max(0, Math.floor(Number(event.seconds_used) || 0)) : sum;
+  }, 0));
+};
+
+interface BroadcastCardMediaProps {
+  title: string;
+  thumbnailUrl: string | null;
+  videoUrl: string;
+  orientation: StreamRecord['orientation'];
+}
+
+const BroadcastCardMedia: React.FC<BroadcastCardMediaProps> = ({ title, thumbnailUrl, videoUrl, orientation }) => {
+  const [thumbnailFailed, setThumbnailFailed] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+  const [signedPreviewUrl, setSignedPreviewUrl] = useState<string | null>(null);
+  const [requestingSignedPreview, setRequestingSignedPreview] = useState(false);
+  const showVideo = !thumbnailUrl || thumbnailFailed;
+  const isVertical = orientation === 'vertical';
+  const resolvedVideoUrl = signedPreviewUrl || videoUrl;
+  const hintedVideoUrl = resolvedVideoUrl && !resolvedVideoUrl.includes('#') ? `${resolvedVideoUrl}#t=0.1` : resolvedVideoUrl;
+
+  useEffect(() => {
+    setThumbnailFailed(false);
+    setVideoFailed(false);
+    setSignedPreviewUrl(null);
+    setRequestingSignedPreview(false);
+  }, [thumbnailUrl, videoUrl]);
+
+  const handleVideoError = () => {
+    if (signedPreviewUrl || requestingSignedPreview) {
+      setVideoFailed(true);
+      return;
+    }
+    setRequestingSignedPreview(true);
+    apiClient.getR2PreviewUrl(videoUrl)
+      .then((previewUrl) => {
+        if (previewUrl) setSignedPreviewUrl(previewUrl);
+        else setVideoFailed(true);
+      })
+      .catch(() => setVideoFailed(true))
+      .finally(() => setRequestingSignedPreview(false));
+  };
+
+  const fallback = (
+    <div className="absolute inset-0 flex items-center justify-center bg-slate-950 text-slate-600">
+      <Video className="w-12 h-12 stroke-[1.5] text-slate-500" />
+    </div>
+  );
+
+  const media = (
+    <>
+      {!showVideo && thumbnailUrl && (
+        <img
+          src={thumbnailUrl}
+          alt={title}
+          className="absolute inset-0 h-full w-full object-cover"
+          onError={() => setThumbnailFailed(true)}
+        />
+      )}
+      {showVideo && !videoFailed && resolvedVideoUrl && (
+        <video
+          src={hintedVideoUrl}
+          preload="metadata"
+          muted
+          playsInline
+          aria-label={`Preview of ${title}`}
+          className="absolute inset-0 h-full w-full object-cover"
+          onLoadedMetadata={(event) => {
+            const video = event.currentTarget;
+            if (Number.isFinite(video.duration) && video.duration <= 0.1) {
+              setVideoFailed(true);
+              return;
+            }
+            video.currentTime = 0.1;
+          }}
+          onError={handleVideoError}
+        />
+      )}
+      {(videoFailed || !resolvedVideoUrl && (!thumbnailUrl || thumbnailFailed)) && fallback}
+    </>
+  );
+
+  return isVertical ? (
+    <div className="relative flex h-[210px] w-full items-center justify-center overflow-hidden bg-slate-950 group">
+      <div className="relative h-full aspect-[9/16] overflow-hidden">{media}</div>
+    </div>
+  ) : (
+    <div className="relative aspect-video max-h-[210px] w-full overflow-hidden bg-slate-950 group">{media}</div>
+  );
+};
+
 export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   currentUser,
   isCreateModalOpen,
@@ -120,22 +201,60 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   onOpenNotificationsModal,
 }) => {
   const subscriptionTier = getSubscriptionTier(currentUser);
+  const [quotaProfile, setQuotaProfile] = useState<UserProfile | null>(currentUser || null);
   const tierLimits = SUBSCRIPTION_TIER_LIMITS[subscriptionTier ?? 'basic'];
   const isBrandFree = Boolean(currentUser?.is_brand_free)
     || (hasActiveSubscription(currentUser) && subscriptionTier !== null);
+  const quotaProfileTier = getSubscriptionTier(quotaProfile);
+  const isPaidPlanActive = hasValidPaidPlan(quotaProfile);
+  const freeQuotaUsedSeconds = Math.min(3600, Number(quotaProfile?.free_rolling_seconds_used ?? getRollingFreeUsage(quotaProfile)) || 0);
+  const isFreeQuotaExhausted = !isPaidPlanActive && quotaProfileTier === 'free' && freeQuotaUsedSeconds >= 3600;
   const [streams, setStreams] = useState<StreamRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const quotaLimitError = actionError?.includes('3-day streaming limit')
+    || actionError?.includes('3-day streaming quota')
+    || actionError?.includes('60-minute lifetime Free streaming limit')
+    || actionError?.includes('60-minute lifetime Free Plan streaming quota');
+  const visibleActionError = quotaLimitError && isPaidPlanActive ? null : actionError;
 
   // Modal States
   const [editingStream, setEditingStream] = useState<StreamRecord | null>(null);
   const [previewingStream, setPreviewingStream] = useState<{ title: string; videoUrl: string } | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const [selectedTelemetryStream, setSelectedTelemetryStream] = useState<StreamRecord | null>(null);
 
   const isPollingRef = useRef(false);
   const stoppingSinceRef = useRef(new Map<string, number>());
+
+  useEffect(() => {
+    setQuotaProfile(currentUser || null);
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (isPaidPlanActive) {
+      setActionError((error) => error?.includes('3-day streaming limit')
+        || error?.includes('3-day streaming quota')
+        || error?.includes('60-minute lifetime Free streaming limit')
+        || error?.includes('60-minute lifetime Free Plan streaming quota')
+        || error?.includes('FREE_LIFETIME_QUOTA_EXHAUSTED') ? null : error);
+    }
+  }, [isPaidPlanActive]);
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let mounted = true;
+    const refresh = async () => {
+      const profile = await refreshCurrentUserProfile();
+      if (mounted && profile?.id === currentUser.id) setQuotaProfile(profile);
+    };
+    void refresh();
+    const intervalId = window.setInterval(() => { void refresh(); }, 5000);
+    return () => {
+      mounted = false;
+      window.clearInterval(intervalId);
+    };
+  }, [currentUser?.id]);
 
   // 1. Fetch Streams from backend
   const loadStreams = async (showLoadingSpinner = false) => {
@@ -204,15 +323,32 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
   // 2. Start Live Stream action
   const handleStartLive = async (stream: StreamRecord) => {
+    const latestProfile = await refreshCurrentUserProfile();
+    if (!latestProfile || latestProfile.id !== currentUser?.id) {
+      setActionError('Unable to verify your current plan and Free streaming quota. Please retry shortly.');
+      return;
+    }
+    setQuotaProfile(latestProfile);
+    const latestTier = getSubscriptionTier(latestProfile);
+    const latestPaidPlanActive = hasValidPaidPlan(latestProfile);
     setActionLoadingId(stream.id);
     setActionError(null);
     try {
       await apiClient.startStream(stream.id);
       await loadStreams(false);
     } catch (err: any) {
-      setActionError(err.code === 'STREAM_SLOT_LIMIT_REACHED'
-        ? `${err.message} Active: ${err.activeCount} / ${err.maxAllowed}.`
-        : err.message || 'Unable to start live stream. Please check your destination key.');
+      const latestProfile = await refreshCurrentUserProfile();
+      if (latestProfile?.id === currentUser?.id) setQuotaProfile(latestProfile);
+      if (err.code === 'FREE_LIFETIME_QUOTA_EXHAUSTED'
+        && (hasValidPaidPlan(latestProfile) || hasValidPaidPlan(quotaProfile) || hasValidPaidPlan(currentUser))) {
+        setActionError(null);
+        return;
+      }
+      setActionError(err.code === 'FREE_LIFETIME_QUOTA_EXHAUSTED'
+        ? 'Your Free 3-day streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to start streaming again.'
+        : err.code === 'STREAM_SLOT_LIMIT_REACHED'
+          ? `${err.message} Active: ${err.activeCount} / ${err.maxAllowed}.`
+          : err.message || 'Unable to start live stream. Please check your destination key.');
     } finally {
       setActionLoadingId(null);
     }
@@ -280,29 +416,15 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       {/* ==================================================================== */}
       {/* Cloud Studio Workspace Header                                         */}
       {/* ==================================================================== */}
-      <section className="rounded-2xl bg-slate-900 border border-slate-800 p-6 sm:p-8 shadow-sm">
+      <section className="rounded-2xl bg-slate-900 border border-slate-700 p-6 sm:p-8">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
             <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
               Live Broadcasting Studio
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-              Manage 24/7 continuous stream pipelines, multi-destination RTMP endpoints, and real-time broadcast telemetry with cloud-hosted direct stream encoding.
+              Create and manage your broadcasts.
             </p>
-            <div className="pt-1 flex flex-wrap items-center gap-4 text-xs text-slate-400">
-              <div className="flex items-center space-x-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>Direct stream copy (-c:v copy)</span>
-              </div>
-              <div className="flex items-center space-x-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>Automatic continuous loop</span>
-              </div>
-              <div className="flex items-center space-x-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>Multi-destination RTMP</span>
-              </div>
-            </div>
           </div>
 
           <div className="shrink-0">
@@ -319,6 +441,17 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
           </div>
         </div>
       </section>
+
+      {isFreeQuotaExhausted && !isPaidPlanActive && (
+        <section role="alert" className="flex flex-col gap-3 rounded-2xl border border-amber-700/60 bg-amber-950/50 p-4 text-sm text-amber-100 sm:flex-row sm:items-center sm:justify-between">
+          <span>Your Free 3-day streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to start streaming again.</span>
+          {onOpenPlanModal && <button type="button" onClick={onOpenPlanModal} className="shrink-0 rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950 hover:bg-amber-400">Upgrade plan</button>}
+        </section>
+      )}
+
+      {quotaProfileTier === 'free' && !isFreeQuotaExhausted && (
+        <div className="text-xs text-slate-400">Free streaming used in the last 3 days: {Math.floor(freeQuotaUsedSeconds / 60)} of 60 minutes.</div>
+      )}
 
       {/* ==================================================================== */}
       {/* Studio Metrics & Infrastructure Health Overview                       */}
@@ -373,12 +506,17 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       </div>
 
       {/* Global Error Banner (Friendly feedback) */}
-      {actionError && (
+      {visibleActionError && (
         <div className="p-4 rounded-2xl bg-red-950/70 border border-red-800 text-red-200 text-sm flex items-center justify-between shadow-lg">
           <div className="flex items-center space-x-2.5">
             <AlertCircle className="w-5 h-5 text-red-400 shrink-0" />
-            <span>{actionError}</span>
+            <span>{visibleActionError}</span>
           </div>
+          {visibleActionError.includes('Upgrade to a paid plan') && onOpenPlanModal && (
+            <button onClick={onOpenPlanModal} className="ml-3 shrink-0 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400">
+              Upgrade plan
+            </button>
+          )}
           <button
             onClick={() => setActionError(null)}
             className="text-red-400 hover:text-white font-bold px-2 py-1 cursor-pointer"
@@ -558,93 +696,88 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
               const isLive = ['active', 'live', 'reconnecting'].includes(stream.status);
               const isTransitioning = ['queued', 'starting', 'stopping'].includes(stream.status);
               const isConfigurationLocked = isLive || isTransitioning;
-              const platformInfo = getPlatformLabel(stream.rtmp_server_url);
-              const customThumb = stream.thumbnail_url?.trim() || null;
-              const friendlyThumb = customThumb || getFriendlyThumbnail(stream.video_url);
+              const streamMedia = stream as StreamRecord & {
+                thumbnail?: string | null;
+                thumbnailUrl?: string | null;
+                thumbnail_url?: string | null;
+                poster?: string | null;
+                videoUrl?: string | null;
+                streamUrl?: string | null;
+                video?: string | Record<string, unknown> | null;
+                source_url?: string | null;
+                publicUrl?: string | null;
+                public_url?: string | null;
+                url?: string | null;
+                key?: string | null;
+                objectKey?: string | null;
+                object_key?: string | null;
+                normalized_object_key?: string | null;
+                asset?: Record<string, unknown> | null;
+                media?: Record<string, unknown> | null;
+              };
+              const streamVideo = typeof streamMedia.video === 'string' ? null : streamMedia.video;
+              const nestedAssets: Array<Record<string, unknown>> = [streamMedia.asset, streamMedia.media, streamVideo]
+                .filter((asset): asset is Record<string, unknown> => asset !== null && asset !== undefined);
+              const getField = (source: Record<string, unknown> | undefined, ...keys: string[]) => keys.map((key) => source?.[key]);
+              const getFirstMediaUrl = (values: unknown[]) => values.find(
+                (value): value is string => typeof value === 'string' && Boolean(value.trim()),
+              )?.trim() || null;
+              const thumbnailUrl = getFirstMediaUrl([
+                streamMedia.thumbnail_url, streamMedia.thumbnailUrl, streamMedia.thumbnail, streamMedia.poster,
+                ...nestedAssets.flatMap((asset) => getField(asset, 'thumbnail_url', 'thumbnailUrl', 'thumbnail', 'poster')),
+              ]);
+              const videoReference = getFirstMediaUrl([
+                streamMedia.video_url, streamMedia.videoUrl, streamMedia.streamUrl,
+                ...getField(streamVideo || undefined, 'url', 'src', 'publicUrl', 'public_url', 'video_url', 'videoUrl'),
+                ...nestedAssets.flatMap((asset) => getField(asset, 'video_url', 'videoUrl', 'source_url', 'url', 'publicUrl', 'public_url')),
+                streamMedia.publicUrl, streamMedia.public_url, streamMedia.url,
+              ]);
+              const videoKey = getFirstMediaUrl([
+                streamMedia.normalized_object_key, streamMedia.objectKey, streamMedia.object_key, streamMedia.key,
+                ...nestedAssets.flatMap((asset) => getField(asset, 'normalized_object_key', 'objectKey', 'object_key', 'key')),
+              ]);
+              const videoUrl = videoReference || (videoKey && /^(?:https?:)?\/\//i.test(videoKey)
+                ? videoKey
+                : videoKey ? `/uploads/${videoKey.replace(/^\/+/, '')}` : '');
               const isActionLoading = actionLoadingId === stream.id;
-              const catBadge = getCategoryBadge(stream.category);
               const stoppingAt = stoppingSinceRef.current.get(stream.id);
               const canForceStop = stream.status === 'stopping'
+                && typeof stoppingAt === 'number'
                 && Number.isFinite(stoppingAt)
                 && Date.now() - stoppingAt > 60_000;
 
               return (
                 <div
                   key={stream.id}
-                  className={`rounded-3xl border transition-all duration-200 flex flex-col justify-between overflow-hidden shadow-lg ${
-                    isLive
-                      ? 'bg-slate-900/90 border-emerald-500/40 ring-1 ring-emerald-500/20 shadow-emerald-950/20'
-                      : 'bg-slate-900/70 border-slate-800 hover:border-slate-700 hover:bg-slate-900'
-                  }`}
+                  className={`rounded-2xl border border-slate-700 transition-colors flex flex-col justify-between overflow-hidden ${isLive ? 'bg-slate-900' : 'bg-slate-900/70'}`}
                 >
                   {/* Card Media Preview Header */}
-                  <div className="relative h-44 w-full bg-slate-950 overflow-hidden group">
-                    {friendlyThumb && friendlyThumb.trim() ? (
-                      <img
-                        src={friendlyThumb.trim()}
-                        alt={stream.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-950 to-slate-900 text-slate-600">
-                        <Video className="w-12 h-12 stroke-[1.5] text-slate-500" />
-                        <span className="text-xs text-slate-400 mt-1 font-medium">Video Ready</span>
-                      </div>
-                    )}
+                    <div className="relative">
+                    <BroadcastCardMedia
+                      title={stream.title}
+                      thumbnailUrl={thumbnailUrl}
+                      videoUrl={videoUrl}
+                      orientation={stream.orientation}
+                    />
 
-                    {/* Gradient Overlay */}
-                    <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/30 to-black/40" />
+                      {isLive && (
+                        <div className="absolute bottom-3 left-3 z-10">
+                          <LiveElapsedTimer
+                            startedAt={(() => {
+                              const timestamps = stream as StreamRecord & { last_started_at?: string | null };
+                              return timestamps.last_started_at || null;
+                            })()}
+                          />
+                        </div>
+                      )}
 
-                    {/* Top Badges */}
-                    <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
-                      {/* Platform & Orientation & Category Label */}
-                      <div className="flex items-center space-x-1.5 flex-wrap gap-y-1">
-                        <span
-                          className={`text-xs font-semibold px-2.5 py-1 rounded-full border backdrop-blur-md shadow-sm ${platformInfo.color}`}
-                        >
-                          {platformInfo.label}
-                        </span>
-
-                        {/* Aspect Ratio / Orientation Badge */}
-                        <span
-                          className={`inline-flex items-center space-x-1 text-[11px] font-bold px-2 py-0.5 rounded-full border backdrop-blur-md shadow-sm ${
-                            stream.orientation === 'vertical'
-                              ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
-                              : 'bg-blue-500/20 text-blue-300 border-blue-500/30'
-                          }`}
-                          title={stream.orientation === 'vertical' ? 'Vertical 9:16 (Shorts/Reels style)' : 'Horizontal 16:9 (Standard Live)'}
-                        >
-                          {stream.orientation === 'vertical' ? (
-                            <>
-                              <Smartphone className="w-3 h-3 text-rose-400" />
-                              <span>9:16 Shorts</span>
-                            </>
-                          ) : (
-                            <>
-                              <Monitor className="w-3 h-3 text-blue-400" />
-                              <span>16:9 Live</span>
-                            </>
-                          )}
-                        </span>
-
-                        {/* Stream Category Badge */}
-                        <span
-                          className={`inline-flex items-center space-x-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border backdrop-blur-md shadow-sm ${catBadge.bg} ${catBadge.text} ${catBadge.border}`}
-                          title={`YouTube Category: ${stream.category || 'Entertainment'}`}
-                        >
-                          <Tag className="w-2.5 h-2.5 opacity-80" />
-                          <span>{catBadge.emoji} {stream.category || 'Entertainment'}</span>
-                        </span>
-                      </div>
-
-                      {/* Simple Status Badge */}
+                    {/* Status badge anchored to the outer preview, including vertical previews. */}
+                    <div className="absolute top-3 left-3 z-10">
                       <div
-                        className={`flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-extrabold uppercase tracking-wider backdrop-blur-md border shadow-sm ${
+                        className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-md text-xs font-semibold uppercase tracking-wide border ${
                           isLive
-                            ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400 shadow-emerald-950/50'
-                            : stream.status === 'idle'
-                            ? 'bg-amber-500/10 border-amber-500/20 text-amber-300'
-                            : 'bg-slate-800/80 border-slate-700 text-slate-300'
+                            ? 'bg-slate-950/80 border-emerald-500/50 text-emerald-400'
+                            : 'bg-slate-950/80 border-slate-600 text-slate-300'
                         }`}
                       >
                         <span
@@ -652,48 +785,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                             isLive ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400'
                           }`}
                         />
-                        <span>{isLive ? 'Live' : stream.status === 'idle' ? 'Ready' : isTransitioning ? stream.status : 'Stopped'}</span>
+                        <span>{isLive ? 'LIVE' : isTransitioning ? stream.status.toUpperCase() : 'STOPPED'}</span>
                       </div>
-                    </div>
-
-                    {/* Preview Button Overlay */}
-                    <button
-                      onClick={() =>
-                        setPreviewingStream({
-                          title: stream.title,
-                          videoUrl: stream.video_url,
-                        })
-                      }
-                      className="absolute inset-0 m-auto w-12 h-12 rounded-full bg-black/60 hover:bg-red-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-300 ease-in-out cursor-pointer shadow-xl hover:shadow-red-500/40 transform scale-90 group-hover:scale-100 hover:scale-110 active:scale-95"
-                      title="Preview Video Clip"
-                    >
-                      <Play className="w-5 h-5 fill-current ml-0.5" />
-                    </button>
-
-                    {/* Elapsed Live Time Overlay at Bottom of Thumbnail */}
-                    <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between text-xs font-medium">
-                      <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-md text-slate-200">
-                        <Clock className="w-3.5 h-3.5 text-slate-400" />
-                        <span>
-                          {isLive
-                            ? `Live for ${formatElapsedLiveTime(stream.uptime_seconds)}`
-                            : 'Continuous Loop Ready'}
-                        </span>
-                      </div>
-
-                      {/* Subtle Preview Button on mobile */}
-                      <button
-                        onClick={() =>
-                          setPreviewingStream({
-                            title: stream.title,
-                            videoUrl: stream.video_url,
-                          })
-                        }
-                        className="sm:hidden px-2 py-1 rounded-lg bg-black/70 hover:bg-slate-800 text-slate-200 text-xs flex items-center space-x-1 transition-all duration-300 ease-in-out hover:scale-105 active:scale-95 cursor-pointer"
-                      >
-                        <Eye className="w-3 h-3" />
-                        <span>Preview</span>
-                      </button>
                     </div>
                   </div>
 
@@ -703,140 +796,16 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                       <h3 className="text-base font-bold text-white line-clamp-1 tracking-tight" title={stream.title}>
                         {stream.title}
                       </h3>
-                      {stream.description ? (
-                        <p className="text-xs text-slate-300 line-clamp-2 leading-relaxed" title={stream.description}>
-                          {stream.description}
-                        </p>
-                      ) : null}
-                      {stream.status === 'failed' && stream.last_error ? (
-                        <div role="alert" className="mt-3 flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-950/30 p-3 text-xs text-rose-200">
-                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                          <span>{stream.last_error}</span>
-                        </div>
-                      ) : null}
-                      <p className="text-xs text-slate-400">
-                        Destination: <span className="text-slate-300 font-medium">{platformInfo.label}</span> &middot;{' '}
-                        <span>{stream.is_looping ? '24/7 Auto-Repeat' : 'Single Play'}</span> &middot;{' '}
-                        <span className={stream.orientation === 'vertical' ? 'text-rose-300 font-medium' : 'text-blue-300 font-medium'}>
-                          {stream.orientation === 'vertical' ? 'Vertical 9:16' : 'Horizontal 16:9'}
-                        </span> &middot;{' '}
-                        <span className="text-slate-300 font-medium">
-                          {catBadge.emoji} {stream.category || 'Entertainment'}
-                        </span>
-                      </p>
-
-                      {/* Audience, Visibility, Category & Multi-Casting Tags */}
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        {/* Stream Category Badge */}
-                        <span
-                          className={`inline-flex items-center space-x-1 text-[10px] font-semibold px-2 py-0.5 rounded-lg border ${catBadge.bg} ${catBadge.text} ${catBadge.border}`}
-                          title={`YouTube Category: ${stream.category || 'Entertainment'}`}
-                        >
-                          <Tag className="w-2.5 h-2.5" />
-                          <span>{catBadge.emoji} {stream.category || 'Entertainment'}</span>
-                        </span>
-
-                        {/* Visibility Badge */}
-                        <span className="inline-flex items-center space-x-1 text-[10px] px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-300 capitalize">
-                          {stream.visibility === 'scheduled' ? (
-                            <>
-                              <Calendar className="w-3 h-3 text-amber-400" />
-                              <span>{stream.scheduled_for ? `Sched: ${new Date(stream.scheduled_for).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : 'Scheduled'}</span>
-                            </>
-                          ) : stream.visibility === 'private' ? (
-                            <>
-                              <Lock className="w-3 h-3 text-slate-400" />
-                              <span>Private</span>
-                            </>
-                          ) : stream.visibility === 'unlisted' ? (
-                            <>
-                              <Globe className="w-3 h-3 text-slate-400" />
-                              <span>Unlisted</span>
-                            </>
-                          ) : (
-                            <>
-                              <Globe className="w-3 h-3 text-emerald-400" />
-                              <span>Public</span>
-                            </>
-                          )}
-                        </span>
-
-                        {/* Audience Badge */}
-                        <span className="text-[10px] px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-400">
-                          {stream.audience === 'made_for_kids' ? '👶 Kids' : '🧑 General'}
-                        </span>
-
-                        {/* Custom Thumbnail Pill */}
-                        {stream.thumbnail_url && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-lg bg-red-950/40 border border-red-800/40 text-red-300">
-                            Custom Thumb
-                          </span>
-                        )}
-
-                        {/* Multi-Casting Platform Badge */}
-                        {stream.destinations && stream.destinations.length > 0 && (
-                          <div className="flex items-center space-x-1.5 text-[11px] text-purple-300 bg-purple-950/50 px-2.5 py-0.5 rounded-lg border border-purple-800/40 font-medium">
-                            <Layers className="w-3 h-3 text-purple-400 shrink-0" />
-                            <span>+{stream.destinations.length} Multi-Cast</span>
-                          </div>
-                        )}
-                      </div>
                     </div>
-
-                    {/* Real-Time Live Telemetry Bar */}
-                    {isLive ? (
-                      <div className="p-3 rounded-2xl bg-slate-950 border border-emerald-900/40 space-y-2">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="flex items-center space-x-1 text-emerald-400 font-semibold">
-                            <Activity className="w-3.5 h-3.5 animate-pulse" />
-                            <span>Live Health &amp; Telemetry</span>
-                          </span>
-                          <span className="text-[10px] font-mono text-emerald-400 font-bold px-1.5 py-0.2 bg-emerald-950 rounded">
-                            {(stream.health_status || 'unknown').toUpperCase()}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-3 gap-1 text-[11px] font-mono text-slate-300">
-                          <div>
-                            <span className="text-[10px] text-slate-400 block font-sans">Bitrate</span>
-                            <span className="font-bold">{stream.current_bitrate_kbps ? `${stream.current_bitrate_kbps}k` : '—'}</span>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-slate-400 block font-sans">FPS</span>
-                            <span className="font-bold">{stream.fps ? stream.fps : '—'}</span>
-                          </div>
-                          <div>
-                            <span className="text-[10px] text-slate-400 block font-sans">Dropped</span>
-                            <span className="text-emerald-400 font-bold">{stream.dropped_frames ?? '—'}</span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTelemetryStream(stream)}
-                          className="w-full py-1.5 px-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-center space-x-1.5 cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-sm"
-                        >
-                          <Activity className="w-3.5 h-3.5 text-red-400" />
-                          <span>View Live Bitrate &amp; CPU Telemetry</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedTelemetryStream(stream)}
-                        className="py-1.5 px-2 rounded-xl bg-slate-950 hover:bg-slate-900 border border-slate-800/80 text-slate-400 hover:text-slate-200 text-[11px] font-medium flex items-center justify-center space-x-1.5 cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-sm"
-                      >
-                        <Activity className="w-3 h-3 text-slate-400" />
-                        <span>Stream Health Telemetry Standby</span>
-                      </button>
-                    )}
 
                     {/* Buttons Section (Large, Friendly, Touch-First) */}
                     <div className="space-y-2 pt-2 border-t border-slate-800/80">
                       {/* Primary Toggle: Start Live / Stop Live */}
-                      {isLive || (isTransitioning && stream.status !== 'stopping') ? (
+                        {isLive || (isTransitioning && stream.status !== 'stopping') ? (
                         <button
                           onClick={() => handleStopLive(stream)}
                           disabled={isActionLoading}
-                          className="w-full flex items-center justify-center space-x-2 py-3 rounded-2xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white font-bold text-sm shadow-md shadow-rose-950/60 hover:shadow-lg hover:shadow-rose-500/25 transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+                      className="w-full flex items-center justify-center space-x-2 py-3 rounded-xl bg-rose-700 hover:bg-rose-600 disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
                         >
                           {isActionLoading ? (
                             <>
@@ -846,7 +815,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                           ) : (
                             <>
                               <Square className="w-4 h-4 fill-current" />
-                              <span>Stop Live Broadcast</span>
+                          <span>Stop</span>
                             </>
                           )}
                         </button>
@@ -857,7 +826,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                             className="w-full flex items-center justify-center space-x-2 py-3 rounded-2xl bg-slate-700/70 text-slate-300 font-bold text-sm cursor-not-allowed"
                           >
                             <Loader2 className="w-4 h-4 animate-spin" />
-                            <span>{stream.status === 'stopping' ? 'Stopping stream safely...' : 'Stream status is being confirmed...'}</span>
+                          <span>{stream.status === 'stopping' ? 'Stopping...' : 'Starting...'}</span>
                           </button>
                           {canForceStop && (
                             <button
@@ -873,18 +842,18 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                       ) : (
                         <button
                           onClick={() => handleStartLive(stream)}
-                          disabled={isActionLoading}
-                          className="w-full flex items-center justify-center space-x-2 py-3 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60 text-white font-extrabold text-sm shadow-md shadow-emerald-950/60 hover:shadow-lg hover:shadow-emerald-500/25 transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+                          disabled={isActionLoading || isFreeQuotaExhausted}
+                          className="w-full flex items-center justify-center space-x-2 py-3 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
                         >
                           {isActionLoading ? (
                             <>
                               <Loader2 className="w-4 h-4 animate-spin" />
-                              <span>Starting live...</span>
+                              <span>{isFreeQuotaExhausted ? 'Quota reached' : 'Start'}</span>
                             </>
                           ) : (
                             <>
                               <Play className="w-4 h-4 fill-current" />
-                              <span>Start Live Broadcast</span>
+                              <span>{isFreeQuotaExhausted ? 'Quota reached' : 'Start'}</span>
                             </>
                           )}
                         </button>
@@ -982,15 +951,6 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
         />
       )}
 
-      {/* ==================================================================== */}
-      {/* Real-Time Stream Health Telemetry Modal */}
-      {/* ==================================================================== */}
-      {selectedTelemetryStream && (
-        <StreamTelemetryModal
-          stream={selectedTelemetryStream}
-          onClose={() => setSelectedTelemetryStream(null)}
-        />
-      )}
     </div>
   );
 };

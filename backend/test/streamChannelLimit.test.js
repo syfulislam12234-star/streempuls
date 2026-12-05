@@ -71,7 +71,7 @@ test('fails closed when Supabase cannot provide a valid profile channel limit', 
     errors: { streams: { code: '42501', message: 'permission denied' } },
   });
   await assert.rejects(
-    getSupabaseStreamChannelUsage(unavailableDatabase, 'owner'),
+    getSupabaseStreamChannelUsage(unavailableDatabase, 'owner', { streamsFile: 'unused' }),
     (error) => error instanceof StreamChannelLimitError && error.code === 'STREAM_CHANNEL_LIMIT_LOOKUP_FAILED',
   );
 });

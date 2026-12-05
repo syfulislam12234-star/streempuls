@@ -18,7 +18,7 @@ services:
       redis-server 
       --appendonly yes 
       --maxmemory 1024mb 
-      --maxmemory-policy allkeys-lru
+      --maxmemory-policy noeviction
     volumes:
       - redis-data:/data
     networks:
@@ -41,6 +41,8 @@ services:
   # 2. EXPRESS API GATEWAY (HTTP REST API)
   # --------------------------------------------------------------------------
   backend-api:
+    # To scale API replicas, use a deployment override without container_name,
+    # then run `docker compose up --scale backend-api=N` behind a load balancer.
     build:
       context: .
       dockerfile: Dockerfile.api

@@ -27,6 +27,17 @@ test('recognizes active paid subscriptions created before entitlement retention'
   assert.deepEqual(lock, { tier: 'business', expiresAt: Date.parse(future) });
 });
 
+test('recognizes the weekly plan as a paid seven-day entitlement', () => {
+  const profile = {
+    plan_tier: 'weekly',
+    subscription_tier: 'weekly',
+    subscription_status: 'active',
+    expires_at: future,
+  };
+  assert.equal(isPaidPlanTier('weekly'), true);
+  assert.deepEqual(getActivePaidPlanLock(profile, now), { tier: 'weekly', expiresAt: Date.parse(future) });
+});
+
 test('does not lock expired or unpaid plans', () => {
   assert.equal(getActivePaidPlanLock({
     subscription_tier: 'basic', subscription_status: 'active', expires_at: '2026-11-12T11:59:59.999Z',
@@ -38,24 +49,24 @@ test('does not lock expired or unpaid plans', () => {
   assert.equal(isPaidPlanTier('free'), false);
 });
 
-test('uses current_period_end as the authoritative expiry when present', () => {
+test('uses paid_plan_expires_at as the authoritative expiry when present', () => {
   const profile = {
     subscription_tier: 'pro',
     subscription_status: 'active',
-    current_period_end: '2026-11-12T11:59:59.999Z',
+    paid_plan_expires_at: '2026-11-12T11:59:59.999Z',
     expires_at: future,
   };
 
-  assert.equal(getSubscriptionPeriodEnd(profile), Date.parse(profile.current_period_end));
+  assert.equal(getSubscriptionPeriodEnd(profile), Date.parse(profile.paid_plan_expires_at));
   assert.equal(isSubscriptionExpired(profile, now), true);
   assert.equal(getActivePaidPlanLock(profile, now), null);
 });
 
-test('accepts a provider Unix-seconds current_period_end for an active plan', () => {
+test('accepts a Unix-seconds paid_plan_expires_at for an active plan', () => {
   const profile = {
     plan_tier: 'basic',
     subscription_status: 'paid',
-    current_period_end: Date.parse(future) / 1000,
+    paid_plan_expires_at: Date.parse(future) / 1000,
   };
 
   assert.equal(isSubscriptionExpired(profile, now), false);

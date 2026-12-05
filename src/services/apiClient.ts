@@ -5,10 +5,10 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
  * Connects directly to server-side Express API gateway endpoints.
  */
 
-export type SubscriptionTier = 'basic' | 'pro' | 'business';
+export type SubscriptionTier = 'free' | 'weekly' | 'basic' | 'pro' | 'business';
 export type SubscriptionStatus = 'pending' | 'unpaid' | 'active' | 'paid' | 'cancelled' | 'expired' | 'blocked';
-const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['basic', 'pro', 'business'];
-const PAID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['basic', 'pro', 'business'];
+const VALID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['free', 'weekly', 'basic', 'pro', 'business'];
+const PAID_SUBSCRIPTION_TIERS: SubscriptionTier[] = ['weekly', 'basic', 'pro', 'business'];
 
 export interface PlanCatalogEntry {
   tier: SubscriptionTier;
@@ -19,6 +19,9 @@ export interface PlanCatalogEntry {
   channel_limit: number;
   video_limit: number;
   hour_limit: number | null;
+  max_stream_seconds?: number | null;
+  storage_limit_gb?: number;
+  max_storage_gb?: number;
   has_watermark: boolean;
   is_brand_free: boolean;
   badge_text: string;
@@ -30,10 +33,18 @@ export interface PlanCatalogEntry {
 }
 
 export const DEFAULT_PLAN_CATALOG: PlanCatalogEntry[] = [
-  { tier: 'basic', display_name: 'Basic Plan', price_bdt: 1200, duration_days: 30, channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'Single channel continuous stream · up to 7 Mbps', is_popular: false, features: ['1 Channel live broadcast', '1 Video live loop', 'Sharp 720p HD or 1080p Full HD quality (up to 7 Mbps)', 'Secure 5 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 1, is_active: true },
-  { tier: 'pro', display_name: 'Pro Plan', price_bdt: 3500, duration_days: 30, channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'Multi-channel 24/7 broadcasting · up to 10 Mbps', is_popular: true, features: ['3 Channels live broadcast', '3 Videos live loops', 'Smooth 720p HD or 1080p Full HD quality (up to 10 Mbps)', 'Secure 15 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 2, is_active: true },
-  { tier: 'business', display_name: 'Business Plan', price_bdt: 8000, duration_days: 30, channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: 'High-capacity continuous studio · up to 12 Mbps', is_popular: false, features: ['5 Channels live broadcast', '5 Videos live loops', 'Ultra-sharp 1080p Full HD or 2K QHD quality (up to 12 Mbps)', 'Secure 50 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 3, is_active: true },
+  { tier: 'free', display_name: 'Free Plan', price_bdt: 0, duration_days: 0, channel_limit: 1, video_limit: 1, hour_limit: 1, max_stream_seconds: 3600, storage_limit_gb: 2, has_watermark: true, is_brand_free: false, badge_text: '60 Minutes Lifetime', price_note: '60 minutes of lifetime streaming · 2 GB storage · 720p HD', is_popular: false, features: ['1 Stream Slot live broadcast', '1 Video live loop', '2 GB video storage', '60 minutes of lifetime streaming (never resets)', '720p HD quality'], display_order: 1, is_active: true },
+  { tier: 'weekly', display_name: '7-Day Plan', price_bdt: 300, duration_days: 7, channel_limit: 1, video_limit: 1, hour_limit: null, max_stream_seconds: null, storage_limit_gb: 5, has_watermark: false, is_brand_free: true, badge_text: '7 Days', price_note: '7-day subscription · 1 stream slot · 5 GB storage', is_popular: false, features: ['1 Stream Slot live broadcast', '1 Video live loop', '720p HD or 1080p Full HD quality', 'Secure 5 GB video storage', '7 days from manual activation'], display_order: 2, is_active: true },
+  { tier: 'basic', display_name: 'Basic Plan', price_bdt: 1200, duration_days: 30, channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: '1 stream slot · 10 GB storage · continuous streaming', is_popular: false, features: ['1 Stream Slot live broadcast', '1 Video live loop', '720p HD or 1080p Full HD quality', 'Secure 10 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 3, is_active: true },
+  { tier: 'pro', display_name: 'Pro Plan', price_bdt: 3500, duration_days: 30, channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: '3 stream slots · 30 GB storage · continuous streaming', is_popular: true, features: ['3 Stream Slots live broadcast', '3 Videos live loops', '720p HD or 1080p Full HD quality', 'Secure 30 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 4, is_active: true },
+  { tier: 'business', display_name: 'Business Plan', price_bdt: 8000, duration_days: 30, channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: '5 stream slots · 50 GB storage · continuous streaming', is_popular: false, features: ['5 Stream Slots live broadcast', '5 Videos live loops', '1080p Full HD quality', 'Secure 50 GB video storage'], display_order: 5, is_active: true },
 ];
+
+const PLAN_STORAGE_LIMITS_GB: Record<SubscriptionTier, number> = { free: 2, weekly: 5, basic: 10, pro: 30, business: 50 };
+
+export function getPlanStorageLimitGb(tier: SubscriptionTier | null | undefined): number {
+  return PLAN_STORAGE_LIMITS_GB[tier || 'free'] ?? PLAN_STORAGE_LIMITS_GB.free;
+}
 
 export function applyPlanCatalog(plans: PlanCatalogEntry[]): void {
   for (const plan of plans) {
@@ -67,6 +78,8 @@ export const SUBSCRIPTION_TIER_LIMITS: Record<SubscriptionTier, {
   has_watermark: boolean;
   is_brand_free: boolean;
 }> = {
+  free: { channel_limit: 1, video_limit: 1, hour_limit: 1, has_watermark: true, is_brand_free: false },
+  weekly: { channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true },
   basic: { channel_limit: 1, video_limit: 1, hour_limit: null, has_watermark: false, is_brand_free: true },
   pro: { channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true },
   business: { channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true },
@@ -80,13 +93,13 @@ function normalizeSubscriptionTier(value: unknown): SubscriptionTier | null {
 }
 
 function getProfileSubscriptionStatus(user: Partial<UserProfile> | null | undefined): string {
-  const statusValue = (user as any)?.subscription_status
-    ?? (user as any)?.status
-    ?? (user as any)?.STATUS;
-  return typeof statusValue === 'string' ? statusValue.trim().toLowerCase() : '';
+  const statusValues = [(user as any)?.subscription_status]
+    .filter((value) => typeof value === 'string');
+  return statusValues.filter((value) => ['active', 'paid'].includes(value.trim().toLowerCase()))
+    .map((value) => value.trim().toLowerCase())[0] || (statusValues.some((value) => value.trim().toLowerCase() === 'expired') ? 'expired' : '');
 }
 
-function parseSubscriptionDate(value: unknown): number | null {
+export function parseSubscriptionDate(value: unknown): number | null {
   if (typeof value === 'number' && Number.isFinite(value)) {
     // Payment providers commonly return Unix seconds; JavaScript dates use ms.
     return value < 1_000_000_000_000 ? value * 1000 : value;
@@ -98,26 +111,23 @@ function parseSubscriptionDate(value: unknown): number | null {
     return numericValue < 1_000_000_000_000 ? numericValue * 1000 : numericValue;
   }
 
-  const timestamp = Date.parse(value);
+  const text = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(text)) {
+    const parsedSqlTimestamp = Date.parse(`${text.replace(' ', 'T')}Z`);
+    return Number.isFinite(parsedSqlTimestamp) ? parsedSqlTimestamp : null;
+  }
+  const timestamp = Date.parse(text);
   return Number.isFinite(timestamp) ? timestamp : null;
 }
 
 /**
- * Resolves the current billing-period end from newest to oldest field names.
- * `current_period_end` is preferred when supplied by a payment provider;
- * existing StreamPulse profiles continue to use `expires_at`.
+ * Resolves the billing-period end using columns present on public.profiles.
  */
 export function getSubscriptionPeriodEnd(user: Partial<UserProfile> | null | undefined): number | null {
-  const values = [
-    (user as any)?.current_period_end,
-    user?.expires_at,
-    (user as any)?.paid_plan_expires_at,
-  ];
-  for (const value of values) {
-    const timestamp = parseSubscriptionDate(value);
-    if (timestamp !== null) return timestamp;
-  }
-  return null;
+  const values = [(user as any)?.paid_plan_expires_at, user?.expires_at]
+    .filter((value) => value !== undefined && value !== null && value !== '');
+  const expiries = values.map(parseSubscriptionDate).filter((value): value is number => value !== null);
+  return expiries.length ? Math.max(...expiries) : null;
 }
 
 export function isSubscriptionExpired(
@@ -135,11 +145,13 @@ function getStoredPaidPlanTier(user: Partial<UserProfile> | null | undefined): S
 }
 
 function getActivePaidPlan(user: Partial<UserProfile> | null | undefined): { tier: SubscriptionTier; expiresAt: number } | null {
-  const tier = getStoredPaidPlanTier(user);
-  const expiresAt = parseSubscriptionDate((user as any)?.paid_plan_expires_at);
-  return tier && expiresAt !== null && expiresAt > Date.now()
-    ? { tier, expiresAt }
-    : null;
+  for (const candidate of [(user as any)?.paid_plan_tier, user?.subscription_tier, (user as any)?.plan_tier]) {
+    const tier = normalizeSubscriptionTier(candidate);
+    if (!tier || !PAID_SUBSCRIPTION_TIERS.includes(tier)) continue;
+    const expiresAt = getSubscriptionPeriodEnd(user);
+    if (expiresAt !== null && expiresAt > Date.now()) return { tier, expiresAt };
+  }
+  return null;
 }
 
 export function getSubscriptionTier(user: Partial<UserProfile> | null | undefined): SubscriptionTier | null {
@@ -173,8 +185,7 @@ export function hasActiveSubscription(
     return ['active', 'paid'].includes(status) && !isSubscriptionExpired(user, now);
   }
 
-  // No paid tier grants active paid access
-  if (!['active', 'paid'].includes(status)) return false;
+  if (normalizedTier === 'free') return status === 'active';
   return false;
 }
 
@@ -186,8 +197,13 @@ export interface UserProfile {
   plan_tier?: SubscriptionTier;
   subscription_tier: SubscriptionTier;
   subscription_status: SubscriptionStatus;
-  /** Legacy deployments may expose this as `status` rather than `subscription_status`. */
-  status?: SubscriptionStatus;
+  storage_limit_gb?: number;
+  max_storage_gb?: number;
+  /** Free-plan usage events recorded within the rolling 72-hour window. */
+  free_stream_usage_events?: Array<{ seconds_used: number; recorded_at: string | number }>;
+  free_rolling_seconds_used?: number;
+  /** Legacy lifetime counter; retained for compatibility only, not quota enforcement. */
+  free_seconds_used?: number;
   channel_limit: number;
   video_limit: number;
   duration_days: number;
@@ -195,8 +211,6 @@ export interface UserProfile {
   has_watermark: boolean;
   is_brand_free: boolean;
   price_bdt: number;
-  /** Provider-compatible end field; `expires_at` remains canonical for existing profiles. */
-  current_period_end?: string | number;
   expires_at?: string;
   paid_plan_tier?: Exclude<SubscriptionTier, 'free' | 'starter'>;
   paid_plan_expires_at?: string;
@@ -403,7 +417,7 @@ export interface InAppNotification {
 }
 
 export interface ManualPaymentSubmission {
-  planTier: 'basic' | 'pro' | 'business';
+    planTier: SubscriptionTier;
   amountBdt: number;
   originalPriceBdt?: number;
   discountAmountBdt?: number;
@@ -515,6 +529,8 @@ export interface StreamSlotLimitError extends Error {
   activeCount?: number;
   maxAllowed?: number;
   planTier?: string;
+  usedSeconds?: number;
+  maxSeconds?: number;
 }
 
 /** Operational columns persisted in Supabase public.streams. */
@@ -763,13 +779,29 @@ async function getSupabaseUserProfile(user: any): Promise<UserProfile> {
   // completed Supabase session usable if a deployment is briefly catching up.
   // Do not let the fallback's `free` tier mask a legacy profile that only has
   // `subscription_tier`; a real `plan_tier` value remains authoritative.
-  const profileWithFallback = profile
+  const profileWithFallback: any = profile
     ? {
       ...fallbackProfile,
       ...profile,
       ...(!Object.prototype.hasOwnProperty.call(profile, 'plan_tier') ? { plan_tier: undefined } : {}),
     }
     : fallbackProfile;
+  if (profile) {
+    const { data: usageEvents } = await getSupabaseSessionClient()
+      .from('free_stream_usage_events')
+      .select('seconds_used, recorded_at')
+      .eq('user_id', user.id)
+      .gte('recorded_at', new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString());
+    profileWithFallback.free_stream_usage_events = usageEvents || [];
+    const cutoff = Date.now() - 72 * 60 * 60 * 1000;
+    profileWithFallback.free_rolling_seconds_used = Math.min(3600, (usageEvents || []).reduce(
+      (sum: number, event: { seconds_used: number; recorded_at?: string | number }) => {
+        const recordedAt = typeof event.recorded_at === 'number' ? event.recorded_at : Date.parse(String(event.recorded_at || ''));
+        return Number.isFinite(recordedAt) && recordedAt >= cutoff && recordedAt <= Date.now()
+          ? sum + Math.max(0, Math.floor(Number(event.seconds_used) || 0)) : sum;
+      }, 0,
+    ));
+  }
   return normalizeUserProfile(profileWithFallback);
 }
 
@@ -827,6 +859,10 @@ export function subscribeToCurrentUserProfile(
     // This keeps profile changes recoverable if Realtime is not enabled yet.
     return () => {};
   }
+}
+
+export async function refreshCurrentUserProfile(): Promise<UserProfile | null> {
+  return getCurrentUserProfileFromSession();
 }
 
 function resolveApiUrl(input: RequestInfo | URL): RequestInfo | URL {
@@ -1538,6 +1574,8 @@ export const apiClient = {
       error.activeCount = data.activeCount;
       error.maxAllowed = data.maxAllowed;
       error.planTier = data.planTier;
+      error.usedSeconds = data.usedSeconds;
+      error.maxSeconds = data.maxSeconds;
       throw error;
     }
     return { pid: data.pid, status: data.status };

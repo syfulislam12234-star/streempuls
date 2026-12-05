@@ -1,3 +1,4 @@
+import { DATA_STORE, STREAM_UI_FIELDS, streamToInsertPayload } from './dataStore.js';
 const STREAM_COLUMNS = [
   'id', 'user_id', 'video_url', 'stream_key', 'rtmp_server_url',
   'is_looping', 'direct_copy_mode', 'status', 'ffmpeg_pid', 'worker_node_id', 'last_heartbeat',
@@ -6,10 +7,12 @@ const STREAM_COLUMNS = [
   'normalized', 'normalization_status', 'normalized_object_key', 'normalization_error',
 ];
 const DESTINATION_PLATFORMS = new Set(['youtube', 'twitch', 'kick', 'custom']);
+const LEGACY_DATA_STORE = DATA_STORE === 'json';
 // A stream record must not be changed while a worker may still be using its
 // source or destination configuration. `active` is retained for compatibility
 // with older deployments that used it instead of `live`.
 const RUNNING_STREAM_STATUSES = new Set(['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping']);
+const STREAM_STATUSES = new Set(['idle', 'queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping', 'stopped', 'failed', 'ERROR']);
 
 export class StreamPersistenceError extends Error {
   constructor(code, message, databaseCode = null, diagnostics = null) {
@@ -138,9 +141,27 @@ function databaseFailure(error, code, fallbackMessage, queryContext = null) {
 
 /** Project only base streams-table columns; destinations use stream_destinations. */
 export function buildStreamInsertPayload(stream) {
-  return Object.fromEntries(STREAM_COLUMNS
+  if (!LEGACY_DATA_STORE) return streamToInsertPayload(stream);
+  const columns = Object.fromEntries(STREAM_COLUMNS
     .filter((column) => Object.hasOwn(stream, column) && stream[column] !== undefined)
     .map((column) => [column, stream[column]]));
+  if (LEGACY_DATA_STORE) return columns;
+  return { ...columns, ui_metadata: Object.fromEntries(STREAM_UI_FIELDS
+    .filter((field) => Object.hasOwn(stream, field) && stream[field] !== undefined)
+    .map((field) => [field, stream[field]])) };
+}
+
+export function buildStreamRuntimePatch(stream, { includeUiMetadata = false } = {}) {
+  const payload = Object.fromEntries(STREAM_COLUMNS
+    .filter((column) => column !== 'status' && Object.hasOwn(stream, column) && stream[column] !== undefined)
+    .map((column) => [column, stream[column]]));
+  if (Object.hasOwn(stream, 'status') && STREAM_STATUSES.has(stream.status)) payload.status = stream.status;
+  if (includeUiMetadata) {
+    payload.ui_metadata = Object.fromEntries(STREAM_UI_FIELDS
+      .filter((field) => Object.hasOwn(stream, field) && stream[field] !== undefined)
+      .map((field) => [field, stream[field]]));
+  }
+  return payload;
 }
 
 function normalizedDestinations(stream) {
@@ -324,7 +345,7 @@ async function updateExistingStream(database, existing, values, profileId, chang
   const updates = Object.fromEntries(changedFields.map((field) => [field, values[field]]));
   updates.updated_at = new Date().toISOString();
   const { error: updateError } = await database.from('streams')
-    .update(updates)
+    .update(LEGACY_DATA_STORE ? updates : buildStreamRuntimePatch(updates))
     .eq('id', values.id)
     .eq('user_id', profileId);
   if (updateError) {
@@ -482,13 +503,17 @@ export async function ensureStreamRecord(database, stream, owner) {
 
   const { data: existing, error: lookupError } = await database
     .from('streams')
-    .select('id,user_id,video_url,stream_key,rtmp_server_url,status,last_heartbeat')
+    .select(LEGACY_DATA_STORE
+      ? 'id,user_id,video_url,stream_key,rtmp_server_url,status,last_heartbeat'
+      : 'id,user_id,video_url,stream_key,rtmp_server_url,status,last_heartbeat,ui_metadata')
     .eq('id', stream.id)
     .maybeSingle();
   if (lookupError) {
     throw databaseFailure(lookupError, 'STREAM_LOOKUP_FAILED', 'Could not verify the stream record in Supabase.', {
       table: 'streams', operation: 'select',
-      columns: ['id', 'user_id', 'video_url', 'stream_key', 'rtmp_server_url', 'status', 'last_heartbeat'],
+      columns: LEGACY_DATA_STORE
+        ? ['id', 'user_id', 'video_url', 'stream_key', 'rtmp_server_url', 'status', 'last_heartbeat']
+        : ['id', 'user_id', 'video_url', 'stream_key', 'rtmp_server_url', 'status', 'last_heartbeat', 'ui_metadata'],
       filters: [['id', stream.id]],
     });
   }
@@ -501,8 +526,27 @@ export async function ensureStreamRecord(database, stream, owner) {
     }
     const changedFields = ['video_url', 'stream_key', 'rtmp_server_url']
       .filter((field) => isValueChanged(existing[field], databaseStream[field]));
-    if (changedFields.length > 0) {
+    if (changedFields.length > 0 && LEGACY_DATA_STORE) {
       await updateExistingStream(database, existing, databaseStream, profileId, changedFields);
+    }
+    if (changedFields.length > 0 && !LEGACY_DATA_STORE) {
+      const changedUpdate = database.from('streams')
+        .update(Object.fromEntries(changedFields.map((field) => [field, databaseStream[field]])))
+        .eq('id', stream.id).eq('user_id', profileId).in('status', ['idle', 'failed', 'stopped', 'ERROR']);
+      const { error } = await changedUpdate;
+      if (error) throw databaseFailure(error, 'STREAM_SYNC_FAILED', 'Could not synchronize stream source configuration.');
+    }
+    if (!LEGACY_DATA_STORE) {
+      const uiMetadata = Object.fromEntries(STREAM_UI_FIELDS
+        .filter((field) => Object.hasOwn(stream, field) && stream[field] !== undefined)
+        .map((field) => [field, stream[field]]));
+      if (Object.keys(uiMetadata).length) {
+        const metadataQuery = database.from('streams').update({ ui_metadata: uiMetadata })
+          .eq('id', stream.id).eq('user_id', profileId)
+          .in('status', ['idle', 'failed', 'stopped', 'ERROR']);
+        const { error } = await metadataQuery;
+        if (error) throw databaseFailure(error, 'STREAM_SYNC_FAILED', 'Could not synchronize stream display metadata.');
+      }
     }
     const destinationsChanged = await persistDestinations(database, destinations, stream.id);
     const syncedFields = [
@@ -516,7 +560,10 @@ export async function ensureStreamRecord(database, stream, owner) {
   }
 
   const insertPayload = buildStreamInsertPayload(databaseStream);
-  const { error: insertError } = await database.from('streams').upsert(insertPayload);
+  const streamWrite = database.from('streams');
+  const { error: insertError } = LEGACY_DATA_STORE
+    ? await streamWrite.upsert(insertPayload)
+    : await streamWrite.insert(insertPayload);
   let inserted = !insertError;
   if (insertError) {
     const { data: concurrent, error: confirmError } = await database
@@ -526,7 +573,7 @@ export async function ensureStreamRecord(database, stream, owner) {
         throw databaseFailure(insertError, 'PROFILE_NOT_FOUND', 'The stream owner profile is missing from Supabase; the stream was not queued.');
       }
       throw databaseFailure(insertError || confirmError, 'STREAM_INSERT_FAILED', 'Could not persist the stream record in Supabase.', {
-        table: 'streams', operation: 'upsert',
+        table: 'streams', operation: LEGACY_DATA_STORE ? 'upsert' : 'insert',
         columns: Object.keys(insertPayload),
       });
     }

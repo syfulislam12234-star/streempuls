@@ -74,10 +74,10 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     subscription_status subscription_status_enum DEFAULT 'unpaid'::subscription_status_enum NOT NULL,
     
     -- Plan Tier Limits (Enforced on Streaming Dashboard)
-    -- Free: 3 days, 10h limit, 1 channel, 1 video, watermark
-    -- Basic (1,200 BDT): 1 channel, 1 video, non-stop, 100% brand-free
-    -- Pro (4,000 BDT): 2 channels, 2 videos, non-stop, 100% brand-free
-    -- Business (12,000 BDT): 4 channels, 4 videos, non-stop, 100% brand-free
+    -- Free: 3 days, 10h limit, 1 stream slot, 1 video, watermark
+    -- Basic (1,200 BDT): 1 stream slot, 1 video, non-stop, 100% brand-free
+    -- Pro (4,000 BDT): 2 stream slots, 2 videos, non-stop, 100% brand-free
+    -- Business (12,000 BDT): 4 stream slots, 4 videos, non-stop, 100% brand-free
     channel_limit INTEGER DEFAULT 1 NOT NULL,
     video_limit INTEGER DEFAULT 1 NOT NULL,
     duration_days INTEGER DEFAULT 3 NOT NULL,

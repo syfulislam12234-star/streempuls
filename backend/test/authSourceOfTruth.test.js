@@ -45,8 +45,13 @@ test('subscription mutations require authentication and do not write users.json'
   const checkout = serverSource.slice(serverSource.indexOf("app.post('/api/subscription/checkout'"), serverSource.indexOf("// Every stream route"));
   assert.match(selectPlan, /requireStreamAuthentication/);
   assert.match(selectPlan, /const profile = req\.streamUser/);
-  assert.match(selectPlan, /!isStreamAdmin\(req\.streamUser\) && requestedTier === 'free'/);
-  assert.match(selectPlan, /Free plan is no longer available\. Please choose a paid plan\./);
+  assert.match(selectPlan, /if \(planTier === 'free'\)/);
+  assert.match(selectPlan, /claim_free_plan/);
+  assert.match(selectPlan, /evaluateFreePlanQuota\(profile/);
+  assert.match(selectPlan, /evaluateFreePlanQuota\(latestProfile/);
+  assert.match(selectPlan, /evaluateFreePlanQuota\(latestProfile/);
+  assert.doesNotMatch(selectPlan, /lifetime Free Plan has already been claimed/);
+  assert.match(selectPlan, /Paid plans are activated after payment verification\./);
   assert.doesNotMatch(selectPlan, /userId && userId !== req\.streamUser\.id/);
   assert.match(checkout, /requireStreamAuthentication/);
   assert.doesNotMatch(selectPlan, /readUsers\(|writeUsers\(/);
@@ -54,7 +59,7 @@ test('subscription mutations require authentication and do not write users.json'
 });
 
 test('authentication rate limiting and plaintext-password removal are wired', () => {
-  assert.match(serverSource, /app\.set\('trust proxy', 1\)/);
+  assert.match(serverSource, /app\.set\('trust proxy', Number\.parseInt\(process\.env\.TRUST_PROXY_HOPS \|\| '1', 10\)\)/);
   assert.match(serverSource, /windowMs: 15 \* 60 \* 1000/);
   assert.match(serverSource, /limit: 10/);
   assert.match(serverSource, /Too many attempts\. Please try again later\./);

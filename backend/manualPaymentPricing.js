@@ -22,7 +22,7 @@ export async function resolveManualPaymentPricing({ planTier, couponCode, buyerU
   // even when a coupon is also present.
   const discountedPrice = Number.isFinite(Number(plan?.discounted_price))
     ? Number(plan.discounted_price)
-    : calculateDiscountedPrice(originalPrice);
+    : planTier === 'weekly' ? originalPrice : calculateDiscountedPrice(originalPrice);
   const basePrice = Math.max(0, discountedPrice);
   const planDiscountBdt = Math.max(0, originalPrice - basePrice);
 
@@ -30,7 +30,7 @@ export async function resolveManualPaymentPricing({ planTier, couponCode, buyerU
   let normalizedCode = null;
   // Business pricing deliberately does not accept coupons. Avoid even
   // looking one up so a supplied code cannot affect the checkout outcome.
-  if (couponCode !== undefined && planTier !== 'business') {
+  if (couponCode !== undefined && planTier !== 'business' && planTier !== 'weekly') {
     const coupon = await validateCoupon({
       code: couponCode,
       planTier,

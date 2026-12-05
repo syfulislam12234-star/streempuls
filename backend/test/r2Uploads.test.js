@@ -307,6 +307,15 @@ test('direct R2 upload, confirmation, private preview, and per-user asset isolat
   assert.match(new URL(presign.uploadUrl).searchParams.get('X-Amz-SignedHeaders'), /(^|;)content-type(;|$)/);
   assert.equal(presign.cors.allowedOrigin, 'https://streempuls.mooo.com');
 
+  const overQuotaResponse = await postJson(baseUrl, '/api/storage/multipart/initiate', {
+    fileName: 'over-quota.mp4',
+    contentType: 'video/mp4',
+    fileSizeBytes: 2 * 1024 ** 3 + 1,
+    partSizeBytes: 5 * 1024 * 1024,
+  }, ownerToken, 'https://streempuls.mooo.com');
+  assert.equal(overQuotaResponse.status, 413);
+  assert.match((await overQuotaResponse.json()).error, /2 GB plan storage limit/);
+
   const videoBytes = Buffer.from('fake-mp4-header: ftyp; owner-scoped upload test');
   const putResponse = await fetch(presign.uploadUrl, {
     method: 'PUT',

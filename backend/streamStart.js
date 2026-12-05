@@ -2,26 +2,7 @@ import { withRedisLease } from './redisLease.js';
 import { reconcileUserStreamsForStart } from './streamOwnership.js';
 import { countActiveStreams } from './streamQuota.js';
 import { DIRECT_STREAM_COPY_PROFILE, UPLOAD_PREPROCESS_PROFILE } from './videoPreprocess.js';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.resolve(__dirname, '..', 'data');
-const STREAMS_FILE = path.join(DATA_DIR, 'streams.json');
-
-function readJsonFile(filePath, fallback) {
-  try {
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJsonFile(filePath, value) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(filePath, JSON.stringify(value, null, 2), 'utf8');
-}
+import { DATA_STORE, getStream, updateStream, streamToRuntimePatch } from './dataStore.js';
 
 const START_REQUEST_LOCK_TTL_MS = 30_000;
 const STALE_START_TIMEOUT_MS = 30_000 // 30 seconds - same as lock TTL, can be configured separately
@@ -67,10 +48,14 @@ export async function enqueueStreamStart({
   authorizeStream = async () => true,
   ensureStreamRecord = async () => {},
   database,
-  userId,
+  dataDir,
+  streamsFile,
+  dataStore = DATA_STORE,
   planMaxStreams,
   maxHeight,
   maxBitrateKbps,
+  authorizeFreeQuota = async () => ({ allowed: true }),
+  userId,
 }) {
   // Serialize every start for one owner, not merely duplicate starts for one
   // stream. This makes the active-count check and reservation atomic per user.
@@ -80,28 +65,30 @@ export async function enqueueStreamStart({
     if (!stream) return { kind: 'not-found' };
     if (!await authorizeStream(stream)) return { kind: 'not-found' };
 
-if (stream && stream.status === 'starting') {
+    if (stream && stream.status === 'starting') {
       const startedAt = stream.updated_at ? new Date(stream.updated_at).getTime() : 0;
       const now = Date.now();
       const age = now - startedAt;
       if (age > STALE_START_TIMEOUT_MS) {
         // Reset the status to allow a new start attempt
-        // Update the authoritative JSON store (same as API endpoints and markStarting use)
         try {
-          const streams = readJsonFile(STREAMS_FILE, []);
-          const index = streams.findIndex((s) => s.id === streamId);
-          if (index !== -1) {
-            streams[index].status = 'idle';
-            streams[index].updated_at = new Date().toISOString();
-            // Preserve last_started_at if it exists, otherwise set to current time
-            if (streams[index].last_started_at) {
-              streams[index].last_started_at = new Date(streams[index].last_started_at).toISOString();
-            } else {
-              streams[index].last_started_at = new Date().toISOString();
-            }
-            writeJsonFile(STREAMS_FILE, streams);
-            stream.status = 'idle';
-            stream.updated_at = streams[index].updated_at;
+          const nowIso = new Date().toISOString();
+          const recoveryPatch = {
+            status: 'idle', updated_at: nowIso,
+            last_started_at: stream.last_started_at || nowIso,
+          };
+          const recovered = dataStore === 'supabase'
+            ? await database.from('streams').update(streamToRuntimePatch(recoveryPatch))
+              .eq('id', streamId).eq('user_id', stream.user_id).eq('status', 'starting')
+              .eq('updated_at', stream.updated_at).select('*').maybeSingle().then(({ data, error }) => {
+                if (error) throw error;
+                return data;
+              })
+            : await updateStream(database, dataDir, streamsFile, streamId, stream.user_id, recoveryPatch, {
+              mode: dataStore, expectedStatus: 'starting', expectedUpdatedAt: stream.updated_at,
+            });
+          if (recovered) {
+            Object.assign(stream, recovered);
             console.log(`[streamStart] Reset stale starting state for stream ${streamId} (age: ${age}ms)`);
           }
         } catch (e) {
@@ -121,16 +108,32 @@ if (stream && stream.status === 'starting') {
       return { kind: 'already-running', status: stream.status };
     }
 
+    const freeQuota = await authorizeFreeQuota(stream);
+    const latestTier = await getSubscriptionTier(stream);
+    const paidBypass = ['weekly', 'basic', 'pro', 'business'].includes(String(latestTier || '').toLowerCase());
+    if (freeQuota?.allowed === false && !paidBypass) {
+      return { kind: 'free-quota-exhausted', usedSeconds: freeQuota.usedSeconds, maxSeconds: freeQuota.maxSeconds };
+    }
+
     // --- Cleanup: clear stale/stopped records for this user in Supabase ---
     // Prevents split ownership and distributed stream lock loss when a user
     // has leftover records from crashed or previously stopped broadcasts.
     if (database && typeof userId === 'string' && userId) {
       const now = Date.now();
-      await reconcileUserStreamsForStart(database, {
+      const reconciliation = dataStore === 'json'
+        ? await reconcileUserStreamsForStart(database, {
         userId,
         exceptStreamId: streamId,
         now,
-      });
+        mode: dataStore,
+        dataDir,
+        streamsFile,
+        })
+        : { deleted: 0, reclaimed: 0 };
+      if (dataStore === 'json' && (reconciliation.deleted || reconciliation.reclaimed)) {
+        const refreshed = await getStream(database, streamsFile, streamId, dataStore, userId);
+        if (refreshed) Object.assign(stream, refreshed);
+      }
     }
 
     // --- Plan limit: count the user's fresh active streams (excluding this one) ---
@@ -139,11 +142,8 @@ if (stream && stream.status === 'starting') {
       : 1;
     if (database && typeof userId === 'string' && userId && planLimit !== Infinity) {
       const { data: activeRows, error: activeError } = await database
-        .from('streams')
-        .select('id,last_heartbeat,updated_at')
-        .eq('user_id', userId)
-        .neq('id', streamId)
-        .in('status', ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping']);
+        .from('streams').select('id,last_heartbeat,updated_at').eq('user_id', userId)
+        .neq('id', streamId).in('status', [...ACTIVE_STREAM_STATUSES]);
       if (activeError) throw activeError;
 
       const now = Date.now();
@@ -197,6 +197,10 @@ if (stream && stream.status === 'starting') {
       isLooping: stream.is_looping,
       maxHeight,
       maxBitrateKbps,
+      freePlan: freeQuota?.freePlan === true,
+      freeSecondsRemaining: freeQuota?.remainingSeconds ?? null,
+      freeMaxSeconds: freeQuota?.maxSeconds ?? null,
+      userId,
     }, { jobId });
 
     await markStarting(stream);

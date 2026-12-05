@@ -3,13 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
+import { DATA_STORE, createStoredUser as createStoredUserRow, updateUser as updateUserRow, getUserByEmail, listUsers as listUsersRow, readJsonStore, writeJsonStore, verifyStoredPassword as verifyPasswordHash } from './dataStore.js';
 
 const USERS_FILE = path.join(
   process.env.DATA_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../data'),
   'users.json',
 );
 
-function readLocalUsers() {
+async function readLocalUsers() {
+  if (DATA_STORE === 'supabase') throw new Error('users.json is unavailable when DATA_STORE=supabase.');
   try {
     const users = JSON.parse(fs.readFileSync(USERS_FILE, 'utf8'));
     return Array.isArray(users) ? users : [];
@@ -20,6 +22,8 @@ function readLocalUsers() {
 
 /** Fetch profile rows used for custom-auth sessions from Supabase. */
 export async function fetchUsersFromSupabase() {
+  if (DATA_STORE === 'json' && process.env.DATA_STORE !== 'supabase') return readLocalUsers();
+  if (!SUPABASE_ADMIN_CONFIGURED) throw new Error('Supabase user storage is not configured.');
   let databaseUsers = [];
   if (SUPABASE_ADMIN_CONFIGURED) {
     try {
@@ -32,8 +36,50 @@ export async function fetchUsersFromSupabase() {
     }
   }
 
-  if (SUPABASE_ADMIN_CONFIGURED) return databaseUsers;
+  return databaseUsers;
+}
+
+export async function readUsers() {
+  if (DATA_STORE === 'supabase' || process.env.DATA_STORE?.trim().toLowerCase() === 'supabase') {
+    throw new Error('users.json is unavailable when DATA_STORE=supabase.');
+  }
   return readLocalUsers();
+}
+
+export function writeUsers(users) {
+  if (DATA_STORE === 'supabase' || process.env.DATA_STORE?.trim().toLowerCase() === 'supabase') throw new Error('users.json is unavailable when DATA_STORE=supabase.');
+  writeJsonStore(path.dirname(USERS_FILE), USERS_FILE, users);
+}
+
+export async function createStoredUser(user, database = supabase, mode = DATA_STORE) {
+  if (mode === 'supabase' && Object.hasOwn(user || {}, 'password')) throw new TypeError('Plaintext passwords may not be stored.');
+  return createStoredUserRow(database, path.dirname(USERS_FILE), USERS_FILE, user, mode);
+}
+
+export async function listStoredUsers(database = supabase, mode = DATA_STORE, filePath = USERS_FILE) {
+  return listUsersRow(database, filePath, mode);
+}
+
+export async function saveUser(user, database = supabase, mode = DATA_STORE, expected = {}) {
+  if (mode === 'supabase' && Object.hasOwn(user || {}, 'password')) throw new TypeError('Plaintext passwords may not be stored.');
+  return updateUserRow(database, path.dirname(USERS_FILE), USERS_FILE, user.id, user, {
+    mode,
+    expectedVersion: expected.version,
+    expectedUpdatedAt: expected.updated_at,
+  });
+}
+
+export async function verifyStoredPassword(user, password, options = {}) {
+  return verifyPasswordHash(user, password, options);
+}
+
+export async function getStoredUserByEmail(email, database = supabase, mode = DATA_STORE, filePath = USERS_FILE) {
+  return getUserByEmail(database, filePath, email, mode);
+}
+
+export async function getStoredUserById(userId, database = supabase, mode = DATA_STORE, filePath = USERS_FILE) {
+  const { getUserById } = await import('./dataStore.js');
+  return getUserById(database, filePath, userId, mode);
 }
 
 /** Persist custom-auth credentials and profile data in public.profiles. */
@@ -55,14 +101,23 @@ export async function upsertUserToSupabase(user, database = supabase) {
     full_name: typeof user.full_name === 'string' && user.full_name.trim() ? user.full_name.trim() : user.email.trim().split('@')[0],
     role,
     subscription_tier: subscriptionTier,
+    plan_tier: typeof user.plan_tier === 'string' ? user.plan_tier : subscriptionTier,
     subscription_status: typeof user.subscription_status === 'string' ? user.subscription_status : 'unpaid',
+    free_plan_claimed: user.free_plan_claimed === true,
+    free_seconds_used: Math.max(0, Number(user.free_seconds_used) || 0),
     channel_limit: user.channel_limit ?? 1,
     video_limit: user.video_limit ?? 1,
     duration_days: user.duration_days ?? 3,
+    max_stream_seconds: user.max_stream_seconds ?? null,
+    max_height: user.max_height ?? null,
+    max_bitrate_kbps: user.max_bitrate_kbps ?? null,
+    storage_limit_gb: user.storage_limit_gb ?? null,
     hour_limit: user.hour_limit ?? 10,
     has_watermark: user.has_watermark ?? true,
     is_brand_free: user.is_brand_free ?? false,
     price_bdt: user.price_bdt ?? 0,
+    paid_plan_tier: user.paid_plan_tier ?? null,
+    paid_plan_expires_at: user.paid_plan_expires_at ?? null,
     password_hash: user.password_hash,
     password_salt: user.password_salt ?? null,
     auth_token_hash: user.auth_token_hash,

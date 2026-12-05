@@ -1,9 +1,12 @@
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
+import { createRedisRateLimitStore } from './rateLimitStore.js';
 
-export function createCouponRateLimiter() {
+export function createCouponRateLimiter(redis) {
+  const store = createRedisRateLimitStore(redis, 'rl:coupon:');
   return rateLimit({
     windowMs: 60 * 1000,
     limit: 10,
+    ...(store ? { store } : {}),
     standardHeaders: true,
     legacyHeaders: false,
     keyGenerator: (req) => req.streamUser?.id
