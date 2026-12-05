@@ -109,7 +109,11 @@ export async function enqueueStreamStart({
     }
 
     const freeQuota = await authorizeFreeQuota(stream);
-    if (freeQuota?.allowed === false) return { kind: 'free-quota-exhausted', usedSeconds: freeQuota.usedSeconds, maxSeconds: freeQuota.maxSeconds };
+    const latestTier = await getSubscriptionTier(stream);
+    const paidBypass = ['weekly', 'basic', 'pro', 'business'].includes(String(latestTier || '').toLowerCase());
+    if (freeQuota?.allowed === false && !paidBypass) {
+      return { kind: 'free-quota-exhausted', usedSeconds: freeQuota.usedSeconds, maxSeconds: freeQuota.maxSeconds };
+    }
 
     // --- Cleanup: clear stale/stopped records for this user in Supabase ---
     // Prevents split ownership and distributed stream lock loss when a user

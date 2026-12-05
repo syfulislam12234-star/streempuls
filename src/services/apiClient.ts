@@ -86,10 +86,10 @@ function normalizeSubscriptionTier(value: unknown): SubscriptionTier | null {
 }
 
 function getProfileSubscriptionStatus(user: Partial<UserProfile> | null | undefined): string {
-  const statusValue = (user as any)?.subscription_status
-    ?? (user as any)?.status
-    ?? (user as any)?.STATUS;
-  return typeof statusValue === 'string' ? statusValue.trim().toLowerCase() : '';
+  const statusValues = [(user as any)?.subscription_status, (user as any)?.status, (user as any)?.STATUS]
+    .filter((value) => typeof value === 'string');
+  return statusValues.filter((value) => ['active', 'paid'].includes(value.trim().toLowerCase()))
+    .map((value) => value.trim().toLowerCase())[0] || (statusValues.some((value) => value.trim().toLowerCase() === 'expired') ? 'expired' : '');
 }
 
 export function parseSubscriptionDate(value: unknown): number | null {
@@ -104,7 +104,12 @@ export function parseSubscriptionDate(value: unknown): number | null {
     return numericValue < 1_000_000_000_000 ? numericValue * 1000 : numericValue;
   }
 
-  const timestamp = Date.parse(value);
+  const text = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(text)) {
+    const parsedSqlTimestamp = Date.parse(`${text.replace(' ', 'T')}Z`);
+    return Number.isFinite(parsedSqlTimestamp) ? parsedSqlTimestamp : null;
+  }
+  const timestamp = Date.parse(text);
   return Number.isFinite(timestamp) ? timestamp : null;
 }
 
@@ -114,16 +119,10 @@ export function parseSubscriptionDate(value: unknown): number | null {
  * existing StreamPulse profiles continue to use `expires_at`.
  */
 export function getSubscriptionPeriodEnd(user: Partial<UserProfile> | null | undefined): number | null {
-  const values = [
-    (user as any)?.current_period_end,
-    user?.expires_at,
-    (user as any)?.paid_plan_expires_at,
-  ];
-  for (const value of values) {
-    const timestamp = parseSubscriptionDate(value);
-    if (timestamp !== null) return timestamp;
-  }
-  return null;
+  const values = [(user as any)?.paid_plan_expires_at, user?.expires_at, (user as any)?.current_period_end]
+    .filter((value) => value !== undefined && value !== null && value !== '');
+  const expiries = values.map(parseSubscriptionDate).filter((value): value is number => value !== null);
+  return expiries.length ? Math.max(...expiries) : null;
 }
 
 export function isSubscriptionExpired(
@@ -141,11 +140,13 @@ function getStoredPaidPlanTier(user: Partial<UserProfile> | null | undefined): S
 }
 
 function getActivePaidPlan(user: Partial<UserProfile> | null | undefined): { tier: SubscriptionTier; expiresAt: number } | null {
-  const tier = getStoredPaidPlanTier(user);
-  const expiresAt = parseSubscriptionDate((user as any)?.paid_plan_expires_at);
-  return tier && expiresAt !== null && expiresAt > Date.now()
-    ? { tier, expiresAt }
-    : null;
+  for (const candidate of [(user as any)?.paid_plan_tier, user?.subscription_tier, (user as any)?.plan_tier]) {
+    const tier = normalizeSubscriptionTier(candidate);
+    if (!tier || !PAID_SUBSCRIPTION_TIERS.includes(tier)) continue;
+    const expiresAt = getSubscriptionPeriodEnd(user);
+    if (expiresAt !== null && expiresAt > Date.now()) return { tier, expiresAt };
+  }
+  return null;
 }
 
 export function getSubscriptionTier(user: Partial<UserProfile> | null | undefined): SubscriptionTier | null {
@@ -191,7 +192,10 @@ export interface UserProfile {
   plan_tier?: SubscriptionTier;
   subscription_tier: SubscriptionTier;
   subscription_status: SubscriptionStatus;
-  /** Lifetime Free-plan streamed seconds; continuously refreshed while on Free. */
+  /** Free-plan usage events recorded within the rolling 72-hour window. */
+  free_stream_usage_events?: Array<{ seconds_used: number; recorded_at: string | number }>;
+  free_rolling_seconds_used?: number;
+  /** Legacy lifetime counter; retained for compatibility only, not quota enforcement. */
   free_seconds_used?: number;
   /** Legacy deployments may expose this as `status` rather than `subscription_status`. */
   status?: SubscriptionStatus;
@@ -772,13 +776,29 @@ async function getSupabaseUserProfile(user: any): Promise<UserProfile> {
   // completed Supabase session usable if a deployment is briefly catching up.
   // Do not let the fallback's `free` tier mask a legacy profile that only has
   // `subscription_tier`; a real `plan_tier` value remains authoritative.
-  const profileWithFallback = profile
+  const profileWithFallback: any = profile
     ? {
       ...fallbackProfile,
       ...profile,
       ...(!Object.prototype.hasOwnProperty.call(profile, 'plan_tier') ? { plan_tier: undefined } : {}),
     }
     : fallbackProfile;
+  if (profile) {
+    const { data: usageEvents } = await getSupabaseSessionClient()
+      .from('free_stream_usage_events')
+      .select('seconds_used, recorded_at')
+      .eq('user_id', user.id)
+      .gte('recorded_at', new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString());
+    profileWithFallback.free_stream_usage_events = usageEvents || [];
+    const cutoff = Date.now() - 72 * 60 * 60 * 1000;
+    profileWithFallback.free_rolling_seconds_used = Math.min(3600, (usageEvents || []).reduce(
+      (sum: number, event: { seconds_used: number; recorded_at?: string | number }) => {
+        const recordedAt = typeof event.recorded_at === 'number' ? event.recorded_at : Date.parse(String(event.recorded_at || ''));
+        return Number.isFinite(recordedAt) && recordedAt >= cutoff && recordedAt <= Date.now()
+          ? sum + Math.max(0, Math.floor(Number(event.seconds_used) || 0)) : sum;
+      }, 0,
+    ));
+  }
   return normalizeUserProfile(profileWithFallback);
 }
 

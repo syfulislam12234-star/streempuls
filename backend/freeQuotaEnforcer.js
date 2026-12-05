@@ -1,14 +1,7 @@
 export const FREE_LIFETIME_LIMIT_SECONDS = 3600;
-export const FREE_QUOTA_EXHAUSTED_REASON = 'Free lifetime streaming quota exhausted';
-export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'Free lifetime streaming quota exhausted. Upgrade to a paid plan to continue streaming.';
+export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'The Free 3-day streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.';
 
-import { getEffectiveQuotaTier } from './freePlanQuota.js';
-
-function profileWithAdminRole(profile) {
-  return profile && (profile.role === 'admin' || profile.role === 'super_admin')
-    ? { ...profile, role: 'admin' }
-    : profile;
-}
+import { FREE_STREAM_LIMIT_SECONDS, FREE_QUOTA_EXHAUSTED_REASON, getEffectiveQuotaTier as getQuotaTier, getRollingFreeUsageSeconds, loadFreeQuotaUsageEvents, loadQuotaProfile, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
 
 export function createQuotaFlushStopCallback({ stop, setStopPending, logger = console }) {
   return (reason) => {
@@ -25,21 +18,51 @@ export function createQuotaFlushStopCallback({ stop, setStopPending, logger = co
 }
 
 export function inspectFreeQuotaAtWorkerEntry(profile, nowMs = Date.now()) {
-  const tier = getEffectiveQuotaTier(profileWithAdminRole(profile), nowMs);
-  const usedSeconds = Math.max(0, Math.floor(Number(profile?.free_seconds_used) || 0));
+  const tier = profile?.role === 'admin' || profile?.role === 'super_admin'
+    ? 'admin'
+    : getQuotaTier(profile, nowMs);
+  const usedSeconds = getRollingFreeUsageSeconds(profile?.free_stream_usage_events, nowMs);
   return {
     tier,
-    allowed: tier === 'admin' || tier !== 'free' || (profile?.free_plan_claimed === true && usedSeconds < FREE_LIFETIME_LIMIT_SECONDS),
+    allowed: tier !== 'free' || usedSeconds < FREE_STREAM_LIMIT_SECONDS,
     usedSeconds,
-    maxSeconds: FREE_LIFETIME_LIMIT_SECONDS,
+    maxSeconds: FREE_STREAM_LIMIT_SECONDS,
   };
 }
 
-export function createFreeQuotaStartAuthorizer({ getProfile, isAdmin = false, now = Date.now }) {
+export function createFreeQuotaUsageLoader(database) {
+  return async (profileOrUserId, nowMs = Date.now()) => {
+    const userId = typeof profileOrUserId === 'string' ? profileOrUserId : profileOrUserId?.id;
+    const profile = await loadQuotaProfile(database, userId);
+    if (profile?.role === 'admin' || profile?.role === 'super_admin' || getQuotaTier(profile, nowMs) !== 'free') return { paid: true };
+    return loadFreeQuotaUsageEvents(database, userId, nowMs);
+  };
+}
+
+export function createFreeQuotaProfileLoader(database) {
+  return (userId) => loadQuotaProfile(database, userId);
+}
+
+export function createFreeQuotaUsageRecorder(database) {
+  return async ({ userId, streamId, seconds, nowMs = Date.now() }) => {
+    const profile = await loadQuotaProfile(database, userId);
+    if (profile?.role === 'admin' || profile?.role === 'super_admin' || getQuotaTier(profile, nowMs) !== 'free') {
+      return { paid: true, tracked: false, exhausted: false };
+    }
+    return recordFreeQuotaUsageWithLimit(database, { userId, streamId, seconds, nowMs });
+  };
+}
+
+export function createFreeQuotaStartAuthorizer({ getProfile, loadUsage, isAdmin = false, now = Date.now }) {
   return async () => {
     if (isAdmin) return { allowed: true };
-    const profile = await getProfile();
+    let profile = await getProfile();
     if (!profile) return { allowed: true };
+    if (profile.role === 'admin' || profile.role === 'super_admin') return { allowed: true };
+    if (getQuotaTier(profile, now()) !== 'free') return { allowed: true };
+    if (loadUsage) {
+      profile = { ...profile, free_stream_usage_events: await loadUsage(profile, now()) };
+    }
     const quota = inspectFreeQuotaAtWorkerEntry(profile, now());
     if (quota.tier !== 'free') return { allowed: true };
     const result = {
@@ -57,38 +80,29 @@ export function createFreeQuotaEnforcer({
   usedAtStart,
   startedAt = Date.now(),
   isActive = () => true,
-  rpc,
+  getUsage = async () => [],
+  getProfile = async () => null,
+  recordUsage = async () => {},
   stop,
   clock = Date.now,
   schedule = setInterval,
   cancel = clearInterval,
   logger = console,
-  limitSeconds = FREE_LIFETIME_LIMIT_SECONDS,
+  limitSeconds = FREE_STREAM_LIMIT_SECONDS,
 }) {
   let timer = null;
   let fired = false;
   let stopping = false;
   let cleared = false;
   let inactive = false;
-  const used = Math.max(0, Math.floor(Number(usedAtStart) || 0));
-  const startedAtMs = typeof startedAt === 'number' ? startedAt : Date.parse(startedAt);
+  let tickPromise = Promise.resolve();
+  let usedSecondsAtStart = Math.max(0, Math.floor(Number(usedAtStart) || 0));
   const stopOnce = async () => {
     if (fired || stopping || cleared) return;
     stopping = true;
     if (timer !== null) cancel(timer);
     timer = null;
     logger.error(`[Free Quota] Hard limit reached for stream ${streamId}; stopping FFmpeg.`);
-    try {
-      const result = await rpc('consume_free_stream_seconds', {
-        p_user_id: userId,
-        p_seconds: limitSeconds,
-        p_max_seconds: limitSeconds,
-      });
-      const error = result?.error || (result?.code ? result : null);
-      if (error) logger.error(`[Free Quota] consume_free_stream_seconds RPC failed: ${error.code || 'unknown'} ${error.message || error}`);
-    } catch (error) {
-      logger.error(`[Free Quota] consume_free_stream_seconds RPC failed: ${error?.code || 'unknown'} ${error?.message || error}`);
-    }
     try {
       await stop(FREE_QUOTA_EXHAUSTED_REASON);
     } catch (error) {
@@ -107,19 +121,37 @@ export function createFreeQuotaEnforcer({
       inactive = true;
       return;
     }
-    const elapsed = Math.max(0, Math.floor((clock() - startedAtMs) / 1000));
-    if (used + elapsed >= limitSeconds) {
-      void stopOnce().catch((error) => logger.error(`[Free Quota] Enforcement failed for stream ${streamId}: ${error?.message || error}`));
-    }
+    tickPromise = tickPromise.then(async () => {
+      const latestProfile = await getProfile(userId);
+      if ((latestProfile?.role === 'admin' || latestProfile?.role === 'super_admin')
+        || getQuotaTier(latestProfile, clock()) !== 'free') { cleared = true; if (timer !== null) cancel(timer); timer = null; return; }
+      const currentEvents = await getUsage(userId, clock());
+      if (currentEvents?.paid === true) { cleared = true; if (timer !== null) cancel(timer); timer = null; return; }
+      const currentUsed = getRollingFreeUsageSeconds(currentEvents, clock());
+      usedSecondsAtStart = currentUsed;
+      if (currentUsed >= limitSeconds) return stopOnce();
+      const result = await recordUsage({ userId, streamId, seconds: 1, nowMs: clock() });
+      if (result?.paid) { cleared = true; if (timer !== null) cancel(timer); timer = null; return; }
+      usedSecondsAtStart = Number(result?.used_seconds ?? result?.usedSeconds) || currentUsed + 1;
+      if (result?.exhausted || usedSecondsAtStart >= limitSeconds) {
+        const finalProfile = await getProfile(userId);
+        if (finalProfile?.role === 'admin' || finalProfile?.role === 'super_admin'
+          || getQuotaTier(finalProfile, clock()) !== 'free') { cleared = true; if (timer !== null) cancel(timer); timer = null; return; }
+        await stopOnce();
+      }
+    }).catch((error) => logger.error(`[Free Quota] Usage accounting failed for stream ${streamId}: ${error?.message || error}`));
   };
   timer = schedule(tick, 1000);
   timer?.unref?.();
   return {
     tick,
+    get usedSeconds() { return usedSecondsAtStart; },
+    get tickPromise() { return tickPromise; },
     clear() {
       cleared = true;
       if (timer !== null) cancel(timer);
       timer = null;
+      return tickPromise;
     },
     get fired() { return fired; },
   };
@@ -128,10 +160,11 @@ export function createFreeQuotaEnforcer({
 export async function reconcileExhaustedFreeStreams({
   rows,
   loadProfile,
+  loadUsage,
   activeStreams,
   stop,
   nowMs = Date.now(),
-  limitSeconds = FREE_LIFETIME_LIMIT_SECONDS,
+  limitSeconds = FREE_STREAM_LIMIT_SECONDS,
 }) {
   const pending = [];
   const profiles = new Map();
@@ -143,7 +176,11 @@ export async function reconcileExhaustedFreeStreams({
       profile = await loadProfile(row.user_id);
       profiles.set(row.user_id, profile || null);
     }
-    const quota = inspectFreeQuotaAtWorkerEntry(profileWithAdminRole(profile), nowMs);
+    if (profile?.role === 'admin' || profile?.role === 'super_admin') continue;
+    const quota = inspectFreeQuotaAtWorkerEntry(profile, nowMs);
+    const usageEvents = loadUsage ? await loadUsage(row.user_id, nowMs) : profile?.free_stream_usage_events || [];
+    if (usageEvents?.paid === true) continue;
+    quota.usedSeconds = getRollingFreeUsageSeconds(usageEvents, nowMs);
     if (quota.tier !== 'free' || quota.usedSeconds < limitSeconds) continue;
     const controller = activeStreams.get(row.id);
     if (!controller || stoppedIds.has(row.id)) continue;

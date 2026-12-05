@@ -285,6 +285,17 @@ test('does not apply the Free quota rejection to paid plan users', async () => {
   assert.equal(queue.addCount, 1);
 });
 
+test('a paid tier refresh bypasses a stale exhausted Free quota result', async () => {
+  const queue = new FakeQueue();
+  const stream = { id: 'paid-stale-free', status: 'idle', video_url: '/uploads/clip.mp4', stream_key: 'key', user_id: 'owner' };
+  const options = startRequestOptions({ redis: new FakeRedis(), queue, stream,
+    authorizeFreeQuota: async () => ({ allowed: false, usedSeconds: 3600, maxSeconds: 3600 }) });
+  options.getSubscriptionTier = async () => 'pro';
+  const result = await enqueueStreamStart(options);
+  assert.equal(result.kind, 'started');
+  assert.equal(queue.addCount, 1);
+});
+
 test('clears terminal (failed/stopped) records for the user before starting', async () => {
   const now = Date.now();
   const database = new FakeDatabase([

@@ -24,7 +24,8 @@ import { getSupabaseStreamChannelUsage, StreamChannelLimitError, RUNNING_STREAM_
 import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getDiscountedPrice, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
-import { createFreeQuotaStartAuthorizer } from './freeQuotaEnforcer.js';
+import { createFreeQuotaStartAuthorizer, createFreeQuotaUsageLoader } from './freeQuotaEnforcer.js';
+import { getRollingFreeUsageSeconds } from './freeStreamQuota.js';
 import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
@@ -1685,7 +1686,14 @@ app.get('/api/auth/me', requireStreamAuthentication, async (req, res) => {
   try {
     const user = req.streamUser;
     if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
-    return res.json({ success: true, user: safeUser(await restorePaidPlanLock(user)) });
+    const profile = await restorePaidPlanLock(user);
+    const safe = safeUser(profile);
+    if (isStreamAdmin(profile)) safe.free_rolling_seconds_used = 0;
+    else {
+      const events = await createFreeQuotaUsageLoader(supabase)(profile.id).catch(() => []);
+      safe.free_rolling_seconds_used = Array.isArray(events) ? getRollingFreeUsageSeconds(events) : 0;
+    }
+    return res.json({ success: true, user: safe });
   } catch (error) {
     console.error('[Auth] Profile response failed:', error);
     return res.status(500).json({ success: false, error: 'Unable to load the authenticated profile.' });
@@ -1882,7 +1890,6 @@ app.post('/api/subscription/select-plan', requireStreamAuthentication, async (re
     }
 
     const existingTier = normalizeSubscriptionTier(profile.plan_tier || profile.subscription_tier);
-    const existingExpiry = profile.expires_at ? Date.parse(profile.expires_at) : NaN;
     if (planTier === 'free' && existingTier === 'free'
       && profile.subscription_status === 'active' && profile.free_plan_claimed === true) {
       return res.status(200).json({ success: true, user: safeUser(profile), message: 'FREE plan activated successfully.' });
@@ -1890,7 +1897,7 @@ app.post('/api/subscription/select-plan', requireStreamAuthentication, async (re
 
     const now = new Date();
     const expiresAt = now.getTime() + (Number(tierConfig.duration_days) || 0) * 86400000;
-    if (planTier === 'free' && profile.free_plan_claimed && (Number(profile.free_seconds_used) > 0 || normalizeSubscriptionTier(profile.plan_tier || profile.subscription_tier) !== 'free')) {
+    if (planTier === 'free' && profile.free_plan_claimed && normalizeSubscriptionTier(profile.plan_tier || profile.subscription_tier) !== 'free') {
       return res.status(409).json({ success: false, error: 'Your lifetime Free Plan has already been claimed. Please upgrade to a paid plan.' });
     }
     if (planTier === 'free') {
@@ -2305,11 +2312,8 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
     const effectiveOwnerTier = (profile) => {
       const paidPlanLock = getActivePaidPlanLock(profile);
       if (paidPlanLock) return paidPlanLock.tier;
-      const tier = normalizeSubscriptionTier(profile?.plan_tier || profile?.subscription_tier);
-      const expiresAt = profile?.expires_at ? Date.parse(profile.expires_at) : NaN;
-      return ['basic', 'weekly', 'pro', 'business'].includes(tier) && Number.isFinite(expiresAt) && expiresAt <= Date.now()
-        ? 'free'
-        : tier === 'starter' ? 'free' : tier;
+      const tier = normalizeSubscriptionTier(profile?.paid_plan_tier || profile?.subscription_tier || profile?.plan_tier);
+      return ['weekly', 'basic', 'pro', 'business'].includes(tier) ? 'free' : tier === 'starter' ? 'free' : tier;
     };
     let initialStream = readStreams().find((stream) => stream.id === req.params.id);
     if (initialStream && getAuthorizedStream(req.streamUser, [initialStream], initialStream.id)) {
@@ -2373,6 +2377,7 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
           const owner = await loadStreamOwnerProfile(stream);
           return isStreamAdmin(owner) ? { ...owner, role: 'admin' } : owner;
         },
+        loadUsage: async (owner, nowMs) => createFreeQuotaUsageLoader(supabase)(owner, nowMs),
         isAdmin: isStreamAdmin(user),
       })(),
       authorizeStream: (stream) => getAuthorizedStream(req.streamUser, [stream], stream.id) !== null,
@@ -2485,7 +2490,7 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
       return res.status(403).json({
         success: false,
         code: 'FREE_LIFETIME_QUOTA_EXHAUSTED',
-        error: 'Your 60-minute lifetime Free Plan streaming quota has been used. Upgrade to a paid plan to continue streaming.',
+        error: 'Your Free 3-day streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.',
         usedSeconds: result.usedSeconds,
         maxSeconds: result.maxSeconds,
       });
