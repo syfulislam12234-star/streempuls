@@ -514,8 +514,19 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           result = { tracked: true, used_seconds: used + added, remaining_seconds: 3600 - used - added, exhausted: used + added >= 3600 };
         }
         if (result.paid) return { ...result, paid: true };
-        if (result.tracked === false && result.exhausted === true) return { ...result, exhausted: true };
-        const usedSeconds = Number(result.used_seconds) || 0;
+        const reportedUsed = Number(result.used_seconds ?? result.usedSeconds);
+        const reportedRemaining = Number(result.remaining_seconds ?? result.remainingSeconds);
+        const usedSeconds = Number.isFinite(reportedUsed)
+          ? reportedUsed
+          : Number.isFinite(reportedRemaining)
+            ? Math.max(0, 3600 - reportedRemaining)
+            : 0;
+        const exhausted = result.exhausted === true
+          || (Number.isFinite(reportedRemaining) && reportedRemaining <= 0)
+          || usedSeconds >= 3600;
+        if (result.tracked === false && exhausted) {
+          return { ...result, used_seconds: usedSeconds, remaining_seconds: 0, exhausted: true };
+        }
         if (usedSeconds >= 3600) streamController.stopReason = 'Free 3-day streaming quota exhausted';
         return { ...result, used_seconds: usedSeconds, remaining_seconds: Math.max(0, 3600 - usedSeconds), exhausted: result.exhausted === true || usedSeconds >= 3600 };
       },
@@ -588,11 +599,11 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             freeQuotaFlushPromise = freeQuotaFlushPromise.then(() => freeQuota?.addSeconds(elapsed)).catch(() => {});
           }
         }
-        try {
-          await freeQuotaFlushPromise;
-        } catch (error) {
-          console.error('[Free Quota] Final usage write failed:', error?.message || error);
-          if (reason !== 'Free 3-day streaming quota exhausted') {
+        if (reason !== 'Free 3-day streaming quota exhausted') {
+          try {
+            await freeQuotaFlushPromise;
+          } catch (error) {
+            console.error('[Free Quota] Final usage write failed:', error?.message || error);
             streamController.stopReason = 'Free quota accounting unavailable';
             reason = 'Free quota accounting unavailable';
           }

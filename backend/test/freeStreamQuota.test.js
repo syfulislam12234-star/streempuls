@@ -254,3 +254,35 @@ test('drains seconds added while the database usage update is in flight', async 
   assert.deepEqual(calls, [1, 1]);
   assert.deepEqual(stops, ['Free 3-day streaming quota exhausted']);
 });
+
+test('stops when the recorder reports exhaustion, zero remaining, or cumulative usage at the cap', async (t) => {
+  const exhaustedResults = [
+    { tracked: true, exhausted: true },
+    { tracked: false, exhausted: true },
+    { tracked: true, remaining_seconds: 0 },
+    { tracked: true, used_seconds: 3600 },
+  ];
+  for (const result of exhaustedResults) {
+    await t.test(JSON.stringify(result), async () => {
+      const stops = [];
+      const quota = createFreeStreamQuota({
+        consumeSeconds: async () => result,
+        stop: async (reason) => stops.push(reason),
+      });
+      await quota.addSeconds(1);
+      assert.deepEqual(stops, ['Free 3-day streaming quota exhausted']);
+      assert.equal(quota.stopped, true);
+    });
+  }
+});
+
+test('does not infer exhaustion from incomplete recorder results', async () => {
+  const stops = [];
+  const quota = createFreeStreamQuota({
+    consumeSeconds: async () => ({ tracked: true }),
+    stop: async (reason) => stops.push(reason),
+  });
+  await quota.addSeconds(1);
+  assert.deepEqual(stops, []);
+  assert.equal(quota.stopped, false);
+});

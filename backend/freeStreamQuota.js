@@ -139,7 +139,18 @@ export function createFreeStreamQuota({ consumeSeconds, stop }) {
         pendingSeconds = 0;
         let result;
         try { result = await consumeSeconds(seconds); } catch (error) { pendingSeconds += seconds; throw error; }
-        if (result?.paid || (result?.tracked === false && result?.exhausted !== true)) {
+        if (result?.paid) {
+          stopped = true;
+          pendingSeconds = 0;
+          break;
+        }
+        const reportedUsed = Number(result?.used_seconds ?? result?.usedSeconds);
+        const usedReachedLimit = Number.isFinite(reportedUsed) && reportedUsed >= FREE_STREAM_LIMIT_SECONDS;
+        const remainingReachedLimit = result?.remaining_seconds != null
+          && Number.isFinite(Number(result.remaining_seconds))
+          && Number(result.remaining_seconds) <= 0;
+        const quotaExhausted = result?.exhausted === true || remainingReachedLimit || usedReachedLimit;
+        if (result?.tracked === false && !quotaExhausted) {
           stopped = true;
           pendingSeconds = 0;
           break;
@@ -150,8 +161,7 @@ export function createFreeStreamQuota({ consumeSeconds, stop }) {
           await stop(FREE_QUOTA_EXHAUSTED_REASON);
           break;
         }
-        if (result?.exhausted === true || Number(result?.remaining_seconds) <= 0
-          || Number(result?.used_seconds) >= FREE_STREAM_LIMIT_SECONDS) {
+        if (quotaExhausted) {
           stopped = true;
           exhausted = true;
           pendingSeconds = 0;
