@@ -1,5 +1,5 @@
 import React from 'react';
-import { Plus } from 'lucide-react';
+import { Menu, Plus } from 'lucide-react';
 import { hasActiveSubscription, UserProfile } from '../services/apiClient';
 
 export interface NavbarProps {
@@ -42,7 +42,18 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="bg-slate-950/90 backdrop-blur-md sticky top-0 z-40 h-16 shrink-0 transition-all">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-full flex items-center justify-end">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-full flex items-center justify-between">
+        {onOpenMobileSidebar && (
+          <button
+            type="button"
+            onClick={onOpenMobileSidebar}
+            className="lg:hidden p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white transition-colors cursor-pointer"
+            aria-label="Open sidebar menu"
+            title="Open sidebar menu"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        )}
         <div className="flex items-center space-x-2 sm:space-x-3">
           {/* Broadcast Status Indicator */}
           {isPlanActive && (
