@@ -12,7 +12,7 @@ import {
   MessageCircle,
   Gift,
 } from 'lucide-react';
-import { apiClient, DEFAULT_PLAN_CATALOG, PlanCatalogEntry, getSubscriptionPeriodEnd, getSubscriptionTier, hasActiveSubscription, isSubscriptionExpired, UserProfile, SubscriptionTier, PaymentRequest } from '../services/apiClient';
+import { apiClient, DEFAULT_PLAN_CATALOG, PlanCatalogEntry, getPlanStorageLimitGb, getSubscriptionPeriodEnd, getSubscriptionTier, hasActiveSubscription, isSubscriptionExpired, UserProfile, SubscriptionTier, PaymentRequest } from '../services/apiClient';
 import { LegalTermsModal } from './LegalTermsModal';
 import { ManualPaymentModal } from './ManualPaymentModal';
 import { useConfigInvalidation } from '../context/RealtimeSyncContext';
@@ -394,6 +394,13 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
       <div className="relative mx-auto mb-12 w-full">
         <div className="flex w-full flex-nowrap gap-6 overflow-x-auto overscroll-x-contain pt-5 pb-4 [mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)] [-webkit-mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)]">
         {plans.filter((plan) => plan.is_active).map((plan) => {
+          const planStorageGb = getPlanStorageLimitGb(plan.tier);
+          const planWithEnforcedStorage = {
+            ...plan,
+            storage_limit_gb: planStorageGb,
+            price_note: plan.price_note.replace(/\b\d+(?:\.\d+)?\s*GB storage\b/gi, `${planStorageGb} GB storage`),
+            features: plan.features.map((feature) => feature.replace(/\b\d+(?:\.\d+)?\s*GB\b/gi, `${planStorageGb} GB`)),
+          };
           const style = PLAN_STYLES[plan.tier] || PLAN_STYLES.basic;
           const isCurrentPlan = plan.tier === activePlanTier;
           const isExpiredPlan = plan.tier === expiredPlanTier;
@@ -419,10 +426,10 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
                     <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-extrabold tracking-wide">33% OFF</span>
                   </div>}
                   <div className="flex items-baseline space-x-1"><span className="text-3xl font-extrabold text-white">{displayedDiscountedPriceBdt.toLocaleString()}</span><span className="text-sm font-semibold text-slate-400">BDT</span></div>
-                  <p className="text-xs text-slate-400 mt-1">{plan.price_note}</p>
+                  <p className="text-xs text-slate-400 mt-1">{planWithEnforcedStorage.price_note}</p>
                 </div>
                 <div className="pt-4 border-t border-slate-800 space-y-3 text-xs text-slate-300">
-                  {plan.features.map((feature) => (
+                  {planWithEnforcedStorage.features.map((feature) => (
                     <div key={feature} className={`flex items-start space-x-2 ${feature.toLowerCase().includes('watermark') && !feature.includes('Brand-Free') ? 'text-slate-400 text-[11px] bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/80' : ''}`}>
                       <FeatureIcon feature={feature} />
                       <FeatureText feature={feature} />

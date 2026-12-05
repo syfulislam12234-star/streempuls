@@ -23,7 +23,7 @@ import { enqueueStreamStart } from './streamStart.js';
 import { getSupabaseStreamChannelUsage, StreamChannelLimitError, RUNNING_STREAM_STATUSES } from './streamChannelLimit.js';
 import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
-import { getCatalogSync, getDiscountedPrice, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
+import { getCatalogSync, getDiscountedPrice, getPlanStorageLimitGb, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
 import { createFreeQuotaStartAuthorizer, createFreeQuotaUsageLoader } from './freeQuotaEnforcer.js';
 import { getRollingFreeUsageSeconds } from './freeStreamQuota.js';
 import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
@@ -398,15 +398,9 @@ function normalizeSubscriptionTier(tier) {
 function getProfileTier(profile) {
   const paidPlanLock = getActivePaidPlanLock(profile);
   if (paidPlanLock) return paidPlanLock.tier;
-  const currentTier = typeof profile?.subscription_tier === 'string'
-    ? profile.subscription_tier.trim().toLowerCase()
-    : '';
-  const legacyTier = typeof profile?.plan_tier === 'string'
-    ? profile.plan_tier.trim().toLowerCase()
-    : '';
-  const tier = ['free', 'starter', 'weekly', 'basic', 'pro', 'business'].includes(currentTier)
-    ? currentTier
-    : ['free', 'starter', 'weekly', 'basic', 'pro', 'business'].includes(legacyTier) ? legacyTier : 'free';
+  const tier = [profile?.paid_plan_tier, profile?.subscription_tier, profile?.plan_tier]
+    .map((value) => typeof value === 'string' ? value.trim().toLowerCase() : '')
+    .find((value) => ['free', 'starter', 'weekly', 'basic', 'pro', 'business'].includes(value)) || 'free';
   if (isPaidPlanTier(tier)) {
     const expiresAt = profile?.expires_at ? Date.parse(profile.expires_at) : NaN;
     return Number.isFinite(expiresAt) && expiresAt > Date.now() ? tier : 'free';
@@ -415,7 +409,7 @@ function getProfileTier(profile) {
 }
 
 function getProfileBillingTier(profile) {
-  for (const candidate of [profile?.plan_tier, profile?.subscription_tier, profile?.paid_plan_tier]) {
+  for (const candidate of [profile?.paid_plan_tier, profile?.subscription_tier, profile?.plan_tier]) {
     const tier = normalizeSubscriptionTier(candidate);
     if (tier !== 'free' || String(candidate || '').trim().toLowerCase() === 'free') return tier;
   }
@@ -429,6 +423,49 @@ function getStreamLimits(user) {
     channelLimit: tierConfig.channel_limit,
     destinationLimit: tierConfig.channel_limit,
   };
+}
+
+function getUserStorageLimitBytes(user) {
+  const tier = getProfileTier(user);
+  return getPlanStorageLimitGb(tier) * 1024 ** 3;
+}
+
+async function getUserUsedStorageBytes(userId) {
+  const assets = await uploadedAssetStore.list(userId);
+  return assets.reduce((total, asset) => total + (
+    asset.ownerUserId === userId && asset.status === 'confirmed' && String(asset.contentType || '').toLowerCase().startsWith('video/')
+      ? Math.max(0, Number(asset.sizeBytes) || 0) : 0
+  ), 0);
+}
+
+function getUserStorageUsage(user) {
+  return getUserUsedStorageBytes(user.id);
+}
+
+async function enforceVideoStorageQuota(req, res, fileSizeBytes) {
+  const limitBytes = await getVideoStorageLimitForUser(req.streamUser);
+  const usedBytes = await getUserStorageUsage(req.streamUser);
+  if (usedBytes + fileSizeBytes > limitBytes) {
+    res.status(413).json({ success: false, error: `This upload exceeds your ${getPlanStorageLimitGb(getProfileTier(req.streamUser))} GB plan storage limit.` });
+    return false;
+  }
+  return true;
+}
+
+async function refreshProfileStorageLimits(profile) {
+  if (DATA_STORE !== 'supabase' || !profile?.id) return;
+  const tier = getProfileTier(profile);
+  const limit = getPlanStorageLimitGb(tier);
+  if (Number(profile.storage_limit_gb) === limit && Number(profile.max_storage_gb) === limit) return;
+  const { error } = await supabase.from('profiles')
+    .update({ storage_limit_gb: limit, max_storage_gb: limit })
+    .eq('id', profile.id);
+  if (error && !/max_storage_gb/i.test(String(error.message || ''))) throw error;
+}
+
+async function getVideoStorageLimitForUser(user) {
+  await refreshProfileStorageLimits(user);
+  return getUserStorageLimitBytes(user);
 }
 
 function paidPlanProfileFields(tier, expiresAt, now = new Date()) {
@@ -933,6 +970,10 @@ app.post('/api/storage/presigned-upload', requireStreamAuthentication, async (re
     if (fileSizeMb != null && (!Number.isFinite(Number(fileSizeMb)) || Number(fileSizeMb) <= 0 || Number(fileSizeMb) > 5000)) {
       return res.status(400).json({ success: false, error: 'fileSizeMb must be greater than 0 and no more than 5000 MB for a single PUT.' });
     }
+    if (uploadContentType.toLowerCase().startsWith('video/')) {
+      if (fileSizeMb == null) return res.status(400).json({ success: false, error: 'fileSizeMb is required for video uploads.' });
+      if (!await enforceVideoStorageQuota(req, res, Math.ceil(Number(fileSizeMb) * 1024 * 1024))) return;
+    }
     const requestOrigin = req.get('origin');
     let normalizedRequestOrigin;
     try {
@@ -1034,6 +1075,7 @@ app.post('/api/storage/multipart/initiate', requireStreamAuthentication, async (
         error: `This video exceeds the ${Math.floor(MAX_PREPROCESS_SOURCE_BYTES / (1024 * 1024))} MiB upload preparation limit.`,
       });
     }
+    if (!await enforceVideoStorageQuota(req, res, size)) return;
     if (!Number.isSafeInteger(partSize) || partSize < minPartSize || partSize > maxPartSize) {
       return res.status(400).json({ success: false, error: 'partSizeBytes must be between 5 MiB and 5 GiB.' });
     }
@@ -1426,7 +1468,13 @@ app.delete('/api/uploads', requireStreamAuthentication, async (req, res, next) =
       const client = await getR2Client();
       const { DeleteObjectCommand } = await import('@aws-sdk/client-s3');
       const objectKeys = [...new Set([deletingAsset.key, deletingAsset.normalized_object_key].filter(Boolean))];
-      await Promise.all(objectKeys.map((objectKey) => client.send(new DeleteObjectCommand({ Bucket: bucket, Key: objectKey }))));
+      await Promise.all(objectKeys.map(async (objectKey) => {
+        try {
+          await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: objectKey }));
+        } catch (error) {
+          if (error?.name !== 'NotFound' && error?.name !== 'NoSuchKey' && error?.$metadata?.httpStatusCode !== 404) throw error;
+        }
+      }));
     } catch (error) {
       await restoreVideoUploadDeleting(DATA_DIR, asset.key, user.id).catch(() => {});
       throw error;

@@ -21,6 +21,7 @@ export interface PlanCatalogEntry {
   hour_limit: number | null;
   max_stream_seconds?: number | null;
   storage_limit_gb?: number;
+  max_storage_gb?: number;
   has_watermark: boolean;
   is_brand_free: boolean;
   badge_text: string;
@@ -38,6 +39,12 @@ export const DEFAULT_PLAN_CATALOG: PlanCatalogEntry[] = [
   { tier: 'pro', display_name: 'Pro Plan', price_bdt: 3500, duration_days: 30, channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: '3 stream slots · 30 GB storage · continuous streaming', is_popular: true, features: ['3 Stream Slots live broadcast', '3 Videos live loops', '720p HD or 1080p Full HD quality', 'Secure 30 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 4, is_active: true },
   { tier: 'business', display_name: 'Business Plan', price_bdt: 8000, duration_days: 30, channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: '5 stream slots · 50 GB storage · continuous streaming', is_popular: false, features: ['5 Stream Slots live broadcast', '5 Videos live loops', '1080p Full HD quality', 'Secure 50 GB video storage'], display_order: 5, is_active: true },
 ];
+
+const PLAN_STORAGE_LIMITS_GB: Record<SubscriptionTier, number> = { free: 2, weekly: 5, basic: 10, pro: 30, business: 50 };
+
+export function getPlanStorageLimitGb(tier: SubscriptionTier | null | undefined): number {
+  return PLAN_STORAGE_LIMITS_GB[tier || 'free'] ?? PLAN_STORAGE_LIMITS_GB.free;
+}
 
 export function applyPlanCatalog(plans: PlanCatalogEntry[]): void {
   for (const plan of plans) {
@@ -190,6 +197,8 @@ export interface UserProfile {
   plan_tier?: SubscriptionTier;
   subscription_tier: SubscriptionTier;
   subscription_status: SubscriptionStatus;
+  storage_limit_gb?: number;
+  max_storage_gb?: number;
   /** Free-plan usage events recorded within the rolling 72-hour window. */
   free_stream_usage_events?: Array<{ seconds_used: number; recorded_at: string | number }>;
   free_rolling_seconds_used?: number;

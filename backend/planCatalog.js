@@ -63,6 +63,11 @@ export const DEFAULT_PLAN_CATALOG = [
 
 const DEFAULTS_BY_TIER = Object.fromEntries(DEFAULT_PLAN_CATALOG.map((plan) => [plan.tier, withDiscountedPrice(plan)]));
 const CONFIG_FIELDS = ['channel_limit', 'video_limit', 'duration_days', 'hour_limit', 'max_stream_seconds', 'max_height', 'max_bitrate_kbps', 'storage_limit_gb', 'has_watermark', 'is_brand_free', 'price_bdt'];
+const STORAGE_LIMITS_GB = { free: 2, weekly: 5, basic: 10, pro: 30, business: 50 };
+
+export function getPlanStorageLimitGb(tier) {
+  return STORAGE_LIMITS_GB[tier === 'starter' ? 'basic' : tier] ?? STORAGE_LIMITS_GB.free;
+}
 let planCatalog = Object.values(DEFAULTS_BY_TIER);
 let catalogReady = false;
 let refreshTimer;
@@ -111,7 +116,10 @@ export function isPlanCatalogReady() {
 
 export function getTierConfig(tier) {
   const plan = getPlanSync(tier);
-  return Object.fromEntries(CONFIG_FIELDS.map((field) => [field, plan[field]]));
+  return {
+    ...Object.fromEntries(CONFIG_FIELDS.map((field) => [field, field === 'storage_limit_gb' ? getPlanStorageLimitGb(plan.tier) : plan[field]])),
+    max_storage_gb: getPlanStorageLimitGb(plan.tier),
+  };
 }
 
 /** The 33%-off amount used for every paid-plan checkout. */
