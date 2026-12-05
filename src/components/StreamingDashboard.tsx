@@ -72,7 +72,7 @@ const LiveElapsedTimer: React.FC<{ startedAt: string | null }> = ({ startedAt })
 
 const hasValidPaidPlan = (profile: UserProfile | null | undefined): boolean => {
   const paidTiers = ['weekly', 'basic', 'pro', 'business'];
-  const status = String(profile?.subscription_status || profile?.status || '').trim().toLowerCase();
+  const status = String(profile?.subscription_status || '').trim().toLowerCase();
   if (['cancelled', 'inactive'].includes(status)) return false;
   const retainedTier = typeof profile?.paid_plan_tier === 'string'
     && paidTiers.includes(profile.paid_plan_tier.trim().toLowerCase())
@@ -87,7 +87,7 @@ const hasValidPaidPlan = (profile: UserProfile | null | undefined): boolean => {
   const tier = [profile?.subscription_tier, profile?.plan_tier]
     .find((value) => typeof value === 'string' && paidTiers.includes(value.trim().toLowerCase()));
   if (!tier || !['active', 'paid', 'expired'].includes(status)) return false;
-  const expiryValues = [profile?.paid_plan_expires_at, profile?.expires_at, profile?.current_period_end]
+  const expiryValues = [profile?.paid_plan_expires_at, profile?.expires_at]
     .filter((value) => value !== undefined && value !== null && value !== '');
   if (!expiryValues.length) return false;
   const parsedExpiries = expiryValues.map(parseSubscriptionDate).filter((value): value is number => value !== null);

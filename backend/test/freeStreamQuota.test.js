@@ -33,7 +33,7 @@ test('rolling usage sums only events within the previous 72 hours and expires th
 test('active paid entitlements bypass even an exhausted rolling usage ledger', async () => {
   const paidFields = [
     { paid_plan_tier: 'pro', paid_plan_expires_at: String(Math.floor((Date.now() + 60_000) / 1000)) },
-    { subscription_tier: 'basic', status: 'paid', current_period_end: new Date(Date.now() + 60_000).toISOString() },
+    { subscription_tier: 'basic', subscription_status: 'paid', expires_at: new Date(Date.now() + 60_000).toISOString() },
     { plan_tier: 'weekly', subscription_status: 'active', expires_at: new Date(Date.now() + 60_000).toISOString() },
   ];
   for (const entitlement of paidFields) {

@@ -23,14 +23,14 @@ function parseDate(value) {
 }
 
 export function getSubscriptionPeriodEnd(profile) {
-  const values = [profile?.current_period_end, profile?.paid_plan_expires_at, profile?.expires_at];
+  const values = [profile?.paid_plan_expires_at, profile?.expires_at];
   const expiries = values.map(parseDate).filter((time) => time !== null);
   return expiries[0] ?? null;
 }
 
 export function isSubscriptionExpired(profile, now = Date.now()) {
   const periodEnd = getSubscriptionPeriodEnd(profile);
-  if ([profile?.subscription_status, profile?.status].some((status) => String(status || '').trim().toLowerCase() === 'expired')) {
+  if (String(profile?.subscription_status || '').trim().toLowerCase() === 'expired') {
     return periodEnd === null || periodEnd <= now;
   }
   return periodEnd !== null && periodEnd <= now;
@@ -59,7 +59,7 @@ export function getActivePaidPlanLock(profile, now = Date.now()) {
   // remain protected as soon as they are read or changed.
   const currentTier = normalizeTier(profile?.subscription_tier)
     || normalizeTier(profile?.plan_tier);
-  const statuses = [profile?.subscription_status, profile?.status].map((value) => String(value || '').trim().toLowerCase());
+  const statuses = [String(profile?.subscription_status || '').trim().toLowerCase()];
   const currentExpiry = getSubscriptionPeriodEnd(profile);
   if (currentTier && statuses.some((status) => ['active', 'paid', 'expired'].includes(status)) && currentExpiry) {
     return currentExpiry > now ? { tier: currentTier, expiresAt: currentExpiry } : null;

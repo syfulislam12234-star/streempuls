@@ -1,12 +1,13 @@
 export const DEFAULT_FREE_MAX_STREAM_SECONDS = 3600;
 
 export function getEffectiveQuotaTier(profile, nowMs = Date.now()) {
+  if (profile?.role === 'admin' || profile?.role === 'super_admin') return 'admin';
   const rawTier = [profile?.paid_plan_tier, profile?.subscription_tier, profile?.plan_tier]
     .find((candidate) => typeof candidate === 'string' && candidate.trim());
   const tier = String(rawTier || 'free').trim().toLowerCase();
   if (tier === 'starter' || !['weekly', 'basic', 'pro', 'business'].includes(tier)) return 'free';
-  const statusValues = [profile?.subscription_status, profile?.status].map((value) => String(value || '').trim().toLowerCase());
-  const expiries = [profile?.paid_plan_expires_at, profile?.expires_at, profile?.current_period_end]
+  const statusValues = [String(profile?.subscription_status || '').trim().toLowerCase()];
+  const expiries = [profile?.paid_plan_expires_at, profile?.expires_at]
     .map((value) => {
       if (typeof value === 'number' || (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim()))) {
         const epoch = Number(value);
@@ -22,7 +23,6 @@ export function getEffectiveQuotaTier(profile, nowMs = Date.now()) {
   if (statusValues.some((status) => status && !['active', 'paid', 'expired'].includes(status))) return 'free';
   if (expiries.length && !futureExpiry) return 'free';
   return tier;
-  return Number.isFinite(expiresAt) && expiresAt <= nowMs ? 'free' : tier;
 }
 
 export function evaluateFreePlanQuota(profile, maxSeconds = DEFAULT_FREE_MAX_STREAM_SECONDS, nowMs = Date.now()) {

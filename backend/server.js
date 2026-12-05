@@ -754,8 +754,14 @@ app.post('/api/subscription/renew', requireStreamAuthentication, async (req, res
       return res.status(400).json({ success: false, error: 'A paid subscription plan is required to renew.' });
     }
 
-    const currentExpiryValue = profile.current_period_end ?? profile.expires_at ?? profile.paid_plan_expires_at;
-    const currentExpiry = currentExpiryValue ? Date.parse(currentExpiryValue) : NaN;
+    const currentExpiryValue = profile.paid_plan_expires_at ?? profile.expires_at;
+    const numericExpiry = typeof currentExpiryValue === 'number' || /^\d+(?:\.\d+)?$/.test(String(currentExpiryValue || ''))
+      ? Number(currentExpiryValue)
+      : NaN;
+    const parsedExpiry = currentExpiryValue ? Date.parse(currentExpiryValue) : NaN;
+    const currentExpiry = Number.isFinite(numericExpiry)
+      ? (numericExpiry < 1_000_000_000_000 ? numericExpiry * 1000 : numericExpiry)
+      : parsedExpiry;
     return res.status(409).json({
       success: false,
       error: 'Renewals require payment and administrator approval. Please submit a payment request through the existing manual payment workflow; your plan will be extended after approval.',

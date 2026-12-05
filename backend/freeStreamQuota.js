@@ -21,22 +21,21 @@ export function parsePlanExpiry(value) {
 
 /** A retained paid entitlement is valid through its explicit future expiry. */
 export function getActivePaidEntitlement(profile, nowMs = Date.now()) {
-  const statuses = [profile?.subscription_status, profile?.status]
-    .map((value) => String(value || '').trim().toLowerCase());
+  const statuses = [String(profile?.subscription_status || '').trim().toLowerCase()];
   const retainedTier = String(profile?.paid_plan_tier || '').trim().toLowerCase();
   const retainedExpiry = parsePlanExpiry(profile?.paid_plan_expires_at);
   if (PAID_TIERS.has(retainedTier) && retainedExpiry !== null && retainedExpiry > nowMs) {
     return { tier: retainedTier, expiresAt: retainedExpiry };
   }
   if (statuses.includes('expired') || statuses.some((status) => status && !['active', 'paid'].includes(status))) return null;
-  const allExpiries = [profile?.paid_plan_expires_at, profile?.expires_at, profile?.current_period_end]
+  const allExpiries = [profile?.paid_plan_expires_at, profile?.expires_at]
     .map(parsePlanExpiry).filter((expiry) => expiry !== null);
   const futureExpiry = allExpiries.filter((expiry) => expiry > nowMs).sort((a, b) => b - a)[0];
   if (futureExpiry !== undefined && PAID_TIERS.has(retainedTier)) return { tier: retainedTier, expiresAt: futureExpiry };
   const currentTier = [profile?.subscription_tier, profile?.plan_tier]
     .map((tier) => String(tier || '').trim().toLowerCase()).find((tier) => PAID_TIERS.has(tier));
   if (!currentTier || !statuses.some((status) => ['active', 'paid'].includes(status))) return null;
-  const expiryFields = [profile?.paid_plan_expires_at, profile?.expires_at, profile?.current_period_end]
+  const expiryFields = [profile?.paid_plan_expires_at, profile?.expires_at]
     .filter((value) => value !== undefined && value !== null && value !== '');
   const expiries = expiryFields.map(parsePlanExpiry).filter((expiry) => expiry !== null);
   if (expiries.some((expiry) => expiry > nowMs)) {
@@ -90,7 +89,7 @@ export async function loadFreeQuotaUsageEvents(database, userId, nowMs = Date.no
 
 export async function loadFreeQuotaProfile(database, userId) {
   const { data, error } = await database.from('profiles')
-    .select('role, plan_tier, subscription_tier, expires_at, current_period_end, subscription_status, status, paid_plan_tier, paid_plan_expires_at')
+    .select('role, plan_tier, subscription_tier, expires_at, subscription_status, paid_plan_tier, paid_plan_expires_at')
     .eq('id', userId).maybeSingle();
   if (error) throw error;
   if (!data) throw new Error('Could not verify stream owner profile before starting FFmpeg.');
@@ -99,7 +98,7 @@ export async function loadFreeQuotaProfile(database, userId) {
 
 export async function loadQuotaProfile(database, userId) {
   const { data, error } = await database.from('profiles')
-    .select('role, paid_plan_tier, paid_plan_expires_at, subscription_tier, plan_tier, subscription_status, status, expires_at, current_period_end')
+    .select('role, paid_plan_tier, paid_plan_expires_at, subscription_tier, plan_tier, subscription_status, expires_at')
     .eq('id', userId).maybeSingle();
   if (error) throw error;
   return data;
@@ -108,7 +107,7 @@ export async function loadQuotaProfile(database, userId) {
 /** Requires the companion atomic RPC migration to be applied in Supabase. */
 export async function recordFreeQuotaUsageWithLimit(database, { userId, streamId, seconds, nowMs = Date.now() }) {
   const { data: profile, error: profileError } = await database.from('profiles')
-    .select('role, paid_plan_tier, paid_plan_expires_at, subscription_tier, plan_tier, subscription_status, status, expires_at, current_period_end')
+    .select('role, paid_plan_tier, paid_plan_expires_at, subscription_tier, plan_tier, subscription_status, expires_at')
     .eq('id', userId).maybeSingle();
   if (profileError) throw profileError;
   if (!profile) throw new Error('Could not verify Free quota entitlement.');

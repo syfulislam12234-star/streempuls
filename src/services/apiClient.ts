@@ -86,7 +86,7 @@ function normalizeSubscriptionTier(value: unknown): SubscriptionTier | null {
 }
 
 function getProfileSubscriptionStatus(user: Partial<UserProfile> | null | undefined): string {
-  const statusValues = [(user as any)?.subscription_status, (user as any)?.status, (user as any)?.STATUS]
+  const statusValues = [(user as any)?.subscription_status]
     .filter((value) => typeof value === 'string');
   return statusValues.filter((value) => ['active', 'paid'].includes(value.trim().toLowerCase()))
     .map((value) => value.trim().toLowerCase())[0] || (statusValues.some((value) => value.trim().toLowerCase() === 'expired') ? 'expired' : '');
@@ -114,12 +114,10 @@ export function parseSubscriptionDate(value: unknown): number | null {
 }
 
 /**
- * Resolves the current billing-period end from newest to oldest field names.
- * `current_period_end` is preferred when supplied by a payment provider;
- * existing StreamPulse profiles continue to use `expires_at`.
+ * Resolves the billing-period end using columns present on public.profiles.
  */
 export function getSubscriptionPeriodEnd(user: Partial<UserProfile> | null | undefined): number | null {
-  const values = [(user as any)?.paid_plan_expires_at, user?.expires_at, (user as any)?.current_period_end]
+  const values = [(user as any)?.paid_plan_expires_at, user?.expires_at]
     .filter((value) => value !== undefined && value !== null && value !== '');
   const expiries = values.map(parseSubscriptionDate).filter((value): value is number => value !== null);
   return expiries.length ? Math.max(...expiries) : null;
@@ -197,8 +195,6 @@ export interface UserProfile {
   free_rolling_seconds_used?: number;
   /** Legacy lifetime counter; retained for compatibility only, not quota enforcement. */
   free_seconds_used?: number;
-  /** Legacy deployments may expose this as `status` rather than `subscription_status`. */
-  status?: SubscriptionStatus;
   channel_limit: number;
   video_limit: number;
   duration_days: number;
@@ -206,8 +202,6 @@ export interface UserProfile {
   has_watermark: boolean;
   is_brand_free: boolean;
   price_bdt: number;
-  /** Provider-compatible end field; `expires_at` remains canonical for existing profiles. */
-  current_period_end?: string | number;
   expires_at?: string;
   paid_plan_tier?: Exclude<SubscriptionTier, 'free' | 'starter'>;
   paid_plan_expires_at?: string;

@@ -24,16 +24,15 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'Free streaming profile not found'; END IF;
 
   v_paid_tier := lower(COALESCE(v_profile.paid_plan_tier, ''));
-  v_status := lower(COALESCE(v_profile.subscription_status, v_profile.status, ''));
+  v_status := lower(COALESCE(v_profile.subscription_status, ''));
   v_tier := lower(COALESCE(v_profile.subscription_tier, v_profile.plan_tier, 'free'));
   IF v_paid_tier IN ('weekly','basic','pro','business')
-     AND (v_profile.paid_plan_expires_at > now() OR v_profile.expires_at > now() OR v_profile.current_period_end > now()) THEN
+     AND v_profile.paid_plan_expires_at > now() THEN
     RETURN jsonb_build_object('paid', TRUE, 'tracked', FALSE, 'exhausted', FALSE);
   END IF;
-  v_expiry := COALESCE(v_profile.current_period_end, v_profile.expires_at, v_profile.paid_plan_expires_at);
-  IF v_tier IN ('weekly','basic','pro','business') AND v_status IN ('active','paid','expired')
-     AND (v_profile.paid_plan_expires_at > now() OR v_profile.expires_at > now() OR v_profile.current_period_end > now()
-          OR (v_profile.paid_plan_expires_at IS NULL AND v_profile.expires_at IS NULL AND v_profile.current_period_end IS NULL)) THEN
+  v_expiry := COALESCE(v_profile.paid_plan_expires_at, v_profile.expires_at);
+  IF v_tier IN ('weekly','basic','pro','business') AND v_status IN ('active','paid')
+     AND (v_expiry > now() OR v_expiry IS NULL) THEN
     RETURN jsonb_build_object('paid', TRUE, 'tracked', FALSE, 'exhausted', FALSE);
   END IF;
 
