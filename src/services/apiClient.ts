@@ -793,11 +793,22 @@ async function getSupabaseUserProfile(user: any): Promise<UserProfile> {
       .select('seconds_used, recorded_at')
       .eq('user_id', user.id)
       .gte('recorded_at', new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString());
+    let queriedRollingSeconds: number | null = null;
     if (!usageError && usageEvents) {
       profileWithFallback.free_stream_usage_events = usageEvents;
-    } else {
+      const cutoff = Date.now() - 72 * 60 * 60 * 1000;
+      queriedRollingSeconds = Math.min(3600, usageEvents.reduce(
+        (sum: number, event: { seconds_used: number; recorded_at?: string | number }) => {
+          const recordedAt = typeof event.recorded_at === 'number' ? event.recorded_at : Date.parse(String(event.recorded_at || ''));
+          return Number.isFinite(recordedAt) && recordedAt >= cutoff && recordedAt <= Date.now()
+            ? sum + Math.max(0, Math.floor(Number(event.seconds_used) || 0)) : sum;
+        }, 0,
+      ));
+      profileWithFallback.free_rolling_seconds_used = queriedRollingSeconds;
+    }
+    if (usageError || !usageEvents || queriedRollingSeconds === 0) {
       // Usage rows may be readable only by the backend service role. Ask the
-      // authenticated API for the same user's authoritative rolling total.
+      // authenticated API when the direct read fails or reports no usage.
       try {
         const headers = getAuthHeaders();
         const accessToken = await getCurrentSupabaseAccessToken();
@@ -813,16 +824,6 @@ async function getSupabaseUserProfile(user: any): Promise<UserProfile> {
       } catch {
         // Retain the profile's existing quota snapshot if authoritative refresh fails.
       }
-    }
-    if (!usageError && usageEvents) {
-      const cutoff = Date.now() - 72 * 60 * 60 * 1000;
-      profileWithFallback.free_rolling_seconds_used = Math.min(3600, usageEvents.reduce(
-        (sum: number, event: { seconds_used: number; recorded_at?: string | number }) => {
-          const recordedAt = typeof event.recorded_at === 'number' ? event.recorded_at : Date.parse(String(event.recorded_at || ''));
-          return Number.isFinite(recordedAt) && recordedAt >= cutoff && recordedAt <= Date.now()
-            ? sum + Math.max(0, Math.floor(Number(event.seconds_used) || 0)) : sum;
-        }, 0,
-      ));
     }
   }
   return normalizeUserProfile(profileWithFallback);
