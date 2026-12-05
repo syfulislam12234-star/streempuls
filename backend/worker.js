@@ -98,6 +98,10 @@ function redactUrlQuery(value) {
   }
 }
 
+function logFfmpegLifecycle(event, details = {}) {
+  console.log(`[FFmpeg Lifecycle] ${JSON.stringify({ timestamp: new Date().toISOString(), event, ...details })}`);
+}
+
 /**
  * Gracefully terminates the exact FFmpeg child process associated with streamId.
  * Sets isIntentionalStop = true to prevent auto-recovery loop from restarting.
@@ -117,6 +121,7 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
     return false;
   }
 
+  logFfmpegLifecycle('stop_requested', { streamId, reason, workerNodeId: WORKER_NODE_ID });
   console.log('[Process Tracker] Terminating stream ' + streamId + ' (Reason: ' + reason + ')');
   // Stop is authoritative: mark intentional and cancel any scheduled reconnect
   // before awaiting process termination, so crash handling cannot restart it.
@@ -134,10 +139,12 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
       settled = true;
       clearTimeout(forceKillTimer);
       if (stopped) activeStreams.delete(streamId);
+      logFfmpegLifecycle('stop_wait_finished', { streamId, pid: pid ?? null, reason, exitConfirmed: stopped, exitCode: child?.exitCode ?? null, signalCode: child?.signalCode ?? null });
       resolve(stopped);
     };
     const forceKillTimer = setTimeout(() => {
       try {
+        logFfmpegLifecycle('sigkill_sending', { streamId, pid: pid ?? null, reason });
         console.warn('[Process Tracker] Stream ' + streamId + ' PID ' + pid + ' did not exit in 5s. Sending SIGKILL.');
         child?.kill('SIGKILL');
         setTimeout(() => finish(child?.exitCode != null || child?.signalCode != null), 5000).unref?.();
@@ -147,12 +154,14 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
       }
     }, 5000);
 
-    child?.once('exit', () => {
+    child?.once('exit', (code, signal) => {
+      logFfmpegLifecycle('child_exit', { streamId, pid: pid ?? null, reason, code: code ?? null, signal: signal ?? null });
       console.log('[Process Tracker] Stream ' + streamId + ' stopped. Remaining active: ' + activeStreams.size + '/' + MAX_CONCURRENT_STREAMS);
       finish(true);
     });
 
     try {
+      logFfmpegLifecycle('sigterm_sending', { streamId, pid: pid ?? null, reason });
       child?.kill('SIGTERM');
     } catch (err) {
       clearTimeout(forceKillTimer);
@@ -609,8 +618,10 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           reconnectTimeout = null;
         }
 
+        logFfmpegLifecycle('controller_stop_started', { streamId, pid: currentChild?.pid ?? null, reason, workerNodeId: WORKER_NODE_ID });
         const childStopped = await terminateAndReleaseCachedSource(currentChild);
         if (!childStopped) {
+          logFfmpegLifecycle('sigkill_sending', { streamId, pid: currentChild?.pid ?? null, reason, workerNodeId: WORKER_NODE_ID });
           console.error('[Process Tracker] Could not confirm FFmpeg exit for stream ' + streamId + '; forcing termination before finalizing stop.');
           try { currentChild?.kill('SIGKILL'); } catch (error) {
             console.error('[Process Tracker] SIGKILL failed for stream ' + streamId + ':', error?.message || error);
@@ -622,7 +633,10 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             child.once('close', resolve);
           });
         }
-        if (currentChild && currentChild.exitCode == null && currentChild.signalCode == null) return false;
+        if (currentChild && currentChild.exitCode == null && currentChild.signalCode == null) {
+          logFfmpegLifecycle('stop_unconfirmed', { streamId, pid: currentChild.pid ?? null, reason, workerNodeId: WORKER_NODE_ID });
+          return false;
+        }
         if (reason !== 'Free 3-day streaming quota exhausted') {
           try { await freeQuotaFlushPromise; }
           catch (error) {
@@ -1156,6 +1170,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (stallRecoveryStarted || isTerminated || streamController.isIntentionalStop) return;
         if (Date.now() - lastOutputAdvanceAt < progressWatchdogThresholdMs) return;
         stallRecoveryStarted = true;
+        logFfmpegLifecycle('output_watchdog_restart', { streamId, pid: currentChild?.pid ?? null, workerNodeId: WORKER_NODE_ID });
         console.warn('[FFmpeg Watchdog] No advancing output progress for stream ' + streamId + '; restarting FFmpeg.');
         void terminateFfmpegChild(currentChild, 5000);
       }, 5000);
@@ -1332,6 +1347,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           }
         }
 
+        logFfmpegLifecycle('child_close', { streamId, pid: currentChild?.pid ?? null, code: code ?? null, signal: signal ?? null, workerNodeId: WORKER_NODE_ID });
         console.log(`[FFmpeg Close] Stream ${streamId} exited (code=${code ?? 'N/A'}, signal=${signal ?? 'NONE'})`);
 
         if (streamController.isIntentionalStop || isTerminated) {
