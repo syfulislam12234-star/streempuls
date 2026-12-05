@@ -2607,7 +2607,6 @@ app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req,
     const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
 
-    const now = new Date().toISOString();
     const streamId = req.params.id;
     if (SUPABASE_ADMIN_CONFIGURED) {
       const { data: persisted, error: lookupError } = await supabase.from('streams')
@@ -2619,16 +2618,10 @@ app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req,
       if (!persisted) return res.status(404).json({ success: false, error: 'Stream not found' });
       streams[index].worker_node_id = persisted.worker_node_id;
     }
-    try {
-      const { redisClient } = await import('./queue.js');
-      await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId }));
-    } catch (error) {
-      console.error(`[Force Stop] Could not signal worker for ${streamId}:`, error?.message || error);
-    }
+    const now = new Date().toISOString();
     if (SUPABASE_ADMIN_CONFIGURED) {
       let update = supabase.from('streams').update({
-        status: 'stopped', ffmpeg_pid: null, worker_node_id: null,
-        last_heartbeat: null, updated_at: now, last_stopped_at: now,
+        status: 'stopping', updated_at: now,
       }).eq('id', streamId).eq('user_id', req.streamUser.id);
       update = streams[index].worker_node_id
         ? update.eq('worker_node_id', streams[index].worker_node_id)
@@ -2638,11 +2631,20 @@ app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req,
       if (error) throw error;
     }
     streams[index] = {
-      ...streams[index], status: 'stopped', ffmpeg_pid: null,
-      updated_at: now, last_stopped_at: now,
+      ...streams[index], status: 'stopping', updated_at: now,
     };
     writeStreams(streams);
-    return res.status(200).json({ success: true, status: 'stopped' });
+    try {
+      const { redisClient } = await import('./queue.js');
+      await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId }));
+    } catch (error) {
+      console.error(`[Force Stop] Could not signal worker for ${streamId}:`, error?.message || error);
+    }
+    return res.status(202).json({
+      success: true,
+      status: 'stopping',
+      message: 'Force-stop requested. The stream remains stopping until a worker confirms FFmpeg exit.',
+    });
   } catch (error) {
     console.error(`[Force Stop] Failed for ${req.params.id}:`, error?.message || error);
     return next(error);

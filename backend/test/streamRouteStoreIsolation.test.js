@@ -78,3 +78,17 @@ test('server stream JSON accessors fail closed in Supabase mode', () => {
     assert.match(body, /throw new Error\('streams\.json is unavailable/);
   }
 });
+
+test('force-stop requests worker confirmation without clearing process ownership', () => {
+  const source = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+  const start = source.indexOf("app.post('/api/streams/:id/force-stop'");
+  const end = source.indexOf("app.get('/api/streams/:id/logs'", start);
+  assert.notEqual(start, -1);
+  assert.notEqual(end, -1);
+  const handler = source.slice(start, end);
+  assert.match(handler, /status: 'stopping'/);
+  assert.match(handler, /publish\('stream-control-bus'/);
+  assert.match(handler, /status: 'stopping'/);
+  assert.doesNotMatch(handler, /status: 'stopped'|ffmpeg_pid:\s*null|worker_node_id:\s*null/);
+  assert.match(handler, /status: 'stopping',[\s\S]*?202/);
+});

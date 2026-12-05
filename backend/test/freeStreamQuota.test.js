@@ -286,3 +286,16 @@ test('does not infer exhaustion from incomplete recorder results', async () => {
   assert.deepEqual(stops, []);
   assert.equal(quota.stopped, false);
 });
+
+test('fails closed and stops when a free usage write is not tracked', async () => {
+  const stops = [];
+  const quota = createFreeStreamQuota({
+    consumeSeconds: async () => ({ tracked: false, exhausted: false }),
+    stop: async (reason) => stops.push(reason),
+  });
+
+  await quota.addSeconds(1);
+
+  assert.deepEqual(stops, ['Free quota accounting unavailable']);
+  assert.equal(quota.stopped, true);
+});

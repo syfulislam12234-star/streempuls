@@ -152,7 +152,9 @@ export function createFreeStreamQuota({ consumeSeconds, stop }) {
         const quotaExhausted = result?.exhausted === true || remainingReachedLimit || usedReachedLimit;
         if (result?.tracked === false && !quotaExhausted) {
           stopped = true;
+          exhausted = true;
           pendingSeconds = 0;
+          await stop('Free quota accounting unavailable');
           break;
         }
         if (result?.tracked === false && result?.exhausted === true) {

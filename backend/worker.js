@@ -111,10 +111,10 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
     if (pendingStart) {
       pendingStart.abortController.abort();
       console.log('[Process Tracker] Cancelled pending start for stream ' + streamId + ' on worker node ' + WORKER_NODE_ID + '.');
-      return true;
+      return false;
     }
     console.log('[Process Tracker] Stream ' + streamId + ' not running on worker node ' + WORKER_NODE_ID + '.');
-    return true;
+    return false;
   }
 
   console.log('[Process Tracker] Terminating stream ' + streamId + ' (Reason: ' + reason + ')');
@@ -133,13 +133,14 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
       if (settled) return;
       settled = true;
       clearTimeout(forceKillTimer);
-      activeStreams.delete(streamId);
+      if (stopped) activeStreams.delete(streamId);
       resolve(stopped);
     };
     const forceKillTimer = setTimeout(() => {
       try {
         console.warn('[Process Tracker] Stream ' + streamId + ' PID ' + pid + ' did not exit in 5s. Sending SIGKILL.');
         child?.kill('SIGKILL');
+        setTimeout(() => finish(child?.exitCode != null || child?.signalCode != null), 5000).unref?.();
       } catch (err) {
         console.error('[Process Tracker] SIGKILL failed for stream ' + streamId + ':', err?.message || err);
         finish(false);
@@ -163,16 +164,20 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
 
 async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', cutoff = null) {
   const streamInstance = activeStreams.get(streamId);
+  if (!streamInstance) return false;
   const leaseToken = streamInstance?.leaseToken;
   if (streamInstance) {
     streamInstance.isIntentionalStop = true;
     if (typeof streamInstance.cancelRestart === 'function') streamInstance.cancelRestart();
   }
+  let stopped = false;
   try {
-    await stopStreamProcess(streamId, reason);
+    stopped = await stopStreamProcess(streamId, reason);
   } catch (error) {
     console.error(`[Stop Reconciliation] Process termination failed for ${streamId}:`, error?.message || error);
-  } finally {
+  }
+  if (!stopped) return false;
+  {
     try {
       if (reason.includes('STOP command')) {
         const now = new Date().toISOString();
@@ -534,7 +539,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (freeQuotaTimer) clearInterval(freeQuotaTimer);
         freeQuotaTimer = null;
         streamController.stopReason = reason;
-        await streamController.stop(reason);
+        void streamController.stop(reason);
       },
     }) : null;
     const setFreeQuotaLive = (isLive) => {
@@ -599,15 +604,6 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             freeQuotaFlushPromise = freeQuotaFlushPromise.then(() => freeQuota?.addSeconds(elapsed)).catch(() => {});
           }
         }
-        if (reason !== 'Free 3-day streaming quota exhausted') {
-          try {
-            await freeQuotaFlushPromise;
-          } catch (error) {
-            console.error('[Free Quota] Final usage write failed:', error?.message || error);
-            streamController.stopReason = 'Free quota accounting unavailable';
-            reason = 'Free quota accounting unavailable';
-          }
-        }
         if (reconnectTimeout) {
           clearTimeout(reconnectTimeout);
           reconnectTimeout = null;
@@ -622,9 +618,18 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           await new Promise((resolve) => {
             const child = currentChild;
             if (!child || child.exitCode != null || child.signalCode != null) return resolve();
-            const timer = setTimeout(resolve, 1000);
-            child.once('exit', () => { clearTimeout(timer); resolve(); });
+            child.once('exit', resolve);
+            child.once('close', resolve);
           });
+        }
+        if (currentChild && currentChild.exitCode == null && currentChild.signalCode == null) return false;
+        if (reason !== 'Free 3-day streaming quota exhausted') {
+          try { await freeQuotaFlushPromise; }
+          catch (error) {
+            console.error('[Free Quota] Final usage write failed:', error?.message || error);
+            streamController.stopReason = 'Free quota accounting unavailable';
+            reason = 'Free quota accounting unavailable';
+          }
         }
         if (startupReconciliation && (activeStreams.get(streamId) !== streamController
           || (currentChild && currentChild.exitCode == null && currentChild.signalCode == null))) return false;
@@ -1320,7 +1325,6 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           try {
             await freeQuotaFlushPromise;
             await freeQuota.drain();
-            await freeQuotaEnforcer?.clear();
           } catch (error) {
             console.error('[Free Quota] Usage flush at FFmpeg close failed:', error?.message || error);
             streamController.stopReason = 'Free quota accounting unavailable';
