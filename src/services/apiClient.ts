@@ -787,20 +787,43 @@ async function getSupabaseUserProfile(user: any): Promise<UserProfile> {
     }
     : fallbackProfile;
   if (profile) {
-    const { data: usageEvents } = await getSupabaseSessionClient()
+    const sessionClient = getSupabaseSessionClient();
+    const { data: usageEvents, error: usageError } = await sessionClient
       .from('free_stream_usage_events')
       .select('seconds_used, recorded_at')
       .eq('user_id', user.id)
       .gte('recorded_at', new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString());
-    profileWithFallback.free_stream_usage_events = usageEvents || [];
-    const cutoff = Date.now() - 72 * 60 * 60 * 1000;
-    profileWithFallback.free_rolling_seconds_used = Math.min(3600, (usageEvents || []).reduce(
-      (sum: number, event: { seconds_used: number; recorded_at?: string | number }) => {
-        const recordedAt = typeof event.recorded_at === 'number' ? event.recorded_at : Date.parse(String(event.recorded_at || ''));
-        return Number.isFinite(recordedAt) && recordedAt >= cutoff && recordedAt <= Date.now()
-          ? sum + Math.max(0, Math.floor(Number(event.seconds_used) || 0)) : sum;
-      }, 0,
-    ));
+    if (!usageError && usageEvents) {
+      profileWithFallback.free_stream_usage_events = usageEvents;
+    } else {
+      // Usage rows may be readable only by the backend service role. Ask the
+      // authenticated API for the same user's authoritative rolling total.
+      try {
+        const headers = getAuthHeaders();
+        const accessToken = await getCurrentSupabaseAccessToken();
+        if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+        const response = await fetch('/api/auth/me', { headers });
+        if (response.ok) {
+          const payload = await response.json();
+          if (payload?.success && payload.user?.id === user.id
+            && Number.isFinite(Number(payload.user.free_rolling_seconds_used))) {
+            profileWithFallback.free_rolling_seconds_used = Number(payload.user.free_rolling_seconds_used);
+          }
+        }
+      } catch {
+        // Retain the profile's existing quota snapshot if authoritative refresh fails.
+      }
+    }
+    if (!usageError && usageEvents) {
+      const cutoff = Date.now() - 72 * 60 * 60 * 1000;
+      profileWithFallback.free_rolling_seconds_used = Math.min(3600, usageEvents.reduce(
+        (sum: number, event: { seconds_used: number; recorded_at?: string | number }) => {
+          const recordedAt = typeof event.recorded_at === 'number' ? event.recorded_at : Date.parse(String(event.recorded_at || ''));
+          return Number.isFinite(recordedAt) && recordedAt >= cutoff && recordedAt <= Date.now()
+            ? sum + Math.max(0, Math.floor(Number(event.seconds_used) || 0)) : sum;
+        }, 0,
+      ));
+    }
   }
   return normalizeUserProfile(profileWithFallback);
 }
