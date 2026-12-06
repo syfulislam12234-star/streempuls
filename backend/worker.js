@@ -621,10 +621,10 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             if (!child || child.exitCode != null || child.signalCode != null) return resolve();
             const timer = setTimeout(resolve, 1000);
             child.once('exit', () => { clearTimeout(timer); resolve(); });
-<<<<<<< HEAD
-=======
-        if (currentChild && currentChild.exitCode == null && currentChild.signalCode == null) {
-          logFfmpegLifecycle('stop_unconfirmed', { streamId, pid: currentChild.pid ?? null, reason, workerNodeId: WORKER_NODE_ID });
+          });
+          if (currentChild && currentChild.exitCode == null && currentChild.signalCode == null) {
+            logFfmpegLifecycle('stop_unconfirmed', { streamId, pid: currentChild.pid ?? null, reason, workerNodeId: WORKER_NODE_ID });
+          }
         }
         if (reason === 'Free 3-day streaming quota exhausted') {
           await freeQuotaFlushPromise;
@@ -642,7 +642,6 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             reason = 'Free quota accounting unavailable';
           }
         }
->>>>>>> d24df9e (fix(quota): enforce free rolling limit stop guardrails)
         if (startupReconciliation && (activeStreams.get(streamId) !== streamController
           || (currentChild && currentChild.exitCode == null && currentChild.signalCode == null))) return false;
         if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
