@@ -102,6 +102,10 @@ function redactUrlQuery(value) {
   }
 }
 
+function logFfmpegLifecycle(event, details = {}) {
+  console.log(`[FFmpeg Lifecycle] ${JSON.stringify({ timestamp: new Date().toISOString(), event, ...details })}`);
+}
+
 /**
  * Gracefully terminates the exact FFmpeg child process associated with streamId.
  * Sets isIntentionalStop = true to prevent auto-recovery loop from restarting.
@@ -1432,7 +1436,6 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           try {
             await freeQuotaFlushPromise;
             await freeQuota.drain();
-            await freeQuotaEnforcer?.clear();
           } catch (error) {
             console.error('[Free Quota] Usage flush at FFmpeg close failed:', error?.message || error);
             streamController.stopReason = 'Free quota accounting unavailable';

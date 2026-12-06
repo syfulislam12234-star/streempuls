@@ -47,7 +47,7 @@ export const supabase = createClient(supabaseUrl || 'https://placeholder.supabas
     autoRefreshToken: false,
   },
   realtime: {
-    transport: typeof WebSocket !== 'undefined' ? WebSocket : undefined,
+    transport: typeof globalThis.WebSocket !== 'undefined' ? globalThis.WebSocket : undefined,
     timeout: 30000,
     heartbeatIntervalMs: 15000,
   },
