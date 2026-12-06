@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { discardFreeStreamStartJobs, reconcileFreeStreamRows, stopFreeStreamRow } from '../freeStreamRecovery.js';
-import { clearFreeStreamManualStop, freeStreamManualStopKey, isFreeStreamManuallyStopped, markFreeStreamManuallyStopped } from '../freeStreamStopIntent.js';
+import { clearFreeStreamManualStop, clearStreamManualStop, freeStreamManualStopKey, isFreeStreamManuallyStopped, isStreamManuallyStopped, markFreeStreamManuallyStopped, markStreamManuallyStopped } from '../freeStreamStopIntent.js';
 
 class Query {
   constructor(db, table, action, payload) { Object.assign(this, { db, table, action, payload, filters: [] }); }
@@ -137,4 +137,31 @@ test('unexpected Free stream failures remain eligible for quota-checked recovery
   assert.match(retryPath, /restart: async \(\) =>/);
   assert.match(retryPath, /if \(await isFreeStreamManuallyStopped\(redisClient, streamId\)\)/);
   assert.match(retryPath, /if \(!retryQuota\.free \|\| retryQuota\.exhausted\)/);
+});
+
+test('paid manual stop intent uses the shared key and explicit start clears it', async () => {
+  const values = new Map();
+  const redis = {
+    async get(key) { return values.get(key)?.value ?? null; },
+    async set(key, value, mode, seconds) { values.set(key, { value, mode, seconds }); },
+    async del(key) { values.delete(key); return 1; },
+  };
+  await markStreamManuallyStopped(redis, 'paid-1');
+  assert.deepEqual(values.get(freeStreamManualStopKey('paid-1')), { value: '1', mode: 'EX', seconds: 604800 });
+  assert.equal(await isStreamManuallyStopped(redis, 'paid-1'), true);
+  await clearStreamManualStop(redis, 'paid-1');
+  assert.equal(await isFreeStreamManuallyStopped(redis, 'paid-1'), false);
+  assert.equal(typeof clearFreeStreamManualStop, 'function');
+  assert.equal(typeof markFreeStreamManuallyStopped, 'function');
+});
+
+test('manual stop helper records intent and discards queued start jobs', async () => {
+  const source = await import('node:fs/promises').then((fs) => fs.readFile(new URL('../server.js', import.meta.url), 'utf8'));
+  const helperStart = source.indexOf('async function recordManualStop(streamId)');
+  const helperEnd = source.indexOf('\n}', helperStart) + 2;
+  const helper = source.slice(helperStart, helperEnd);
+  assert.match(helper, /markStreamManuallyStopped\(redisClient, streamId\)/);
+  assert.match(helper, /discardFreeStreamStartJobs\(streamQueue, streamId\)/);
+  assert.match(source, /app\.post\('\/api\/streams\/:id\/stop'[\s\S]*?await recordManualStop\(req\.params\.id\)/);
+  assert.match(source, /app\.post\('\/api\/streams\/:id\/force-stop'[\s\S]*?await recordManualStop\(streamId\)/);
 });

@@ -186,7 +186,6 @@ async function finalizeFreeStreamStopWithoutLocalController(streamId) {
     .eq('id', row.user_id).maybeSingle();
   if (profileError) throw profileError;
   if (!profile || !isFreeTierProfile(profile)) return false;
-  await markFreeStreamManuallyStopped(redisClient, streamId);
   await discardFreeStreamStartJobs(streamQueue, streamId);
   if (String(row.status).toLowerCase() === 'stopped' && row.ffmpeg_pid == null) return true;
   if (String(row.status).toLowerCase() !== 'stopping') return false;
@@ -202,6 +201,14 @@ async function finalizeFreeStreamStopWithoutLocalController(streamId) {
 }
 
 async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', cutoff = null) {
+  if (reason.includes('STOP command')) {
+    try {
+      await markFreeStreamManuallyStopped(redisClient, streamId);
+      await discardFreeStreamStartJobs(streamQueue, streamId);
+    } catch (error) {
+      console.error(`[Manual Stop] Could not persist intent or discard jobs for ${streamId}:`, error?.message || error);
+    }
+  }
   const streamInstance = activeStreams.get(streamId);
   if (!streamInstance) {
     if (reason.includes('STOP command')) {
@@ -501,9 +508,9 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     throw error;
   }
   const isFreePlan = entry.free;
-  if (isFreePlan && await isFreeStreamManuallyStopped(redisClient, streamId)) {
+  if (await isFreeStreamManuallyStopped(redisClient, streamId)) {
     const timestamp = new Date().toISOString();
-    const message = 'Free stream was manually stopped; use an explicit start request before streaming again.';
+    const message = 'Stream was manually stopped; use an explicit start request before streaming again.';
     await updateStreamWhenOwned(supabase, {
       streamId, token: ownershipToken,
       updates: { status: 'stopped', ffmpeg_pid: null, last_error: message, updated_at: timestamp, last_stopped_at: timestamp },
@@ -885,12 +892,39 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     // only if this process still owns it (fenced delete, no lock theft).
     streamController.leaseToken = lease?.token || null;
 
+    async function finishAsManualStop(reason) {
+      isTerminated = true;
+      streamController.isIntentionalStop = true;
+      streamController.cancelRestart?.();
+      if (reconnectTimeout) { clearTimeout(reconnectTimeout); reconnectTimeout = null; }
+      if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+      if (progressWatchdogTimer) { clearInterval(progressWatchdogTimer); progressWatchdogTimer = null; }
+      if (currentChild && currentChild.exitCode == null && currentChild.signalCode == null) {
+        await streamController.stop(reason);
+        return;
+      }
+      activeStreams.delete(streamId);
+      abortSignal?.removeEventListener('abort', handleAbort);
+      await releaseCachedR2Source();
+      const timestamp = new Date().toISOString();
+      await updateOwnedStream({ status: 'stopped', ffmpeg_pid: null, last_error: null,
+        updated_at: timestamp, last_stopped_at: timestamp }, true).catch((error) => {
+        console.error(`[Manual Stop] Could not persist stopped state for ${streamId}:`, error?.message || error);
+      });
+      await publishTelemetry({ streamId, status: 'stopped', health_status: 'warning', timestamp });
+      resolve();
+    }
+
     // Spawns FFmpeg with Zero-Lag and Low-Latency configuration
     async function startFfmpegProcess() {
       if (isTerminated || streamController.isIntentionalStop) {
         abortSignal?.removeEventListener('abort', handleAbort);
         if (leaseLostError) reject(new Error('Distributed stream lock was lost; FFmpeg was stopped.'));
         else resolve();
+        return;
+      }
+      if (await isFreeStreamManuallyStopped(redisClient, streamId).catch(() => false)) {
+        await finishAsManualStop('Manual stop detected before FFmpeg start');
         return;
       }
 
@@ -1386,6 +1420,10 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if ((isTerminated || streamController.isIntentionalStop)
           && (!currentChild || currentChild.exitCode != null || currentChild.signalCode != null)) return;
         try {
+          if (await isFreeStreamManuallyStopped(redisClient, streamId).catch(() => false)) {
+            await finishAsManualStop('Manual stop detected by worker heartbeat');
+            return;
+          }
           const { data: currentStream, error: statusReadError } = await supabase
             .from('streams')
             .select('status,ffmpeg_pid,worker_node_id,updated_at')
@@ -1500,6 +1538,11 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         return;
       }
 
+      if (await isFreeStreamManuallyStopped(redisClient, streamId).catch(() => false)) {
+        await finishAsManualStop('Manual stop detected during stream recovery');
+        return;
+      }
+
       if (error?.name === 'UnrecoverableError' || isR2ObjectNotFound(error)) {
         isTerminated = true;
         activeStreams.delete(streamId);
@@ -1585,8 +1628,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             shouldRestart: () => !isTerminated && !streamController.isIntentionalStop,
             restart: async () => {
               if (await isFreeStreamManuallyStopped(redisClient, streamId)) {
-                streamController.isIntentionalStop = true;
-                await streamController.stop('Manual stop received during Free stream retry');
+                await finishAsManualStop('Manual stop received during Free stream retry');
                 return;
               }
               const retryQuota = await inspectFreeQuotaAtWorkerEntry({
@@ -1917,7 +1959,7 @@ streamWorker.on('failed', (job, err) => {
       try {
         const profile = await loadFreeQuotaProfile(supabase, job.data.userId);
         if (!isFreeTierProfile(profile)) return;
-  await markFreeStreamManuallyStopped(redisClient, streamId);
+        await markFreeStreamManuallyStopped(redisClient, job.data.streamId);
         const { data: row, error } = await supabase.from('streams')
           .select('id,user_id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
           .eq('id', job.data.streamId).eq('user_id', job.data.userId).maybeSingle();
@@ -2045,6 +2087,14 @@ subClient.on('message', async (channel, message) => {
         return;
       }
       if (isFreeStop) freeStopDirectivesInFlight.add(payload.streamId);
+      else {
+        try {
+          await markFreeStreamManuallyStopped(redisClient, payload.streamId);
+          await discardFreeStreamStartJobs(streamQueue, payload.streamId);
+        } catch (error) {
+          console.error(`[Manual Stop] Could not persist intent or discard jobs for ${payload.streamId}:`, error?.message || error);
+        }
+      }
       console.log(`[Stream Control Bus] Received STOP directive for stream: ${payload.streamId}`);
       try {
         await reconcileStoppedStream(payload.streamId, 'Remote API Gateway STOP command');

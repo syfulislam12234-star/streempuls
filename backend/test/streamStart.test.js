@@ -16,6 +16,10 @@ class FakeRedis {
   }
 
   async set(key, value, mode, ttlMs, nx) {
+    if (mode === 'EX') {
+      this.entries.set(key, { value, expiresAt: this.now + Number(ttlMs) * 1000 });
+      return 'OK';
+    }
     this.expireEntries();
     if (mode !== 'PX' || nx !== 'NX') throw new Error('Unexpected SET arguments');
     if (this.entries.has(key)) return null;
@@ -46,11 +50,10 @@ class FakeRedis {
       this.entries.set(key, { value, expiresAt: this.now + Number(ttlMs) });
       return 'OK';
     }
-    this.values ||= new Map();
-    this.values.set(key, value);
+    this.entries.set(key, { value, expiresAt: Number.POSITIVE_INFINITY });
     return 'OK';
   }
-  async del(key) { this.values?.delete(key); }
+  async del(key) { this.entries.delete(key); return 1; }
 }
 
 class FakeJob {
@@ -243,7 +246,7 @@ test('enqueues a Free stream when the quota is unused even if the claim marker i
 test('clears a Free manual-stop marker only after quota authorization permits an explicit start', async () => {
   const redis = new FakeRedis();
   const key = 'stream:free:manual-stop:manual-restart';
-  redis.values = new Map([[key, '1']]);
+  redis.entries.set(key, { value: '1', expiresAt: Number.POSITIVE_INFINITY });
   const queue = new FakeQueue();
   const stream = { id: 'manual-restart', status: 'stopped', video_url: '/uploads/clip.mp4', stream_key: 'key', user_id: 'owner' };
   const result = await enqueueStreamStart(startRequestOptions({
@@ -251,14 +254,14 @@ test('clears a Free manual-stop marker only after quota authorization permits an
     authorizeFreeQuota: async () => ({ allowed: true, freePlan: true, remainingSeconds: 2500 }),
   }));
   assert.equal(result.kind, 'started');
-  assert.equal(redis.values.has(key), false);
+  assert.equal(redis.entries.has(key), false);
   assert.equal(Number.isFinite(Date.parse(queue.jobs.get(result.jobId).data.manualStartRequestedAt)), true);
 });
 
 test('does not clear a Free manual-stop marker when quota authorization rejects the explicit start', async () => {
   const redis = new FakeRedis();
   const key = 'stream:free:manual-stop:manual-blocked';
-  redis.values = new Map([[key, '1']]);
+  redis.entries.set(key, { value: '1', expiresAt: Number.POSITIVE_INFINITY });
   const queue = new FakeQueue();
   const result = await enqueueStreamStart(startRequestOptions({
     redis, queue,
@@ -266,7 +269,7 @@ test('does not clear a Free manual-stop marker when quota authorization rejects 
     authorizeFreeQuota: async () => ({ allowed: false, usedSeconds: 3600, maxSeconds: 3600 }),
   }));
   assert.equal(result.kind, 'free-quota-exhausted');
-  assert.equal(redis.values.get(key), '1');
+  assert.equal(redis.entries.get(key).value, '1');
   assert.equal(queue.addCount, 0);
 });
 

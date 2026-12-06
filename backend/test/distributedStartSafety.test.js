@@ -18,6 +18,10 @@ class FakeRedis {
 
   async set(key, value, mode, ttlMs, nx) {
     this.expireEntries();
+    if (mode === 'EX') {
+      this.entries.set(key, { value, expiresAt: this.now + Number(ttlMs) * 1000 });
+      return 'OK';
+    }
     if (mode !== 'PX' || nx !== 'NX') throw new Error('Unexpected SET arguments');
     if (this.entries.has(key)) return null;
     this.entries.set(key, { value, expiresAt: this.now + Number(ttlMs) });
@@ -39,6 +43,7 @@ class FakeRedis {
     }
     throw new Error('Unexpected Lua command');
   }
+  async del(key) { this.entries.delete(key); return 1; }
 }
 
 class FakeJob {

@@ -27,6 +27,8 @@ import { getCatalogSync, getDiscountedPrice, getPlanStorageLimitGb, getTierConfi
 import { createFreeQuotaStartAuthorizer, createFreeQuotaUsageLoader } from './freeQuotaEnforcer.js';
 import { getRollingFreeUsageSeconds } from './freeStreamQuota.js';
 import { isFreeTierProfile } from './freeStreamRecovery.js';
+import { discardFreeStreamStartJobs } from './freeStreamRecovery.js';
+import { markStreamManuallyStopped } from './freeStreamStopIntent.js';
 import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
@@ -104,6 +106,19 @@ app.use(cors({
 app.use(express.json());
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 app.use('/uploads', express.static(UPLOADS_DIR));
+
+async function recordManualStop(streamId) {
+  try {
+    await markStreamManuallyStopped(redisClient, streamId);
+  } catch (error) {
+    console.error(`[Manual Stop] Could not persist stop intent for ${streamId}:`, error?.message || error);
+  }
+  try {
+    await discardFreeStreamStartJobs(streamQueue, streamId);
+  } catch (error) {
+    console.error(`[Manual Stop] Could not discard queued starts for ${streamId}:`, error?.message || error);
+  }
+}
 
 const screenshotUpload = multer({
   storage: multer.memoryStorage(),
@@ -2587,6 +2602,8 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
       return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
     }
 
+    await recordManualStop(req.params.id);
+
     streams[index] = {
       ...streams[index],
       // The worker owns the process and confirms the final stopped state. Keeping
@@ -2665,6 +2682,7 @@ app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req,
         return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
       }
     }
+    await recordManualStop(streamId);
     streams[index] = {
       ...streams[index], status: 'stopping', updated_at: now,
     };
