@@ -26,7 +26,7 @@ import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
-import { redisConfig, redisClient, QUEUE_NAME } from './queue.js';
+import { redisConfig, redisClient, QUEUE_NAME, streamQueue } from './queue.js';
 import { supabase, SUPABASE_STORAGE_BUCKET, STORAGE_PROVIDER, getPublicStorageUrl, getSignedStorageUrl } from './supabase.js';
 import { getStorageProvider } from './storage.js';
 import { parseR2ObjectUrl, normalizeR2ObjectKey } from './r2ObjectUrl.js';
@@ -44,6 +44,7 @@ import { downloadVideoToLocalFile, resolveLocalUpload } from './localVideoSource
 import { parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryMb, sampleProcessCpuPercent } from './ffmpegProgress.js';
 import { inspectVideoPlanLimits } from './planVideoLimits.js';
 import { createFreeStreamQuota, getEffectiveQuotaTier, inspectFreeQuotaAtWorkerEntry, loadFreeQuotaProfile, loadFreeQuotaUsageEvents, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
+import { discardFreeStreamStartJobs, isFreeTierProfile, reconcileFreeStreamRows, stopFreeStreamRow } from './freeStreamRecovery.js';
 
 dotenv.config();
 
@@ -172,9 +173,52 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
   });
 }
 
+async function finalizeFreeStreamStopWithoutLocalController(streamId) {
+  const { data: row, error } = await supabase.from('streams')
+    .select('id,user_id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
+    .eq('id', streamId).maybeSingle();
+  if (error) throw error;
+  if (!row) return false;
+  const { data: profile, error: profileError } = await supabase.from('profiles')
+    .select('role,plan_tier,subscription_tier,expires_at,subscription_status,paid_plan_tier,paid_plan_expires_at')
+    .eq('id', row.user_id).maybeSingle();
+  if (profileError) throw profileError;
+  if (!profile || !isFreeTierProfile(profile)) return false;
+  await discardFreeStreamStartJobs(streamQueue, streamId);
+  const stopped = await stopFreeStreamRow({ database: supabase, row });
+  if (!stopped) console.warn(`[Free Stream STOP] Ownership or status changed before finalizing ${streamId}; leaving the newer row untouched.`);
+  return stopped;
+}
+
 async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', cutoff = null) {
   const streamInstance = activeStreams.get(streamId);
-  if (!streamInstance) return false;
+  if (!streamInstance) {
+    if (reason.includes('STOP command')) {
+      const pendingStart = pendingStreamStarts.get(streamId);
+      pendingStart?.abortController?.abort();
+      return finalizeFreeStreamStopWithoutLocalController(streamId);
+    }
+    return false;
+  }
+  if (reason.includes('STOP command')) {
+    try {
+      const { data: row, error } = await supabase.from('streams').select('user_id').eq('id', streamId).maybeSingle();
+      if (error) throw error;
+      const profile = row?.user_id ? await loadFreeQuotaProfile(supabase, row.user_id) : null;
+      if (profile && isFreeTierProfile(profile)) {
+        await discardFreeStreamStartJobs(streamQueue, streamId);
+        if (pendingStreamStarts.has(streamId)) {
+          pendingStreamStarts.get(streamId).abortController.abort();
+          return;
+        }
+        const stopped = await stopStreamProcess(streamId, reason);
+        if (stopped) return finalizeFreeStreamStopWithoutLocalController(streamId);
+        return;
+      }
+    } catch (error) {
+      console.error(`[Free Stream STOP] Could not cancel pending jobs for ${streamId}:`, error?.message || error);
+    }
+  }
   const leaseToken = streamInstance?.leaseToken;
   if (streamInstance) {
     streamInstance.isIntentionalStop = true;
@@ -439,10 +483,12 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     await updateStreamWhenOwned(supabase, {
       streamId,
       token: ownershipToken,
-        updates: { status: 'stopped', ffmpeg_pid: null, last_error: message, updated_at: new Date().toISOString() },
+      updates: { status: 'stopped', ffmpeg_pid: null, last_error: 'Could not verify stream plan before start.', updated_at: new Date().toISOString() },
       release: true,
     }).catch(() => false);
     throw error;
+  }
+  const isFreePlan = entry.free;
   const requestedAtMs = Date.parse(job.data.manualStartRequestedAt || '');
   if (isFreePlan && (!Number.isFinite(requestedAtMs) || requestedAtMs < WORKER_BOOTED_AT_MS)) {
     const timestamp = new Date().toISOString();
@@ -1666,6 +1712,8 @@ async function loadDynamicConcurrency() {
 // ----------------------------------------------------------------------------
 currentConcurrency = await loadDynamicConcurrency();
 
+await reconcileFreeStreamRows({ database: supabase, queue: streamQueue, activeStreams, pendingStreamStarts, workerBootedAtMs: WORKER_BOOTED_AT_MS });
+
 export const streamWorker = new Worker(
   QUEUE_NAME,
   async (job) => {
@@ -1728,6 +1776,13 @@ export const streamWorker = new Worker(
 const STOP_STALE_AFTER_MS = 10_000;
 const stopWatchdogTimer = setInterval(async () => {
   try {
+    await reconcileFreeStreamRows({
+      database: supabase,
+      queue: streamQueue,
+      activeStreams,
+      pendingStreamStarts,
+      stopLocalStream: (controller, row) => stopStreamProcess(row.id, 'Free stream startup recovery'),
+    });
     const cutoff = new Date(Date.now() - STOP_STALE_AFTER_MS).toISOString();
     const { data: staleStops, error } = await supabase.from('streams')
       .select('id')
@@ -1766,8 +1821,43 @@ streamWorker.on('completed', (job) => {
 });
 
 streamWorker.on('failed', (job, err) => {
+  if (job?.name === 'start-stream' && job.data?.streamId) {
+    void (async () => {
+      try {
+        const profile = await loadFreeQuotaProfile(supabase, job.data.userId);
+        if (!isFreeTierProfile(profile)) return;
+        await discardFreeStreamStartJobs(streamQueue, job.data.streamId);
+        const { data: row, error } = await supabase.from('streams')
+          .select('id,user_id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
+          .eq('id', job.data.streamId).eq('user_id', job.data.userId).maybeSingle();
+        if (error) throw error;
+        if (row) await stopFreeStreamRow({ database: supabase, row });
+      } catch (failureError) {
+        console.error(`[Free Stream Recovery] Failed-job cleanup failed for ${job.data.streamId}:`, failureError?.message || failureError);
+      }
+    })();
+  }
   console.error('[BullMQ Job] Job ' + job?.id + ' failed:', err?.message);
 });
+
+streamWorker.on('stalled', (jobId) => {
+  void (async () => {
+    try {
+      const job = await streamQueue.getJob(jobId);
+      if (!job || job.name !== 'start-stream' || !job.data?.streamId || !job.data?.userId) return;
+      const profile = await loadFreeQuotaProfile(supabase, job.data.userId);
+      if (!isFreeTierProfile(profile)) return;
+      await discardFreeStreamStartJobs(streamQueue, job.data.streamId);
+      const { data: row, error } = await supabase.from('streams').select('id,user_id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
+        .eq('id', job.data.streamId).eq('user_id', job.data.userId).maybeSingle();
+      if (error) throw error;
+      if (row) await stopFreeStreamRow({ database: supabase, row });
+    } catch (error) {
+      console.error(`[Free Stream Recovery] Stalled-job cleanup failed for ${jobId}:`, error?.message || error);
+    }
+  })();
+});
+
 streamWorker.on('error', (error) => {
   console.error('[BullMQ Worker Error] Redis/queue connection will retry when available:', error?.message || error);
 });
@@ -1780,6 +1870,8 @@ streamWorker.on('ready', () => {
 // Runs every 5s to report health for Docker HEALTHCHECK and guard memory limits
 // ----------------------------------------------------------------------------
 const watchdogTimer = setInterval(async () => {
+  await reconcileFreeStreamRows({ database: supabase, queue: streamQueue, activeStreams, pendingStreamStarts, stopLocalStream: (controller, row) => stopStreamProcess(row.id, 'Free stream heartbeat enforcement') })
+    .catch((error) => console.error('[Free Stream Heartbeat] Reconciliation failed:', error?.message || error));
   const mem = process.memoryUsage();
   const rssMb = +(mem.rss / (1024 * 1024)).toFixed(1);
   const heapUsedMb = +(mem.heapUsed / (1024 * 1024)).toFixed(1);
