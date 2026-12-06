@@ -1,5 +1,5 @@
 export const FREE_LIFETIME_LIMIT_SECONDS = 3600;
-export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'The Free 3-day streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.';
+export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'The Free lifetime streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.';
 
 import { FREE_STREAM_LIMIT_SECONDS, FREE_QUOTA_EXHAUSTED_REASON, getEffectiveQuotaTier as getQuotaTier, getRollingFreeUsageSeconds, loadFreeQuotaUsageEvents, loadQuotaProfile, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
 

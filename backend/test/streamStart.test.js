@@ -224,6 +224,7 @@ test('enqueues a Free stream when the quota is unused even if the claim marker i
   assert.equal(job.data.freePlan, true);
   assert.equal(job.data.freeSecondsRemaining, 3600);
   assert.equal(job.data.freeMaxSeconds, 3600);
+  assert.equal(Number.isFinite(Date.parse(job.data.manualStartRequestedAt)), true);
 });
 
 test('refuses a Free stream only when the quota authorizer reports exhausted usage', async () => {

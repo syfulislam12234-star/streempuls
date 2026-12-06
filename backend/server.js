@@ -2544,7 +2544,7 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
       return res.status(403).json({
         success: false,
         code: 'FREE_LIFETIME_QUOTA_EXHAUSTED',
-        error: 'Your Free 3-day streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.',
+        error: 'Your Free lifetime streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.',
         usedSeconds: result.usedSeconds,
         maxSeconds: result.maxSeconds,
       });

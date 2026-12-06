@@ -153,7 +153,7 @@ test('Free quota exhaustion terminates FFmpeg and waits for confirmed child exit
 
   await quota.addSeconds(1);
 
-  assert.deepEqual(stops, ['Free 3-day streaming quota exhausted']);
+  assert.deepEqual(stops, ['Free lifetime streaming quota exhausted']);
   assert.deepEqual(childStops, ['SIGTERM']);
   assert.equal(child.exitCode, null);
   assert.equal(child.signalCode, 'SIGTERM');

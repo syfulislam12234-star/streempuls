@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createFreeStreamQuota, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, isFreeQuotaExhausted, loadFreeQuotaProfile } from '../freeStreamQuota.js';
 import { createFreeQuotaStartAuthorizer } from '../freeQuotaEnforcer.js';
 
-test('start authorizer blocks an exhausted Free rolling ledger while retaining event history', async () => {
+test('start authorizer blocks an exhausted Free lifetime ledger while retaining event history', async () => {
   const events = [{ seconds_used: 1800, recorded_at: new Date().toISOString() }, { seconds_used: 1800, recorded_at: new Date().toISOString() }];
   const authorize = createFreeQuotaStartAuthorizer({ getProfile: async () => ({ id: 'free-owner', plan_tier: 'free' }), loadUsage: async () => events });
   const result = await authorize();
@@ -35,20 +35,18 @@ test('clamps a single Free stream reservation to the shared 3600 second lifetime
 
   await quota.addSeconds(6000);
   assert.equal(used, 3600);
-  assert.deepEqual(stops, ['Free 3-day streaming quota exhausted']);
+  assert.deepEqual(stops, ['Free lifetime streaming quota exhausted']);
 });
 
-test('rolling usage sums only events within the previous 72 hours and expires them at the boundary', () => {
+test('lifetime usage sums all historical events without a rolling expiry', () => {
   const now = Date.now();
   const usage = (ageHours, seconds) => ({ recorded_at: new Date(now - ageHours * 60 * 60 * 1000).toISOString(), seconds_used: seconds });
   assert.equal(getRollingFreeUsageSeconds([usage(1, 2100), usage(71, 1499)], now), 3599);
-  assert.equal(getRollingFreeUsageSeconds([usage(1, 2100), usage(70, 1500)], now), 3600);
-  assert.equal(getRollingFreeUsageSeconds([usage(73, 3600)], now), 0);
-  assert.equal(getRollingFreeUsageSeconds([usage(72, 3600)], now), 3600);
-  assert.equal(isFreeQuotaExhausted({ free_seconds_used: 3600, free_stream_usage_events: [usage(73, 3600)] }, now), false);
+  assert.equal(getRollingFreeUsageSeconds([usage(73, 3600)], now), 3600);
+  assert.equal(isFreeQuotaExhausted({ free_seconds_used: 0, free_stream_usage_events: [usage(1000, 3600)] }, now), true);
 });
 
-test('active paid entitlements bypass even an exhausted rolling usage ledger', async () => {
+test('active paid entitlements bypass even an exhausted lifetime usage ledger', async () => {
   const paidFields = [
     { paid_plan_tier: 'pro', paid_plan_expires_at: String(Math.floor((Date.now() + 60_000) / 1000)) },
     { subscription_tier: 'basic', subscription_status: 'paid', expires_at: new Date(Date.now() + 60_000).toISOString() },
@@ -65,7 +63,7 @@ test('active paid entitlements bypass even an exhausted rolling usage ledger', a
   }
 });
 
-test('atomic usage RPC receives the exact rolling cutoff and 3600-second cap', async () => {
+test('atomic usage RPC receives lifetime cutoff and 3600-second cap', async () => {
   const now = Date.now();
   let rpcCall;
   const db = {
@@ -78,7 +76,7 @@ test('atomic usage RPC receives the exact rolling cutoff and 3600-second cap', a
   const { recordFreeQuotaUsageWithLimit } = await import('../freeStreamQuota.js');
   const result = await recordFreeQuotaUsageWithLimit(db, { userId: 'owner', streamId: 'stream', seconds: 1, nowMs: now });
   assert.equal(rpcCall.name, 'record_free_stream_usage_event');
-  assert.equal(rpcCall.args.p_window_start, new Date(now - 72 * 60 * 60 * 1000).toISOString());
+  assert.equal(rpcCall.args.p_window_start, new Date(0).toISOString());
   assert.equal(rpcCall.args.p_max_seconds, 3600);
   assert.equal(result.exhausted, true);
 });
@@ -101,18 +99,18 @@ test('usage recorder surfaces missing RPC errors so the worker can log and handl
   );
 });
 
-test('a rolling sum reaching 3600 is exhausted while legacy lifetime totals are ignored', () => {
+test('lifetime sum reaching 3600 is exhausted', () => {
   const now = Date.now();
   const events = [{ seconds_used: 1800, recorded_at: new Date(now - 1000).toISOString() },
     { seconds_used: 1800, recorded_at: new Date(now - 2000).toISOString() }];
-  assert.equal(isFreeQuotaExhausted({ free_seconds_used: 99999, free_stream_usage_events: events }, now), true);
+  assert.equal(isFreeQuotaExhausted({ free_seconds_used: 0, free_stream_usage_events: events }, now), true);
   assert.equal(isFreeQuotaExhausted({ free_seconds_used: 3600, free_stream_usage_events: [] }, now), false);
 });
 
-test('recognizes rolling exhaustion before a worker starts FFmpeg', () => {
+test('recognizes lifetime exhaustion before a worker starts FFmpeg', () => {
   const recorded_at = new Date().toISOString();
   assert.equal(isFreeQuotaExhausted({ free_seconds_used: 3600, free_stream_usage_events: [{ seconds_used: 3599, recorded_at }] }), false);
-  assert.equal(isFreeQuotaExhausted({ free_stream_usage_events: [{ seconds_used: 3600, recorded_at }] }), true);
+  assert.equal(isFreeQuotaExhausted({ free_stream_usage_events: [{ seconds_used: 3600, recorded_at: new Date(Date.now() - 1000 * 86400).toISOString() }] }), true);
   assert.equal(isFreeQuotaExhausted({ free_stream_usage_events: [{ seconds_used: 5000, recorded_at }] }), true);
 });
 
@@ -222,9 +220,10 @@ test('worker quota lookup fetches the latest profile and rolling usage events', 
   assert.equal(profile.free_stream_usage_events[0].seconds_used, 300);
   assert.equal(calls[0][1], 'profiles');
   assert.equal(calls.some((call) => call[1] === 'free_stream_usage_events'), true);
+  assert.equal(calls.some((call) => call[0] === 'gte'), false, 'lifetime query must not filter old usage events');
 });
 
-test('stops a live Free stream when rolling usage reaches 3600 seconds', async () => {
+test('stops a live Free stream when lifetime usage reaches 3600 seconds', async () => {
   let used = 3598;
   const stops = [];
   const quota = createFreeStreamQuota({
@@ -241,7 +240,7 @@ test('stops a live Free stream when rolling usage reaches 3600 seconds', async (
   assert.deepEqual(stops, []);
   await quota.addSeconds(1);
   assert.equal(used, 3600);
-  assert.deepEqual(stops, ['Free 3-day streaming quota exhausted']);
+  assert.deepEqual(stops, ['Free lifetime streaming quota exhausted']);
   await quota.addSeconds(5);
   assert.equal(used, 3600);
   assert.equal(stops.length, 1);
@@ -270,5 +269,5 @@ test('drains seconds added while the database usage update is in flight', async 
   await Promise.all([first, second]);
 
   assert.deepEqual(calls, [1, 1]);
-  assert.deepEqual(stops, ['Free 3-day streaming quota exhausted']);
+  assert.deepEqual(stops, ['Free lifetime streaming quota exhausted']);
 });
