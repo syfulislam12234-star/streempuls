@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFreeStreamQuota, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, isFreeQuotaExhausted, loadFreeQuotaProfile } from '../freeStreamQuota.js';
+import { createFreeQuotaStartAuthorizer } from '../freeQuotaEnforcer.js';
+
+test('start authorizer blocks an exhausted Free rolling ledger while retaining event history', async () => {
+  const events = [{ seconds_used: 1800, recorded_at: new Date().toISOString() }, { seconds_used: 1800, recorded_at: new Date().toISOString() }];
+  const authorize = createFreeQuotaStartAuthorizer({ getProfile: async () => ({ id: 'free-owner', plan_tier: 'free' }), loadUsage: async () => events });
+  const result = await authorize();
+  assert.equal(result.allowed, false);
+  assert.equal(result.usedSeconds, 3600);
+  assert.equal(events.length, 2, 'quota enforcement must preserve usage rows');
+});
+
+test('start authorizer permits paid entitlement despite exhausted Free usage history', async () => {
+  const authorize = createFreeQuotaStartAuthorizer({
+    getProfile: async () => ({ id: 'paid-owner', plan_tier: 'pro', subscription_status: 'active', expires_at: new Date(Date.now() + 86_400_000).toISOString() }),
+    loadUsage: async () => [{ seconds_used: 3600, recorded_at: new Date().toISOString() }],
+  });
+  assert.deepEqual(await authorize(), { allowed: true });
+});
 
 test('clamps a single Free stream reservation to the shared 3600 second lifetime cap', async () => {
   let used = 3598;
