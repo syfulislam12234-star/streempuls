@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { discardFreeStreamStartJobs, reconcileFreeStreamRows, stopFreeStreamRow } from '../freeStreamRecovery.js';
+import { clearFreeStreamManualStop, freeStreamManualStopKey, isFreeStreamManuallyStopped, markFreeStreamManuallyStopped } from '../freeStreamStopIntent.js';
 
 class Query {
   constructor(db, table, action, payload) { Object.assign(this, { db, table, action, payload, filters: [] }); }
@@ -110,4 +111,30 @@ test('retains usage history because reconciliation only updates stream rows', as
   };
   await reconcileFreeStreamRows({ database, queue, logger: { warn() {} } });
   assert.equal(ledgerRead, false);
+});
+
+test('Free manual stop intent persists in Redis until an explicit authorized start clears it', async () => {
+  const values = new Map();
+  const redis = {
+    async get(key) { return values.get(key) ?? null; },
+    async set(key, value) { values.set(key, value); },
+    async del(key) { values.delete(key); },
+  };
+  assert.equal(await isFreeStreamManuallyStopped(redis, 's1'), false);
+  await markFreeStreamManuallyStopped(redis, 's1');
+  assert.equal(values.get(freeStreamManualStopKey('s1')), '1');
+  assert.equal(await isFreeStreamManuallyStopped(redis, 's1'), true);
+  await clearFreeStreamManualStop(redis, 's1');
+  assert.equal(await isFreeStreamManuallyStopped(redis, 's1'), false);
+});
+
+test('unexpected Free stream failures remain eligible for quota-checked recovery, but manual stop blocks retry', async () => {
+  const source = await import('node:fs/promises').then((fs) => fs.readFile(new URL('../worker.js', import.meta.url), 'utf8'));
+  const freeRecovery = source.slice(source.indexOf('if (isFreePlan) {', source.indexOf('async function handleProcessCrash')), source.indexOf('if (reconnectAttempts < MAX_RESTART_RETRIES)', source.indexOf('async function handleProcessCrash')));
+  assert.match(freeRecovery, /isFreeStreamManuallyStopped\(redisClient, streamId\)/);
+  assert.match(freeRecovery, /inspectFreeQuotaAtWorkerEntry/);
+  const retryPath = source.slice(source.indexOf('if (isFreePlan) {', source.indexOf('async function handleProcessCrash')));
+  assert.match(retryPath, /restart: async \(\) =>/);
+  assert.match(retryPath, /if \(await isFreeStreamManuallyStopped\(redisClient, streamId\)\)/);
+  assert.match(retryPath, /if \(!retryQuota\.free \|\| retryQuota\.exhausted\)/);
 });

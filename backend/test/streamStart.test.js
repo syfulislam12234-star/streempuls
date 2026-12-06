@@ -38,6 +38,19 @@ class FakeRedis {
     }
     throw new Error('Unexpected Lua command');
   }
+  async get(key) { return this.values?.get(key) ?? null; }
+  async set(key, value, mode, ttlMs, nx) {
+    if (mode === 'PX' && nx === 'NX') {
+      this.expireEntries();
+      if (this.entries.has(key)) return null;
+      this.entries.set(key, { value, expiresAt: this.now + Number(ttlMs) });
+      return 'OK';
+    }
+    this.values ||= new Map();
+    this.values.set(key, value);
+    return 'OK';
+  }
+  async del(key) { this.values?.delete(key); }
 }
 
 class FakeJob {
@@ -225,6 +238,36 @@ test('enqueues a Free stream when the quota is unused even if the claim marker i
   assert.equal(job.data.freeSecondsRemaining, 3600);
   assert.equal(job.data.freeMaxSeconds, 3600);
   assert.equal(Number.isFinite(Date.parse(job.data.manualStartRequestedAt)), true);
+});
+
+test('clears a Free manual-stop marker only after quota authorization permits an explicit start', async () => {
+  const redis = new FakeRedis();
+  const key = 'stream:free:manual-stop:manual-restart';
+  redis.values = new Map([[key, '1']]);
+  const queue = new FakeQueue();
+  const stream = { id: 'manual-restart', status: 'stopped', video_url: '/uploads/clip.mp4', stream_key: 'key', user_id: 'owner' };
+  const result = await enqueueStreamStart(startRequestOptions({
+    redis, queue, stream,
+    authorizeFreeQuota: async () => ({ allowed: true, freePlan: true, remainingSeconds: 2500 }),
+  }));
+  assert.equal(result.kind, 'started');
+  assert.equal(redis.values.has(key), false);
+  assert.equal(Number.isFinite(Date.parse(queue.jobs.get(result.jobId).data.manualStartRequestedAt)), true);
+});
+
+test('does not clear a Free manual-stop marker when quota authorization rejects the explicit start', async () => {
+  const redis = new FakeRedis();
+  const key = 'stream:free:manual-stop:manual-blocked';
+  redis.values = new Map([[key, '1']]);
+  const queue = new FakeQueue();
+  const result = await enqueueStreamStart(startRequestOptions({
+    redis, queue,
+    stream: { id: 'manual-blocked', status: 'stopped', video_url: '/uploads/clip.mp4', stream_key: 'key', user_id: 'owner' },
+    authorizeFreeQuota: async () => ({ allowed: false, usedSeconds: 3600, maxSeconds: 3600 }),
+  }));
+  assert.equal(result.kind, 'free-quota-exhausted');
+  assert.equal(redis.values.get(key), '1');
+  assert.equal(queue.addCount, 0);
 });
 
 test('refuses a Free stream only when the quota authorizer reports exhausted usage', async () => {

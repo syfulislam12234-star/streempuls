@@ -45,6 +45,7 @@ import { parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryM
 import { inspectVideoPlanLimits } from './planVideoLimits.js';
 import { createFreeStreamQuota, getEffectiveQuotaTier, inspectFreeQuotaAtWorkerEntry, loadFreeQuotaProfile, loadFreeQuotaUsageEvents, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
 import { discardFreeStreamStartJobs, isFreeTierProfile, reconcileFreeStreamRows, stopFreeStreamRow } from './freeStreamRecovery.js';
+import { clearFreeStreamManualStop, isFreeStreamManuallyStopped, markFreeStreamManuallyStopped } from './freeStreamStopIntent.js';
 
 dotenv.config();
 
@@ -185,6 +186,7 @@ async function finalizeFreeStreamStopWithoutLocalController(streamId) {
     .eq('id', row.user_id).maybeSingle();
   if (profileError) throw profileError;
   if (!profile || !isFreeTierProfile(profile)) return false;
+  await markFreeStreamManuallyStopped(redisClient, streamId);
   await discardFreeStreamStartJobs(streamQueue, streamId);
   if (String(row.status).toLowerCase() === 'stopped' && row.ffmpeg_pid == null) return true;
   if (String(row.status).toLowerCase() !== 'stopping') return false;
@@ -215,6 +217,7 @@ async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', 
       if (error) throw error;
       const profile = row?.user_id ? await loadFreeQuotaProfile(supabase, row.user_id) : null;
       if (profile && isFreeTierProfile(profile)) {
+        await markFreeStreamManuallyStopped(redisClient, streamId);
         await discardFreeStreamStartJobs(streamQueue, streamId);
         if (pendingStreamStarts.has(streamId)) {
           pendingStreamStarts.get(streamId).abortController.abort();
@@ -498,6 +501,16 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     throw error;
   }
   const isFreePlan = entry.free;
+  if (isFreePlan && await isFreeStreamManuallyStopped(redisClient, streamId)) {
+    const timestamp = new Date().toISOString();
+    const message = 'Free stream was manually stopped; use an explicit start request before streaming again.';
+    await updateStreamWhenOwned(supabase, {
+      streamId, token: ownershipToken,
+      updates: { status: 'stopped', ffmpeg_pid: null, last_error: message, updated_at: timestamp, last_stopped_at: timestamp },
+      release: true,
+    }).catch(() => false);
+    throw new UnrecoverableError(message);
+  }
   const requestedAtMs = Date.parse(job.data.manualStartRequestedAt || '');
   if (isFreePlan && (!Number.isFinite(requestedAtMs) || requestedAtMs < WORKER_BOOTED_AT_MS)) {
     const timestamp = new Date().toISOString();
@@ -1514,19 +1527,88 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       if (isFreePlan) {
         const timestamp = new Date().toISOString();
         const quotaStop = streamController.isFreeQuotaStop;
+        const { data: currentRow, error: currentRowError } = await supabase.from('streams')
+          .select('status').eq('id', streamId).maybeSingle();
+        if (currentRowError) throw currentRowError;
+        const manualStop = await isFreeStreamManuallyStopped(redisClient, streamId)
+          || String(currentRow?.status || '').toLowerCase() === 'stopping';
+        if (manualStop) await markFreeStreamManuallyStopped(redisClient, streamId);
+        if (manualStop || quotaStop) {
+          isTerminated = true;
+          activeStreams.delete(streamId);
+          abortSignal?.removeEventListener('abort', handleAbort);
+          await releaseCachedR2Source();
+          await updateOwnedStream({
+            status: 'stopped', ffmpeg_pid: null,
+            last_error: manualStop ? 'Free stream was manually stopped.' : 'Your Free lifetime streaming limit has been reached.',
+            updated_at: timestamp, last_stopped_at: timestamp,
+          }, true).catch(() => false);
+          reject(error);
+          return;
+        }
         const stopMessage = quotaStop
           ? 'Your Free lifetime streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.'
-          : 'Free plan streams do not auto-restart after an FFmpeg exit.';
+          : 'Free stream process exited unexpectedly; attempting quota-checked recovery.';
+        const latestQuota = await inspectFreeQuotaAtWorkerEntry({
+          userId: job.data.userId,
+          loadProfile: (userId) => loadFreeQuotaProfile(supabase, userId),
+          markExhausted: async () => {},
+        });
+        if (!latestQuota.free || latestQuota.exhausted) {
+          isTerminated = true;
+          activeStreams.delete(streamId);
+          abortSignal?.removeEventListener('abort', handleAbort);
+          await releaseCachedR2Source();
+          await updateOwnedStream({
+            status: 'stopped', ffmpeg_pid: null,
+            last_error: latestQuota.exhausted ? 'Your Free lifetime streaming limit of 1 hour (3,600 seconds) has been reached.' : stopMessage,
+            updated_at: timestamp, last_stopped_at: timestamp,
+          }, true).catch(() => false);
+          reject(new UnrecoverableError(stopMessage));
+          return;
+        }
+        if (reconnectAttempts < MAX_RESTART_RETRIES) {
+          reconnectAttempts++;
+          const backoffDelay = Math.min(BASE_RECONNECT_DELAY_MS * Math.pow(2, reconnectAttempts - 1), 60000);
+          const retryMsg = `Unexpected FFmpeg exit; Free stream retry ${reconnectAttempts}/${MAX_RESTART_RETRIES} in ${(backoffDelay / 1000).toFixed(1)}s.`;
+          const stillOwned = await updateOwnedStream({
+            status: 'reconnecting', reconnect_attempts: reconnectAttempts,
+            last_error: retryMsg, last_heartbeat: timestamp, updated_at: timestamp,
+          });
+          if (!stillOwned) {
+            await handleLeaseLoss(new Error('Distributed stream ownership was lost during Free stream recovery.'));
+            return;
+          }
+          reconnectTimeout = scheduleRestartAfterExit({
+            child: currentChild,
+            delayMs: backoffDelay,
+            shouldRestart: () => !isTerminated && !streamController.isIntentionalStop,
+            restart: async () => {
+              if (await isFreeStreamManuallyStopped(redisClient, streamId)) {
+                streamController.isIntentionalStop = true;
+                await streamController.stop('Manual stop received during Free stream retry');
+                return;
+              }
+              const retryQuota = await inspectFreeQuotaAtWorkerEntry({
+                userId: job.data.userId,
+                loadProfile: (userId) => loadFreeQuotaProfile(supabase, userId),
+                markExhausted: async () => {},
+              });
+              if (!retryQuota.free || retryQuota.exhausted) {
+                streamController.isIntentionalStop = true;
+                await streamController.stop('Free quota exhausted before retry');
+                return;
+              }
+              await startFfmpegProcess();
+            },
+          });
+          return;
+        }
         isTerminated = true;
         activeStreams.delete(streamId);
         abortSignal?.removeEventListener('abort', handleAbort);
         await releaseCachedR2Source();
-        await updateOwnedStream({
-          status: quotaStop ? 'stopped' : 'failed', ffmpeg_pid: null,
-          last_error: stopMessage, updated_at: timestamp,
-          ...(quotaStop ? { last_stopped_at: timestamp } : {}),
-        }, true).catch(() => false);
-        console.warn(`[Free Quota] ${timestamp} Free stream ${streamId} terminated without restart after FFmpeg exit (quotaStop=${quotaStop}).`);
+        await updateOwnedStream({ status: 'failed', ffmpeg_pid: null, last_error: stopMessage, updated_at: timestamp }, true).catch(() => false);
         reject(error);
         return;
       }
@@ -1835,7 +1917,7 @@ streamWorker.on('failed', (job, err) => {
       try {
         const profile = await loadFreeQuotaProfile(supabase, job.data.userId);
         if (!isFreeTierProfile(profile)) return;
-        await discardFreeStreamStartJobs(streamQueue, job.data.streamId);
+  await markFreeStreamManuallyStopped(redisClient, streamId);
         const { data: row, error } = await supabase.from('streams')
           .select('id,user_id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
           .eq('id', job.data.streamId).eq('user_id', job.data.userId).maybeSingle();
