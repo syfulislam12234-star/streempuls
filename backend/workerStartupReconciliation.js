@@ -105,6 +105,8 @@ export async function reconcileWorkerStartup({
   onStaleStopping,
   activeStreams,
   stopLocalStream,
+  loadProfile,
+  getEffectiveQuotaTier = (profile) => String(profile?.plan_tier || profile?.subscription_tier || 'free').toLowerCase(),
   redisLookupTimeoutMs = 3_000,
   logger = console,
 }) {
@@ -123,7 +125,6 @@ export async function reconcileWorkerStartup({
       if ((Number.isFinite(heartbeat) && heartbeat >= nowMs - staleAfterMs)
         || (row.status === 'starting' && !Number.isFinite(heartbeat)
           && Number.isFinite(updatedAt) && updatedAt >= nowMs - staleAfterMs)) continue;
-
       if (row.status === 'stopping') {
         if (!activeStreams?.has(row.id)) {
           logger.warn(`[Worker Boot] No local FFmpeg controller for stale stopping stream ${row.id}; preserving state for verification.`);

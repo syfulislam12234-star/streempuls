@@ -1,7 +1,6 @@
 export const FREE_STREAM_LIMIT_SECONDS = 3600;
-export const FREE_STREAM_WINDOW_MS = 72 * 60 * 60 * 1000;
-export const FREE_QUOTA_EXHAUSTED_REASON = 'Free 3-day streaming quota exhausted';
-export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'The Free 3-day streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.';
+export const FREE_QUOTA_EXHAUSTED_REASON = 'Free lifetime streaming quota exhausted';
+export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'The Free lifetime streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.';
 
 const PAID_TIERS = new Set(['weekly', 'basic', 'pro', 'business']);
 
@@ -46,10 +45,9 @@ export function getActivePaidEntitlement(profile, nowMs = Date.now()) {
 }
 
 export function getRollingFreeUsageSeconds(events, nowMs = Date.now()) {
-  const cutoff = nowMs - FREE_STREAM_WINDOW_MS;
   return Math.min(FREE_STREAM_LIMIT_SECONDS, (events || []).reduce((sum, event) => {
     const recordedAt = parsePlanExpiry(event?.recorded_at);
-    return recordedAt !== null && recordedAt >= cutoff && recordedAt <= nowMs
+    return recordedAt !== null && recordedAt <= nowMs
       ? sum + Math.max(0, Math.floor(Number(event?.seconds_used) || 0)) : sum;
   }, 0));
 }
@@ -81,8 +79,7 @@ export async function inspectFreeQuotaAtWorkerEntry({ userId, loadProfile, markE
 export async function loadFreeQuotaUsageEvents(database, userId, nowMs = Date.now()) {
   const { data, error } = await database.from('free_stream_usage_events')
     .select('seconds_used, recorded_at')
-    .eq('user_id', userId)
-    .gte('recorded_at', new Date(nowMs - FREE_STREAM_WINDOW_MS).toISOString());
+    .eq('user_id', userId);
   if (error) throw error;
   return data || [];
 }
@@ -118,7 +115,9 @@ export async function recordFreeQuotaUsageWithLimit(database, { userId, streamId
     p_user_id: userId,
     p_stream_id: streamId || null,
     p_seconds: Math.max(0, Math.floor(Number(seconds) || 0)),
-    p_window_start: new Date(nowMs - FREE_STREAM_WINDOW_MS).toISOString(),
+    // Kept in the RPC signature for deployed-client compatibility; the RPC
+    // intentionally ignores it and sums every retained lifetime event.
+    p_window_start: new Date(0).toISOString(),
     p_max_seconds: FREE_STREAM_LIMIT_SECONDS,
   });
   if (error) throw error;

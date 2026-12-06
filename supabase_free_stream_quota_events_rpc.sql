@@ -1,4 +1,4 @@
--- Atomic rolling-window Free quota accounting for public.free_stream_usage_events.
+-- Atomic lifetime Free quota accounting for public.free_stream_usage_events.
 -- Apply after creating the events table and its user/time index.
 CREATE OR REPLACE FUNCTION public.record_free_stream_usage_event(
   p_user_id UUID,
@@ -38,7 +38,7 @@ BEGIN
 
   SELECT COALESCE(SUM(seconds_used), 0) INTO v_used
     FROM public.free_stream_usage_events
-    WHERE user_id = p_user_id AND recorded_at >= p_window_start;
+    WHERE user_id = p_user_id;
   IF v_used >= p_max_seconds THEN
     RETURN jsonb_build_object('tracked', TRUE, 'used_seconds', v_used,
       'remaining_seconds', 0, 'exhausted', TRUE);

@@ -181,6 +181,7 @@ export async function enqueueStreamStart({
       }
     }
 
+    const manualStartRequestedAt = new Date().toISOString();
     const job = await queue.add('start-stream', {
       streamId: stream.id,
       videoUrl: stream.video_url,
@@ -200,6 +201,7 @@ export async function enqueueStreamStart({
       freePlan: freeQuota?.freePlan === true,
       freeSecondsRemaining: freeQuota?.remainingSeconds ?? null,
       freeMaxSeconds: freeQuota?.maxSeconds ?? null,
+      manualStartRequestedAt,
       userId,
     }, { jobId });
 

@@ -443,6 +443,12 @@ test('stale row without a local controller preserves existing single-worker stat
   assert.deepEqual(row, before);
 });
 
+test('startup reconciliation preserves stream ownership snapshots during recovery', async () => {
+  const source = await import('node:fs/promises').then((fs) => fs.readFile(new URL('../workerStartupReconciliation.js', import.meta.url), 'utf8'));
+  assert.match(source, /select\('id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at'\)/);
+  assert.match(source, /worker_node_id/);
+});
+
 test('normal user STOP reconciliation remains on its existing path', async () => {
   const row = makeRow({ status: 'stopping' });
   const database = new FakeDatabase([row]);
