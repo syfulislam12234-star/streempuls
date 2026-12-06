@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { discardFreeStreamStartJobs, reconcileFreeStreamRows, stopFreeStreamRow } from '../freeStreamRecovery.js';
+import { clearFreeStreamManualStop, freeStreamManualStopKey, isFreeStreamManuallyStopped, markFreeStreamManuallyStopped } from '../freeStreamStopIntent.js';
 
 class Query {
   constructor(db, table, action, payload) { Object.assign(this, { db, table, action, payload, filters: [] }); }
@@ -110,4 +111,24 @@ test('retains usage history because reconciliation only updates stream rows', as
   };
   await reconcileFreeStreamRows({ database, queue, logger: { warn() {} } });
   assert.equal(ledgerRead, false);
+});
+
+test('Free manual stop intent persists in Redis until explicit start clears it', async () => {
+  const values = new Map();
+  const redis = { async get(key) { return values.get(key) ?? null; }, async set(key, value) { values.set(key, value); }, async del(key) { values.delete(key); } };
+  await markFreeStreamManuallyStopped(redis, 's1');
+  assert.equal(values.get(freeStreamManualStopKey('s1')), '1');
+  assert.equal(await isFreeStreamManuallyStopped(redis, 's1'), true);
+  await clearFreeStreamManualStop(redis, 's1');
+  assert.equal(await isFreeStreamManuallyStopped(redis, 's1'), false);
+});
+
+test('Free crash recovery checks manual stop intent and quota before retry', async () => {
+  const fs = await import('node:fs/promises');
+  const source = await fs.readFile(new URL('../worker.js', import.meta.url), 'utf8');
+  const crash = source.slice(source.indexOf('async function handleProcessCrash'));
+  assert.match(crash, /isFreeStreamManuallyStopped\(redisClient, streamId\)/);
+  assert.match(crash, /inspectFreeQuotaAtWorkerEntry/);
+  assert.match(crash, /restart: async \(\) =>/);
+  assert.match(crash, /if \(!retryQuota\.free \|\| retryQuota\.exhausted\)/);
 });
