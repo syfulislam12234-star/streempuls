@@ -3,7 +3,7 @@ import { reconcileUserStreamsForStart } from './streamOwnership.js';
 import { countActiveStreams } from './streamQuota.js';
 import { DIRECT_STREAM_COPY_PROFILE, UPLOAD_PREPROCESS_PROFILE } from './videoPreprocess.js';
 import { DATA_STORE, getStream, updateStream, streamToRuntimePatch } from './dataStore.js';
-import { clearFreeStreamManualStop } from './freeStreamStopIntent.js';
+import { clearStreamManualStop } from './freeStreamStopIntent.js';
 
 const START_REQUEST_LOCK_TTL_MS = 30_000;
 const STALE_START_TIMEOUT_MS = 30_000 // 30 seconds - same as lock TTL, can be configured separately
@@ -115,7 +115,7 @@ export async function enqueueStreamStart({
     if (freeQuota?.allowed === false && !paidBypass) {
       return { kind: 'free-quota-exhausted', usedSeconds: freeQuota.usedSeconds, maxSeconds: freeQuota.maxSeconds };
     }
-    if (!paidBypass) await clearFreeStreamManualStop(redis, streamId);
+    if (typeof redis?.del === 'function') await clearStreamManualStop(redis, streamId);
 
     // --- Cleanup: clear stale/stopped records for this user in Supabase ---
     // Prevents split ownership and distributed stream lock loss when a user

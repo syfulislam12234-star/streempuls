@@ -127,7 +127,7 @@ test('Free crash recovery checks manual stop intent and quota before retry', asy
   const fs = await import('node:fs/promises');
   const source = await fs.readFile(new URL('../worker.js', import.meta.url), 'utf8');
   const crash = source.slice(source.indexOf('async function handleProcessCrash'));
-  assert.match(crash, /isFreeStreamManuallyStopped\(redisClient, streamId\)/);
+  assert.match(crash, /isStreamManuallyStopped\(redisClient, streamId\)/);
   assert.match(crash, /inspectFreeQuotaAtWorkerEntry/);
   assert.match(crash, /restart: async \(\) =>/);
   assert.match(crash, /if \(!retryQuota\.free \|\| retryQuota\.exhausted\)/);

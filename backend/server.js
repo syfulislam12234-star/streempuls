@@ -26,6 +26,8 @@ import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getDiscountedPrice, getPlanStorageLimitGb, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
 import { createFreeQuotaStartAuthorizer, createFreeQuotaUsageLoader } from './freeQuotaEnforcer.js';
 import { getRollingFreeUsageSeconds } from './freeStreamQuota.js';
+import { discardFreeStreamStartJobs } from './freeStreamRecovery.js';
+import { markStreamManuallyStopped } from './freeStreamStopIntent.js';
 import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
@@ -2569,6 +2571,13 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
     const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
 
+    try {
+      await markStreamManuallyStopped(redisClient, req.params.id);
+      await discardFreeStreamStartJobs(streamQueue, req.params.id);
+    } catch (error) {
+      console.error(`[Manual Stop] Could not persist stop intent for ${req.params.id}:`, error?.message || error);
+    }
+
     streams[index] = {
       ...streams[index],
       // The worker owns the process and confirms the final stopped state. Keeping
@@ -2609,6 +2618,12 @@ app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req,
 
     const now = new Date().toISOString();
     const streamId = req.params.id;
+    try {
+      await markStreamManuallyStopped(redisClient, streamId);
+      await discardFreeStreamStartJobs(streamQueue, streamId);
+    } catch (error) {
+      console.error(`[Manual Stop] Could not persist stop intent for ${streamId}:`, error?.message || error);
+    }
     if (SUPABASE_ADMIN_CONFIGURED) {
       const { data: persisted, error: lookupError } = await supabase.from('streams')
         .select('id,user_id,worker_node_id')
