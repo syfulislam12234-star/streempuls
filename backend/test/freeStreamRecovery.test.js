@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { discardFreeStreamStartJobs, reconcileFreeStreamRows } from '../freeStreamRecovery.js';
+
+class Query {
+  constructor(db, table, action, payload) { Object.assign(this, { db, table, action, payload, filters: [] }); }
+  select() { return this; }
+  eq(key, value) { this.filters.push((row) => row[key] === value); return this; }
+  is(key, value) { return this.eq(key, value); }
+  in(key, values) { this.filters.push((row) => values.includes(row[key])); return this; }
+  async maybeSingle() { return this.execute(true); }
+  async execute(single = false) {
+    const rows = this.db[this.table].filter((row) => this.filters.every((filter) => filter(row)));
+    if (this.action === 'update') for (const row of rows) Object.assign(row, this.payload);
+    const data = rows.map((row) => ({ ...row }));
+    return { data: single ? (data[0] || null) : data, error: null };
+  }
+  then(resolve, reject) { return this.execute().then(resolve, reject); }
+}
+
+function setup({ status = 'live', tier = 'free', heartbeatAgeMs = 60_000 } = {}) {
+  const now = Date.now();
+  const stream = { id: 's1', user_id: 'u1', status, ffmpeg_pid: 123, worker_node_id: 'old', last_heartbeat: new Date(now - heartbeatAgeMs).toISOString(), updated_at: new Date(now - heartbeatAgeMs).toISOString() };
+  const profile = { id: 'u1', plan_tier: tier };
+  const database = {
+    streams: [stream], profiles: [profile],
+    from(table) { return { select: () => new Query(this, table, 'select'), update: (patch) => new Query(this, table, 'update', patch) }; },
+  };
+  const job = { id: 'stream-start-s1', name: 'start-stream', data: { streamId: 's1' }, state: 'waiting', removed: false, async getState() { return this.state; }, async remove() { this.removed = true; }, async discard() { this.discarded = true; } };
+  const queue = { jobs: [job], async getJobs(states) { return this.jobs.filter((item) => states.includes(item.state) && !item.removed); } };
+  return { stream, database, queue, job };
+}
+
+test('stale Free rows are stopped and their queued start jobs are removed', async () => {
+  const { stream, database, queue, job } = setup();
+  await reconcileFreeStreamRows({ database, queue, now: new Date().toISOString(), logger: { warn() {} } });
+  assert.equal(stream.status, 'stopped');
+  assert.equal(stream.ffmpeg_pid, null);
+  assert.equal(stream.worker_node_id, null);
+  assert.equal(job.removed, true);
+});
+
+test('paid and fresh rows are not modified or have jobs discarded', async () => {
+  for (const options of [{ tier: 'pro', paid: true }, { heartbeatAgeMs: 1000 }]) {
+    const { stream, database, queue, job } = setup(options);
+    if (options.paid) Object.assign(database.profiles[0], { subscription_status: 'active', expires_at: new Date(Date.now() + 60_000).toISOString() });
+    const before = { ...stream };
+    await reconcileFreeStreamRows({ database, queue, logger: { warn() {} } });
+    assert.deepEqual(stream, before);
+    assert.equal(job.removed, false);
+  }
+});
+
+test('active Free start jobs are marked unrecoverable, not removed while active', async () => {
+  const { queue, job } = setup();
+  job.state = 'active';
+  await discardFreeStreamStartJobs(queue, 's1', { warn() {} });
+  assert.equal(job.discarded, true);
+  assert.equal(job.removed, false);
+});
+
+test('STOP reconciliation stops Free rows even when the local worker has no controller', async () => {
+  const { stream, database, queue } = setup({ status: 'stopping' });
+  let localStopCalls = 0;
+  await reconcileFreeStreamRows({
+    database,
+    queue,
+    activeStreams: new Map(),
+    stopLocalStream: async () => { localStopCalls++; return true; },
+    logger: { warn() {} },
+  });
+  assert.equal(localStopCalls, 0);
+  assert.equal(stream.status, 'stopped');
+  assert.equal(stream.ffmpeg_pid, null);
+});
+
+test('retains usage history because reconciliation only updates stream rows', async () => {
+  const { database, queue } = setup();
+  let ledgerRead = false;
+  database.from = (table) => {
+    assert.notEqual(table, 'free_stream_usage_events');
+    return { select: () => new Query(database, table, 'select'), update: (patch) => new Query(database, table, 'update', patch) };
+  };
+  await reconcileFreeStreamRows({ database, queue, logger: { warn() {} } });
+  assert.equal(ledgerRead, false);
+});
