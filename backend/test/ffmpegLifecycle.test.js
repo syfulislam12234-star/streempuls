@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
-import { scheduleRestartAfterExit, terminateChildAndReleaseCache } from '../ffmpegLifecycle.js';
+import { scheduleRestartAfterExit, terminateChildAndReleaseCache, terminateChildAndWait } from '../ffmpegLifecycle.js';
+import { createFreeStreamQuota } from '../freeStreamQuota.js';
 
 function keepAlive(t) {
   const interval = setInterval(() => {}, 1000);
@@ -127,4 +128,33 @@ test('recovery is suppressed when stop wins during reconnect backoff', async (t)
   });
   await new Promise((resolve) => setTimeout(resolve, 15));
   assert.equal(started, 0);
+});
+
+test('Free quota exhaustion terminates FFmpeg and waits for confirmed child exit', async (t) => {
+  keepAlive(t);
+  let child;
+  const childStops = [];
+  child = new FakeChild((signal, current) => {
+    childStops.push(signal);
+    if (signal === 'SIGTERM') setTimeout(() => current.exit(null, 'SIGTERM'), 10);
+  });
+  const termination = { finished: false };
+  termination.promise = terminateChildAndWait(child, { gracePeriodMs: 100, forceKillWaitMs: 100 })
+    .then((exited) => { termination.finished = true; return exited; });
+  const stops = [];
+  const quota = createFreeStreamQuota({
+    consumeSeconds: async () => ({ tracked: true, used_seconds: 3600, exhausted: true }),
+    stop: async (reason) => {
+      stops.push(reason);
+      assert.equal(termination.finished, false, 'stop must wait for the running FFmpeg child');
+      assert.equal(await termination.promise, true, 'quota stop must confirm child exit');
+    },
+  });
+
+  await quota.addSeconds(1);
+
+  assert.deepEqual(stops, ['Free 3-day streaming quota exhausted']);
+  assert.deepEqual(childStops, ['SIGTERM']);
+  assert.equal(child.exitCode, null);
+  assert.equal(child.signalCode, 'SIGTERM');
 });
