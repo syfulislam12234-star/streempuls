@@ -84,6 +84,7 @@ console.log('===================================================================
 // ----------------------------------------------------------------------------
 const activeStreams = new Map();
 const pendingStreamStarts = new Map();
+const freeStopDirectivesInFlight = new Set();
 const SIGNED_SOURCE_URL_TTL_MS = 24 * 60 * 60 * 1000;
 const SIGNED_SOURCE_REFRESH_SKEW_MS = 5 * 60 * 1000;
 
@@ -1954,8 +1955,20 @@ subClient.on('message', async (channel, message) => {
 
     // Selective Stream Stop Command (Distributed Kill Switch)
     if (channel === 'stream-control-bus' && payload.action === 'STOP' && payload.streamId) {
+      const { data: owner } = await supabase.from('streams').select('user_id').eq('id', payload.streamId).maybeSingle();
+      const profile = owner?.user_id ? await loadFreeQuotaProfile(supabase, owner.user_id) : null;
+      const isFreeStop = isFreeTierProfile(profile);
+      if (isFreeStop && freeStopDirectivesInFlight.has(payload.streamId)) {
+        console.log(`[Stream Control Bus] Ignoring duplicate in-flight Free STOP directive for ${payload.streamId}.`);
+        return;
+      }
+      if (isFreeStop) freeStopDirectivesInFlight.add(payload.streamId);
       console.log(`[Stream Control Bus] Received STOP directive for stream: ${payload.streamId}`);
-      await reconcileStoppedStream(payload.streamId, 'Remote API Gateway STOP command');
+      try {
+        await reconcileStoppedStream(payload.streamId, 'Remote API Gateway STOP command');
+      } finally {
+        if (isFreeStop) freeStopDirectivesInFlight.delete(payload.streamId);
+      }
     }
   } catch (err) {
     console.error('[Redis PubSub Error]', err);

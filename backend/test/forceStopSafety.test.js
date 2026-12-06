@@ -16,6 +16,16 @@ test('force-stop route keeps stream stopping and ownership fields until worker c
   assert.doesNotMatch(handler, /status: 'stopped'|ffmpeg_pid:\s*null|worker_node_id:\s*null/);
 });
 
+test('Free force-stop does not publish STOP for terminal or already-stopping rows', () => {
+  const source = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+  const start = source.indexOf("app.post('/api/streams/:id/force-stop'");
+  const end = source.indexOf("app.get('/api/streams/:id/logs'", start);
+  const handler = source.slice(start, end);
+  assert.match(handler, /isFreeTierProfile\(freeProfile\)[\s\S]*?\['idle', 'stopped', 'failed'\]/);
+  assert.match(handler, /isFreeTierProfile\(freeProfile\)[\s\S]*?currentStatus === 'stopping'/);
+  assert.match(handler, /\.in\('status', \['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping', \.\.\.\(freeProfile/);
+});
+
 test('stale stop does not clear owner or PID when worker cannot prove local process ownership', async () => {
   const row = {
     id: 'test-stream', status: 'stopping', worker_node_id: 'remote-owner',

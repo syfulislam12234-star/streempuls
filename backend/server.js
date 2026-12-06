@@ -26,6 +26,7 @@ import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getDiscountedPrice, getPlanStorageLimitGb, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
 import { createFreeQuotaStartAuthorizer, createFreeQuotaUsageLoader } from './freeQuotaEnforcer.js';
 import { getRollingFreeUsageSeconds } from './freeStreamQuota.js';
+import { isFreeTierProfile } from './freeStreamRecovery.js';
 import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
@@ -2569,6 +2570,23 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
     const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
 
+    const currentStatus = String(streams[index].status || '').toLowerCase();
+    if (SUPABASE_ADMIN_CONFIGURED) {
+      const { data: persisted, error } = await supabase.from('streams').select('status').eq('id', req.params.id).eq('user_id', req.streamUser.id).maybeSingle();
+      if (error) throw error;
+      if (persisted) streams[index].status = persisted.status;
+    }
+    const authoritativeStatus = String(streams[index].status || currentStatus).toLowerCase();
+    const profile = SUPABASE_ADMIN_CONFIGURED
+      ? (await supabase.from('profiles').select('role,plan_tier,subscription_tier,expires_at,subscription_status,paid_plan_tier,paid_plan_expires_at').eq('id', req.streamUser.id).maybeSingle()).data
+      : null;
+    if (profile && isFreeTierProfile(profile) && ['idle', 'stopped', 'failed'].includes(authoritativeStatus)) {
+      return res.status(200).json({ success: true, status: authoritativeStatus, alreadyStopped: true });
+    }
+    if (profile && isFreeTierProfile(profile) && authoritativeStatus === 'stopping') {
+      return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
+    }
+
     streams[index] = {
       ...streams[index],
       // The worker owns the process and confirms the final stopped state. Keeping
@@ -2608,15 +2626,29 @@ app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req,
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
 
     const streamId = req.params.id;
+    let freeProfile = null;
     if (SUPABASE_ADMIN_CONFIGURED) {
       const { data: persisted, error: lookupError } = await supabase.from('streams')
-        .select('id,user_id,worker_node_id')
+        .select('id,user_id,worker_node_id,status')
         .eq('id', streamId)
         .eq('user_id', req.streamUser.id)
         .maybeSingle();
       if (lookupError) throw lookupError;
       if (!persisted) return res.status(404).json({ success: false, error: 'Stream not found' });
       streams[index].worker_node_id = persisted.worker_node_id;
+      streams[index].status = persisted.status;
+      const { data: profile, error: profileError } = await supabase.from('profiles')
+        .select('role,plan_tier,subscription_tier,expires_at,subscription_status,paid_plan_tier,paid_plan_expires_at')
+        .eq('id', req.streamUser.id).maybeSingle();
+      if (profileError) throw profileError;
+      freeProfile = profile;
+    }
+    const currentStatus = String(streams[index].status || '').toLowerCase();
+    if (freeProfile && isFreeTierProfile(freeProfile) && ['idle', 'stopped', 'failed'].includes(currentStatus)) {
+      return res.status(200).json({ success: true, status: currentStatus, alreadyStopped: true });
+    }
+    if (freeProfile && isFreeTierProfile(freeProfile) && currentStatus === 'stopping') {
+      return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
     }
     const now = new Date().toISOString();
     if (SUPABASE_ADMIN_CONFIGURED) {
@@ -2626,9 +2658,12 @@ app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req,
       update = streams[index].worker_node_id
         ? update.eq('worker_node_id', streams[index].worker_node_id)
         : update.is('worker_node_id', null);
-      update = update.in('status', ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping', 'stopped', 'idle', 'failed', 'ERROR']);
-      const { error } = await update;
+      update = update.in('status', ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping', ...(freeProfile && isFreeTierProfile(freeProfile) ? [] : ['stopped', 'idle', 'failed', 'ERROR'])]);
+      const { data: claimed, error } = await update.select('id').maybeSingle();
       if (error) throw error;
+      if (freeProfile && isFreeTierProfile(freeProfile) && !claimed) {
+        return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
+      }
     }
     streams[index] = {
       ...streams[index], status: 'stopping', updated_at: now,
