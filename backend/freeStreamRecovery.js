@@ -28,6 +28,8 @@ export async function discardFreeStreamStartJobs(queue, streamId, logger = conso
 }
 
 export async function stopFreeStreamRow({ database, row, now = new Date().toISOString() }) {
+  const status = String(row?.status || '').toLowerCase();
+  if (!['queued', 'starting', 'live', 'active', 'running', 'reconnecting', 'stopping', 'stopped', 'failed'].includes(status)) return false;
   let query = database.from('streams').update({
     status: 'stopped',
     ffmpeg_pid: null,
@@ -62,7 +64,7 @@ export async function reconcileFreeStreamRows({ database, queue, activeStreams =
   }
   const { data: rows, error } = await database.from('streams')
     .select('id,user_id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
-    .in('status', ['queued', 'starting', 'live', 'active', 'running', 'reconnecting', 'stopping', 'stopped', 'failed']);
+    .in('status', ['idle', 'queued', 'starting', 'live', 'active', 'running', 'reconnecting', 'stopping', 'stopped', 'failed']);
   if (error) throw error;
 
   const cutoff = Date.now() - 10_000;
@@ -71,8 +73,16 @@ export async function reconcileFreeStreamRows({ database, queue, activeStreams =
     const updatedAt = Date.parse(row.updated_at || '');
     const stale = !Number.isFinite(heartbeat) || heartbeat < cutoff
       || (row.status === 'starting' && !Number.isFinite(heartbeat) && updatedAt < cutoff);
-    const isStopped = String(row.status).toLowerCase() === 'stopped';
-    if (!stale && !isStopped) continue;
+    const rowStatus = String(row.status).toLowerCase();
+    if (rowStatus === 'idle') continue;
+    const isStopped = rowStatus === 'stopped';
+    const isFailed = rowStatus === 'failed';
+    const explicitlyTerminal = isStopped || isFailed;
+    const hasNoProcessOrJob = row.ffmpeg_pid == null
+      && !activeStreams.has(row.id)
+      && !pendingStreamStarts.has(row.id)
+      && !queuedJobs.some((job) => job.name === 'start-stream' && job.data?.streamId === row.id && ['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized'].includes(job.state));
+    if (!stale && !isStopped && !isFailed) continue;
     let profile;
     try {
       const { data, error: profileError } = await database.from('profiles')
@@ -91,7 +101,18 @@ export async function reconcileFreeStreamRows({ database, queue, activeStreams =
     await discardFreeStreamStartJobs(queue, row.id, logger);
 
     const controller = activeStreams.get(row.id);
-    if (controller) {
+    if (explicitlyTerminal && controller) {
+      controller.isIntentionalStop = true;
+      controller.cancelRestart?.();
+      const stopped = stopLocalStream
+        ? await stopLocalStream(controller, row)
+        : await controller.stop('Free stream terminal-state enforcement');
+      if (!stopped) {
+        logger.warn(`[Free Stream Recovery] Could not confirm process stop for terminal stream ${row.id}.`);
+        continue;
+      }
+    }
+    if (controller && !explicitlyTerminal) {
       controller.isIntentionalStop = true;
       controller.cancelRestart?.();
       const stopped = stopLocalStream

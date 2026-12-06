@@ -185,8 +185,16 @@ async function finalizeFreeStreamStopWithoutLocalController(streamId) {
   if (profileError) throw profileError;
   if (!profile || !isFreeTierProfile(profile)) return false;
   await discardFreeStreamStartJobs(streamQueue, streamId);
+  if (String(row.status).toLowerCase() === 'stopped' && row.ffmpeg_pid == null) return true;
+  if (String(row.status).toLowerCase() !== 'stopping') return false;
   const stopped = await stopFreeStreamRow({ database: supabase, row });
-  if (!stopped) console.warn(`[Free Stream STOP] Ownership or status changed before finalizing ${streamId}; leaving the newer row untouched.`);
+  if (!stopped) {
+    const { data: latest, error: latestError } = await supabase.from('streams')
+      .select('status,ffmpeg_pid').eq('id', streamId).maybeSingle();
+    if (latestError) throw latestError;
+    if (String(latest?.status).toLowerCase() === 'stopped' && latest?.ffmpeg_pid == null) return true;
+    console.warn(`[Free Stream STOP] Ownership or status changed before finalizing ${streamId}; leaving the newer row untouched.`);
+  }
   return stopped;
 }
 
@@ -1831,7 +1839,9 @@ streamWorker.on('failed', (job, err) => {
           .select('id,user_id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
           .eq('id', job.data.streamId).eq('user_id', job.data.userId).maybeSingle();
         if (error) throw error;
-        if (row) await stopFreeStreamRow({ database: supabase, row });
+        if (row && ['queued', 'starting', 'live', 'active', 'running', 'reconnecting', 'stopping'].includes(String(row.status).toLowerCase())) {
+          await stopFreeStreamRow({ database: supabase, row });
+        }
       } catch (failureError) {
         console.error(`[Free Stream Recovery] Failed-job cleanup failed for ${job.data.streamId}:`, failureError?.message || failureError);
       }
@@ -1851,7 +1861,9 @@ streamWorker.on('stalled', (jobId) => {
       const { data: row, error } = await supabase.from('streams').select('id,user_id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
         .eq('id', job.data.streamId).eq('user_id', job.data.userId).maybeSingle();
       if (error) throw error;
-      if (row) await stopFreeStreamRow({ database: supabase, row });
+      if (row && ['queued', 'starting', 'live', 'active', 'running', 'reconnecting', 'stopping'].includes(String(row.status).toLowerCase())) {
+        await stopFreeStreamRow({ database: supabase, row });
+      }
     } catch (error) {
       console.error(`[Free Stream Recovery] Stalled-job cleanup failed for ${jobId}:`, error?.message || error);
     }

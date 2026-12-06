@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { discardFreeStreamStartJobs, reconcileFreeStreamRows } from '../freeStreamRecovery.js';
+import { discardFreeStreamStartJobs, reconcileFreeStreamRows, stopFreeStreamRow } from '../freeStreamRecovery.js';
 
 class Query {
   constructor(db, table, action, payload) { Object.assign(this, { db, table, action, payload, filters: [] }); }
@@ -49,6 +49,33 @@ test('paid and fresh rows are not modified or have jobs discarded', async () => 
     assert.deepEqual(stream, before);
     assert.equal(job.removed, false);
   }
+});
+
+test('idle Free row without a process, pending start or quota breach stays idle', async () => {
+  const { stream, database, queue } = setup({ status: 'idle', heartbeatAgeMs: 60_000 });
+  stream.ffmpeg_pid = null;
+  queue.jobs[0].removed = true;
+  await reconcileFreeStreamRows({ database, queue, logger: { warn() {} } });
+  assert.equal(stream.status, 'idle');
+  assert.equal(stream.ffmpeg_pid, null);
+});
+
+test('failed-job cleanup does not stop an idle row', async () => {
+  const { stream, database } = setup({ status: 'idle' });
+  stream.ffmpeg_pid = null;
+  assert.equal(await stopFreeStreamRow({ database, row: stream }), false);
+  assert.equal(stream.status, 'idle');
+});
+
+test('STOP row finalization refuses idle Free rows but accepts stopping rows', async () => {
+  const { stream, database } = setup({ status: 'idle' });
+  stream.ffmpeg_pid = null;
+  assert.equal(await stopFreeStreamRow({ database, row: stream }), false);
+  assert.equal(stream.status, 'idle');
+  stream.status = 'stopping';
+  assert.equal(await stopFreeStreamRow({ database, row: stream }), true);
+  assert.equal(stream.status, 'stopped');
+  assert.equal(stream.ffmpeg_pid, null);
 });
 
 test('active Free start jobs are marked unrecoverable, not removed while active', async () => {
