@@ -788,19 +788,29 @@ async function getSupabaseUserProfile(user: any): Promise<UserProfile> {
     : fallbackProfile;
   if (profile) {
     const sessionClient = getSupabaseSessionClient();
-    const { data: usageEvents, error: usageError } = await sessionClient
-      .from('free_stream_usage_events')
-      .select('seconds_used, recorded_at')
-      .eq('user_id', user.id)
-      .gte('recorded_at', new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString());
+    const usageEvents: Array<{ seconds_used: number; recorded_at: string }> = [];
+    let usageError: any = null;
+    for (let from = 0; ; from += 1000) {
+      const { data: page, error } = await sessionClient
+        .from('free_stream_usage_events')
+        .select('seconds_used, recorded_at')
+        .eq('user_id', user.id)
+        .order('recorded_at', { ascending: true })
+        .range(from, from + 999);
+      if (error) {
+        usageError = error;
+        break;
+      }
+      usageEvents.push(...(page || []));
+      if (!page || page.length < 1000) break;
+    }
     let queriedRollingSeconds: number | null = null;
-    if (!usageError && usageEvents) {
+    if (!usageError) {
       profileWithFallback.free_stream_usage_events = usageEvents;
-      const cutoff = Date.now() - 72 * 60 * 60 * 1000;
       queriedRollingSeconds = Math.min(3600, usageEvents.reduce(
         (sum: number, event: { seconds_used: number; recorded_at?: string | number }) => {
           const recordedAt = typeof event.recorded_at === 'number' ? event.recorded_at : Date.parse(String(event.recorded_at || ''));
-          return Number.isFinite(recordedAt) && recordedAt >= cutoff && recordedAt <= Date.now()
+          return Number.isFinite(recordedAt) && recordedAt <= Date.now()
             ? sum + Math.max(0, Math.floor(Number(event.seconds_used) || 0)) : sum;
         }, 0,
       ));

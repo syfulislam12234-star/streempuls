@@ -96,10 +96,9 @@ const hasValidPaidPlan = (profile: UserProfile | null | undefined): boolean => {
 };
 
 const getRollingFreeUsage = (profile: UserProfile | null | undefined): number => {
-  const cutoff = Date.now() - 72 * 60 * 60 * 1000;
   return Math.min(3600, (profile?.free_stream_usage_events || []).reduce((sum, event) => {
     const recordedAt = parseSubscriptionDate(event.recorded_at);
-    return recordedAt !== null && recordedAt >= cutoff && recordedAt <= Date.now()
+    return recordedAt !== null && recordedAt <= Date.now()
       ? sum + Math.max(0, Math.floor(Number(event.seconds_used) || 0)) : sum;
   }, 0));
 };
@@ -345,7 +344,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
         return;
       }
       setActionError(err.code === 'FREE_LIFETIME_QUOTA_EXHAUSTED'
-        ? 'Your Free 3-day streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to start streaming again.'
+        ? 'Your Free streaming limit of 60 minutes has been reached. Upgrade to a paid plan to start streaming again.'
         : err.code === 'STREAM_SLOT_LIMIT_REACHED'
           ? `${err.message} Active: ${err.activeCount} / ${err.maxAllowed}.`
           : err.message || 'Unable to start live stream. Please check your destination key.');
@@ -444,13 +443,13 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
       {isFreeQuotaExhausted && !isPaidPlanActive && (
         <section role="alert" className="flex flex-col gap-3 rounded-2xl border border-amber-700/60 bg-amber-950/50 p-4 text-sm text-amber-100 sm:flex-row sm:items-center sm:justify-between">
-          <span>Your Free 3-day streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to start streaming again.</span>
+          <span>Your Free streaming limit of 60 minutes has been reached. Upgrade to a paid plan to start streaming again.</span>
           {onOpenPlanModal && <button type="button" onClick={onOpenPlanModal} className="shrink-0 rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950 hover:bg-amber-400">Upgrade plan</button>}
         </section>
       )}
 
       {quotaProfileTier === 'free' && !isFreeQuotaExhausted && (
-        <div className="text-xs text-slate-400">Free streaming used in the last 3 days: {Math.floor(freeQuotaUsedSeconds / 60)} of 60 minutes.</div>
+        <div className="text-xs text-slate-400">Free streaming used: {Math.floor(freeQuotaUsedSeconds / 60)} of 60 minutes (total).</div>
       )}
 
       {/* ==================================================================== */}
