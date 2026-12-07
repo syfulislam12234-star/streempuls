@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createFreeStreamQuota, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, isFreeQuotaExhausted, loadFreeQuotaProfile } from '../freeStreamQuota.js';
+import { createFreeStreamQuota, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, isFreeQuotaExhausted, loadFreeQuotaProfile, loadFreeQuotaUsageEvents } from '../freeStreamQuota.js';
 import { createFreeQuotaStartAuthorizer } from '../freeQuotaEnforcer.js';
 
 test('start authorizer blocks an exhausted Free lifetime ledger while retaining event history', async () => {
@@ -211,6 +211,8 @@ test('worker quota lookup fetches the latest profile and rolling usage events', 
     select(columns) { calls.push(['select', table, columns]); return this; },
     eq(column, value) { calls.push(['eq', table, column, value]); return this; },
     gte(column, value) { calls.push(['gte', table, column, value]); return this; },
+    order() { return this; },
+    range() { return this; },
     async maybeSingle() { return { data: { plan_tier: 'free' }, error: null }; },
     then(resolve) { resolve({ data: [{ seconds_used: 300, recorded_at: new Date().toISOString() }], error: null }); },
   });
@@ -221,6 +223,33 @@ test('worker quota lookup fetches the latest profile and rolling usage events', 
   assert.equal(calls[0][1], 'profiles');
   assert.equal(calls.some((call) => call[1] === 'free_stream_usage_events'), true);
   assert.equal(calls.some((call) => call[0] === 'gte'), false, 'lifetime query must not filter old usage events');
+});
+
+test('usage event lookup pages through all rows beyond the PostgREST response limit', async () => {
+  const rows = Array.from({ length: 2500 }, (_, index) => ({
+    seconds_used: 1,
+    recorded_at: new Date(index * 1000).toISOString(),
+  }));
+  const ranges = [];
+  const database = {
+    from() {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        order() { return this; },
+        range(from, to) {
+          ranges.push([from, to]);
+          this.page = rows.slice(from, to + 1);
+          return this;
+        },
+        then(resolve) { resolve({ data: this.page, error: null }); },
+      };
+    },
+  };
+  const events = await loadFreeQuotaUsageEvents(database, 'owner');
+  assert.equal(events.length, 2500);
+  assert.equal(getRollingFreeUsageSeconds(events), 2500);
+  assert.deepEqual(ranges, [[0, 999], [1000, 1999], [2000, 2999]]);
 });
 
 test('stops a live Free stream when lifetime usage reaches 3600 seconds', async () => {

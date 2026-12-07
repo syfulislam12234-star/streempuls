@@ -77,11 +77,18 @@ export async function inspectFreeQuotaAtWorkerEntry({ userId, loadProfile, markE
 }
 
 export async function loadFreeQuotaUsageEvents(database, userId, nowMs = Date.now()) {
-  const { data, error } = await database.from('free_stream_usage_events')
-    .select('seconds_used, recorded_at')
-    .eq('user_id', userId);
-  if (error) throw error;
-  return data || [];
+  const events = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await database.from('free_stream_usage_events')
+      .select('seconds_used, recorded_at')
+      .eq('user_id', userId)
+      .order('recorded_at', { ascending: true })
+      .range(from, from + 999);
+    if (error) throw error;
+    const page = data || [];
+    events.push(...page);
+    if (page.length < 1000) return events;
+  }
 }
 
 export async function loadFreeQuotaProfile(database, userId) {
