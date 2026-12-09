@@ -1,0 +1,63 @@
+services:
+  stream-worker-node:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+      no_cache: true
+    pull_policy: build
+    restart: on-failure
+    stop_grace_period: 30s
+    environment:
+      - NODE_ENV=production
+      - QUEUE_NAME=${QUEUE_NAME:-streaming-queue}
+      - REDIS_URL=${REDIS_URL:?REDIS_URL is required}
+      - WORKER_NODE_ID=${WORKER_NODE_ID:?WORKER_NODE_ID is required}
+      - MAX_CONCURRENT_STREAMS=${MAX_CONCURRENT_STREAMS:-10}
+      - MAX_RESTART_RETRIES=${MAX_RESTART_RETRIES:-5}
+      - WORKER_CONCURRENCY=${WORKER_CONCURRENCY:-10}
+      # Keep MEMORY_CEILING_MB below WORKER_MEMORY so the worker can stop streams before container OOM.
+      - MEMORY_CEILING_MB=${MEMORY_CEILING_MB:-1850}
+      - UPLOADS_DIR=${UPLOADS_DIR:-/app/uploads}
+      - VIDEO_CACHE_DIR=${VIDEO_CACHE_DIR:-/app/video-cache}
+      - VIDEO_CACHE_MIN_FREE_BYTES=${VIDEO_CACHE_MIN_FREE_BYTES:-1073741824}
+      - VIDEO_CACHE_DOWNLOAD_CONCURRENCY=${VIDEO_CACHE_DOWNLOAD_CONCURRENCY:-2}
+      - STORAGE_PROVIDER=${STORAGE_PROVIDER:-supabase}
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+      - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
+      - SUPABASE_STORAGE_BUCKET=${SUPABASE_STORAGE_BUCKET:-stream-assets}
+      - CLOUDFLARE_R2_ACCOUNT_ID=${CLOUDFLARE_R2_ACCOUNT_ID:-}
+      - CLEAN_QUEUE=${CLEAN_QUEUE:-false}
+      - CLOUDFLARE_R2_ACCESS_KEY_ID=${CLOUDFLARE_R2_ACCESS_KEY_ID:-${AWS_ACCESS_KEY_ID:-}}
+      - CLOUDFLARE_R2_SECRET_ACCESS_KEY=${CLOUDFLARE_R2_SECRET_ACCESS_KEY:-${AWS_SECRET_ACCESS_KEY:-}}
+      - CLOUDFLARE_R2_ENDPOINT=${CLOUDFLARE_R2_ENDPOINT:-}
+      - CLOUDFLARE_R2_BUCKET_NAME=${CLOUDFLARE_R2_BUCKET_NAME:-stream-assets}
+      - CLOUDFLARE_R2_BUCKET=${CLOUDFLARE_R2_BUCKET:-stream-assets}
+      - CLOUDFLARE_R2_PUBLIC_DOMAIN=${CLOUDFLARE_R2_PUBLIC_DOMAIN:-}
+      - STREAM_TIER=free
+      - USERS_PER_CONTAINER=10
+    volumes:
+      - video-cache:/app/video-cache
+    healthcheck:
+      test: ["CMD", "node", "healthcheck-worker.js"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+    deploy:
+      resources:
+        limits:
+          cpus: ${WORKER_CPUS:-1.5}
+          memory: ${WORKER_MEMORY:-2048M}
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+volumes:
+  video-cache:
+    driver: local
