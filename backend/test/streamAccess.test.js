@@ -123,6 +123,7 @@ test('new custom-auth users are upserted into public.profiles with conflict hand
   assert.equal(insertedUser.created_at, user.created_at);
   assert.equal(insertedUser.subscription_status, 'unpaid');
   assert.equal(insertedUser.channel_limit, 4);
+  assert.equal(insertedUser.max_bitrate_kbps, 8000);
   assert.equal(insertedUser.full_name, 'new');
   assert.equal(insertedUser.password_hash, user.password_hash);
   assert.equal(insertedUser.auth_token_hash, user.auth_token_hash);
@@ -168,6 +169,22 @@ test('profile upsert excludes fields outside the public.profiles schema', async 
   assert.equal(insertedUser.auth_token_hash, 'token-hash');
   assert.equal(Object.hasOwn(insertedUser, 'password'), false);
   assert.equal(Object.hasOwn(insertedUser, 'clientOnly'), false);
+});
+
+test('profile upsert falls back to the weekly plan bitrate and a safe default for unknown tiers', async () => {
+  const saved = [];
+  const database = {
+    from() {
+      return { async upsert(user) { saved.push(user); return { error: null }; } };
+    },
+  };
+  const credentials = { id: 'new-user', email: 'new@example.test', password_hash: 'hash', auth_token_hash: 'token-hash' };
+
+  await upsertUserToSupabase({ ...credentials, subscription_tier: 'weekly' }, database);
+  await upsertUserToSupabase({ ...credentials, id: 'other-user', subscription_tier: 'unknown' }, database);
+
+  assert.equal(saved[0].max_bitrate_kbps, 6000);
+  assert.equal(saved[1].max_bitrate_kbps, 4000);
 });
 
 test('enterprise profiles schema includes custom-auth credentials and legacy migration', () => {

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
+import { getTierConfig } from './planCatalog.js';
 import { DATA_STORE, createStoredUser as createStoredUserRow, updateUser as updateUserRow, getUserByEmail, listUsers as listUsersRow, readJsonStore, writeJsonStore, verifyStoredPassword as verifyPasswordHash } from './dataStore.js';
 
 const USERS_FILE = path.join(
@@ -110,7 +111,7 @@ export async function upsertUserToSupabase(user, database = supabase) {
     duration_days: user.duration_days ?? 3,
     max_stream_seconds: user.max_stream_seconds ?? null,
     max_height: user.max_height ?? null,
-    max_bitrate_kbps: user.max_bitrate_kbps ?? null,
+    max_bitrate_kbps: user.max_bitrate_kbps ?? getTierConfig(subscriptionTier).max_bitrate_kbps ?? 4500,
     storage_limit_gb: user.storage_limit_gb ?? null,
     hour_limit: user.hour_limit ?? 10,
     has_watermark: user.has_watermark ?? true,
