@@ -34,7 +34,7 @@ test('plan catalog keeps defaults when Supabase is unavailable', async () => {
   assert.equal(getTierConfig('starter').storage_limit_gb, 10, 'starter alias uses Basic storage quota');
   assert.deepEqual(
     ['basic', 'pro', 'business'].map((tier) => getDiscountedPrice(tier)),
-    [804, 2345, 5360],
+    [800, 2345, 5360],
   );
   assert.deepEqual(
     ['free', 'weekly', 'basic', 'pro', 'business'].map((tier) => {
@@ -65,6 +65,7 @@ test('tier config merges catalog values over defaults', async () => {
           data: [{
             ...DEFAULT_PLAN_CATALOG[3],
             price_bdt: 3750,
+            discounted_price_bdt: 2513,
             channel_limit: 4,
             max_stream_seconds: null,
             features: ['Updated feature'],

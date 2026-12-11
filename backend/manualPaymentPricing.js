@@ -2,12 +2,6 @@ import { getTierConfig } from './planCatalog.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 
 const FIXED_COUPON_DISCOUNTS = Object.freeze({ basic: 100, pro: 150 });
-const SALE_DISCOUNT_PERCENT = 33;
-
-function calculateDiscountedPrice(originalPrice) {
-  return Math.round(originalPrice * ((100 - SALE_DISCOUNT_PERCENT) / 100));
-}
-
 /** Resolve all manual-payment amounts from server-owned plan and coupon data. */
 export async function resolveManualPaymentPricing({ planTier, couponCode, buyerUserId }, {
   getTierConfigForPurchase = getTierConfig,
@@ -20,9 +14,10 @@ export async function resolveManualPaymentPricing({ planTier, couponCode, buyerU
   }
   // The catalog owns the sale price. Do not accept a browser-supplied amount,
   // even when a coupon is also present.
-  const discountedPrice = Number.isFinite(Number(plan?.discounted_price))
-    ? Number(plan.discounted_price)
-    : planTier === 'weekly' ? originalPrice : calculateDiscountedPrice(originalPrice);
+  const discountedPriceValue = plan?.discounted_price_bdt ?? plan?.discounted_price;
+  const discountedPrice = Number.isFinite(Number(discountedPriceValue))
+    ? Number(discountedPriceValue)
+    : originalPrice;
   const basePrice = Math.max(0, discountedPrice);
   const planDiscountBdt = Math.max(0, originalPrice - basePrice);
 

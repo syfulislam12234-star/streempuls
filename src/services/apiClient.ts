@@ -14,6 +14,7 @@ export interface PlanCatalogEntry {
   tier: SubscriptionTier;
   display_name: string;
   price_bdt: number;
+  discounted_price_bdt?: number;
   discounted_price?: number;
   duration_days: number;
   channel_limit: number;
@@ -39,6 +40,10 @@ export const DEFAULT_PLAN_CATALOG: PlanCatalogEntry[] = [
   { tier: 'pro', display_name: 'Pro Plan', price_bdt: 3500, duration_days: 30, channel_limit: 3, video_limit: 3, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: '3 stream slots · 30 GB storage · continuous streaming', is_popular: true, features: ['3 Stream Slots live broadcast', '3 Videos live loops', '720p HD or 1080p Full HD quality', 'Secure 30 GB video storage', 'Free live backup for uninterrupted streaming', 'Non-stop 24/7 continuous streaming', 'Brand-Free (No Watermark)'], display_order: 4, is_active: true },
   { tier: 'business', display_name: 'Business Plan', price_bdt: 8000, duration_days: 30, channel_limit: 5, video_limit: 5, hour_limit: null, has_watermark: false, is_brand_free: true, badge_text: '30 Days', price_note: '5 stream slots · 50 GB storage · continuous streaming', is_popular: false, features: ['5 Stream Slots live broadcast', '5 Videos live loops', '1080p Full HD quality', 'Secure 50 GB video storage'], display_order: 5, is_active: true },
 ];
+
+for (const plan of DEFAULT_PLAN_CATALOG) {
+  plan.discounted_price_bdt = ({ free: 0, weekly: 300, basic: 800, pro: 2345, business: 5360 } as const)[plan.tier];
+}
 
 const PLAN_STORAGE_LIMITS_GB: Record<SubscriptionTier, number> = { free: 2, weekly: 5, basic: 10, pro: 30, business: 50 };
 

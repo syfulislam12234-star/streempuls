@@ -3,6 +3,7 @@
 
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS free_seconds_used BIGINT NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS discounted_price_bdt NUMERIC(10,2) NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS free_plan_claimed BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS plan_tier TEXT DEFAULT 'free',
   ADD COLUMN IF NOT EXISTS subscription_tier TEXT NOT NULL DEFAULT 'free',
@@ -115,6 +116,7 @@ ALTER TABLE public.app_plans
   ALTER COLUMN tier TYPE TEXT USING tier::text,
   ADD COLUMN IF NOT EXISTS display_name TEXT,
   ADD COLUMN IF NOT EXISTS price_bdt NUMERIC(10,2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS discounted_price_bdt NUMERIC(10,2) NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS duration_days INTEGER,
   ADD COLUMN IF NOT EXISTS channel_limit INTEGER NOT NULL DEFAULT 1,
   ADD COLUMN IF NOT EXISTS video_limit INTEGER NOT NULL DEFAULT 1,
@@ -193,6 +195,18 @@ ON CONFLICT (tier) DO UPDATE SET
   is_active = EXCLUDED.is_active,
   is_visible = EXCLUDED.is_visible,
   updated_at = now();
+
+UPDATE public.app_plans
+SET discounted_price_bdt = CASE tier
+  WHEN 'free' THEN 0
+  WHEN 'weekly' THEN 300
+  WHEN 'basic' THEN 800
+  WHEN 'pro' THEN 2345
+  WHEN 'business' THEN 5360
+  ELSE price_bdt
+END
+WHERE (discounted_price_bdt = 0 AND tier <> 'free')
+   OR (tier = 'basic' AND discounted_price_bdt = 804);
 
 ALTER TABLE public.app_plans ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.app_plans FROM anon, authenticated;

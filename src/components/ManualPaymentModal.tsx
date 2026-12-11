@@ -74,7 +74,8 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const MAX_SCREENSHOT_FILE_BYTES = 20 * 1024 * 1024;
   const ACCEPTED_SCREENSHOT_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
-  const basePriceBdt = priceBdt ?? DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier)?.discounted_price ?? Math.round((DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier)?.price_bdt ?? 0) * 0.67);
+  const fallbackPlan = DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier);
+  const basePriceBdt = Number.isFinite(priceBdt) ? priceBdt : fallbackPlan?.discounted_price_bdt ?? fallbackPlan?.price_bdt ?? 0;
   const planOriginalPriceBdt = originalPriceBdt ?? DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier)?.price_bdt ?? basePriceBdt;
   const discountBdt = appliedPromo && planTier !== 'business'
     ? Math.min(appliedPromo.discountBdt, basePriceBdt)
@@ -508,7 +509,10 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
               </div>
               <div className="flex justify-between items-center text-slate-300">
                 <span>Standard Price:</span>
-                <span className="font-mono">{basePriceBdt.toLocaleString()} BDT</span>
+                <span className="font-mono">
+                  {planOriginalPriceBdt > basePriceBdt && <span className="text-slate-500 line-through mr-2">{planOriginalPriceBdt.toLocaleString()} BDT</span>}
+                  {basePriceBdt.toLocaleString()} BDT
+                </span>
               </div>
 
               {appliedPromo && (

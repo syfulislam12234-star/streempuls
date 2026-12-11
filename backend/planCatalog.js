@@ -1,34 +1,28 @@
 import { supabase } from './supabase.js';
 
-const PLAN_COLUMNS = 'tier,display_name,price_bdt,duration_days,channel_limit,video_limit,hour_limit,max_stream_seconds,max_height,max_bitrate_kbps,storage_limit_gb,has_watermark,is_brand_free,badge_text,price_note,is_popular,features,display_order,is_active,is_visible';
-const SALE_DISCOUNT_PERCENT = 33;
-const DISCOUNTED_PLAN_TIERS = new Set(['basic', 'pro', 'business']);
-
-function calculateDiscountedPrice(tier, originalPrice) {
-  const price = Number(originalPrice);
-  if (!Number.isFinite(price) || price < 0) return 0;
-  return DISCOUNTED_PLAN_TIERS.has(tier)
-    ? Math.round(price * ((100 - SALE_DISCOUNT_PERCENT) / 100))
-    : price;
-}
+const PLAN_COLUMNS = 'tier,display_name,price_bdt,discounted_price_bdt,duration_days,channel_limit,video_limit,hour_limit,max_stream_seconds,max_height,max_bitrate_kbps,storage_limit_gb,has_watermark,is_brand_free,badge_text,price_note,is_popular,features,display_order,is_active,is_visible';
+const DEFAULT_PAYABLE_PRICES = Object.freeze({ free: 0, weekly: 300, basic: 800, pro: 2345, business: 5360 });
 
 function withDiscountedPrice(plan) {
+  const explicitPrice = Number(plan.discounted_price_bdt ?? plan.discounted_price);
   return {
     ...plan,
-    discounted_price: calculateDiscountedPrice(plan.tier, plan.price_bdt),
+    discounted_price_bdt: Number.isFinite(explicitPrice) && explicitPrice >= 0
+      ? explicitPrice
+      : DEFAULT_PAYABLE_PRICES[plan.tier] ?? Number(plan.price_bdt) ?? 0,
   };
 }
 
 export const DEFAULT_PLAN_CATALOG = [
   {
-    tier: 'free', display_name: 'Free Plan', price_bdt: 0, duration_days: 0, channel_limit: 1, video_limit: 1,
+    tier: 'free', display_name: 'Free Plan', price_bdt: 0, discounted_price_bdt: 0, duration_days: 0, channel_limit: 1, video_limit: 1,
     hour_limit: 1, max_stream_seconds: 3600, storage_limit_gb: 2, max_height: 720, max_bitrate_kbps: 4000, has_watermark: true, is_brand_free: false, badge_text: '60 Minutes Lifetime',
     price_note: '2 GB storage · 60 minutes of lifetime streaming · 720p HD', is_popular: false,
     features: ['1 Stream Slot live broadcast', '1 Video live loop', '2 GB video storage', '60 minutes of lifetime streaming (never resets)', 'Crystal-clear 720p HD quality', 'No live backup', 'Automated "Power of StreamPulse" watermark & app link in description'],
     display_order: 1, is_active: true,
   },
   {
-    tier: 'weekly', display_name: '7-Day Plan', price_bdt: 300, duration_days: 7, channel_limit: 1, video_limit: 1,
+    tier: 'weekly', display_name: '7-Day Plan', price_bdt: 300, discounted_price_bdt: 300, duration_days: 7, channel_limit: 1, video_limit: 1,
     hour_limit: null, max_stream_seconds: null, storage_limit_gb: 5, has_watermark: false, is_brand_free: true, badge_text: '7 Days',
     max_height: 1080, max_bitrate_kbps: 6000,
     price_note: '7-day subscription · 1 stream slot · 5 GB storage', is_popular: false,
@@ -36,7 +30,7 @@ export const DEFAULT_PLAN_CATALOG = [
     display_order: 2, is_active: true,
   },
   {
-    tier: 'basic', display_name: 'Basic Plan', price_bdt: 1200, duration_days: 30, channel_limit: 1, video_limit: 1,
+    tier: 'basic', display_name: 'Basic Plan', price_bdt: 1200, discounted_price_bdt: 800, duration_days: 30, channel_limit: 1, video_limit: 1,
     hour_limit: null, storage_limit_gb: 10, has_watermark: false, is_brand_free: true, badge_text: '30 Days',
     max_height: 1080, max_bitrate_kbps: 6000,
     price_note: '1 stream slot · 10 GB storage · continuous streaming', is_popular: false,
@@ -44,7 +38,7 @@ export const DEFAULT_PLAN_CATALOG = [
     display_order: 3, is_active: true,
   },
   {
-    tier: 'pro', display_name: 'Pro Plan', price_bdt: 3500, duration_days: 30, channel_limit: 3, video_limit: 3,
+    tier: 'pro', display_name: 'Pro Plan', price_bdt: 3500, discounted_price_bdt: 2345, duration_days: 30, channel_limit: 3, video_limit: 3,
     hour_limit: null, storage_limit_gb: 30, has_watermark: false, is_brand_free: true, badge_text: '30 Days',
     max_height: 1080, max_bitrate_kbps: 8000,
     price_note: '3 stream slots · 30 GB storage · continuous streaming', is_popular: true,
@@ -52,7 +46,7 @@ export const DEFAULT_PLAN_CATALOG = [
     display_order: 4, is_active: true,
   },
   {
-    tier: 'business', display_name: 'Business Plan', price_bdt: 8000, duration_days: 30, channel_limit: 5, video_limit: 5,
+    tier: 'business', display_name: 'Business Plan', price_bdt: 8000, discounted_price_bdt: 5360, duration_days: 30, channel_limit: 5, video_limit: 5,
     hour_limit: null, storage_limit_gb: 50, has_watermark: false, is_brand_free: true, badge_text: '30 Days',
     max_height: 1080, max_bitrate_kbps: 8000,
     price_note: '5 stream slots · 50 GB storage · continuous streaming', is_popular: false,
@@ -124,7 +118,7 @@ export function getTierConfig(tier) {
 
 /** The 33%-off amount used for every paid-plan checkout. */
 export function getDiscountedPrice(tier) {
-  return getPlanSync(tier).discounted_price;
+  return getPlanSync(tier).discounted_price_bdt;
 }
 
 export function startPlanCatalogRefresh() {
