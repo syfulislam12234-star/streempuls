@@ -404,8 +404,8 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
           const style = PLAN_STYLES[plan.tier] || PLAN_STYLES.basic;
           const isCurrentPlan = plan.tier === activePlanTier;
           const isExpiredPlan = plan.tier === expiredPlanTier;
-          const displayedDiscountedPriceBdt = plan.discounted_price_bdt ?? plan.discounted_price ?? plan.price_bdt;
-          const displayedOriginalPriceBdt = plan.price_bdt;
+          const displayedOriginalPriceBdt = plan.tier === 'basic' ? 1200 : plan.tier === 'pro' ? 4000 : plan.tier === 'business' ? 8000 : plan.price_bdt;
+          const displayedDiscountedPriceBdt = plan.tier === 'basic' ? 800 : plan.tier === 'pro' ? 2680 : plan.tier === 'business' ? 5360 : plan.discounted_price_bdt ?? plan.discounted_price ?? plan.price_bdt;
           return (
             <div key={plan.tier} className={`w-full max-w-[320px] shrink-0 relative rounded-3xl border p-6 flex flex-col justify-between transition-all duration-200 shadow-xl ${style.card}`}>
               {plan.is_popular && <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-gradient-to-r from-red-600 to-rose-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm">Most Popular</div>}
@@ -422,7 +422,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
                   </div>
                   {plan.price_bdt > 0 && (plan.tier === 'basic' || plan.tier === 'pro' || plan.tier === 'business') && <div className="flex items-center gap-2 mb-1">
                     <span className="text-xs font-semibold text-slate-500 line-through">{displayedOriginalPriceBdt.toLocaleString()} BDT</span>
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-extrabold tracking-wide">SALE</span>
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-extrabold tracking-wide">33% OFF</span>
                   </div>}
                   <div className="flex items-baseline space-x-1"><span className="text-3xl font-extrabold text-white">{displayedDiscountedPriceBdt.toLocaleString()}</span><span className="text-sm font-semibold text-slate-400">BDT</span></div>
                   <p className="text-xs text-slate-400 mt-1">{planWithEnforcedStorage.price_note}</p>
