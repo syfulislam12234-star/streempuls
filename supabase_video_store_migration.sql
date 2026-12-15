@@ -1,4 +1,6 @@
 -- Isolated Video Store catalog and order records.
+-- This migration deliberately does not read or write profiles, subscriptions,
+-- streaming entitlements, or trial state. Store approval is independent.
 create table if not exists public.store_videos (
   id uuid primary key default gen_random_uuid(),
   title text not null,
@@ -62,9 +64,12 @@ as $$
   where v.id = p_video_id
     and exists (
       select 1 from public.user_video_purchases p
-      where p.video_id = v.id and p.user_id = (select auth.uid())
+      where p.user_id = (select auth.uid())
+        and p.video_id = p_video_id
         and p.payment_status = 'approved'
     );
 $$;
+comment on function public.get_purchased_video_link(uuid) is
+  'Returns a store download link only for the caller''s approved purchase; independent of streaming plans and trials.';
 revoke all on function public.get_purchased_video_link(uuid) from public;
 grant execute on function public.get_purchased_video_link(uuid) to authenticated;
