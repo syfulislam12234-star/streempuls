@@ -15,6 +15,7 @@ import {
   Mail,
   CreditCard,
   Gift,
+  ShoppingBag,
 } from 'lucide-react';
 import { hasActiveSubscription, UserProfile } from '../services/apiClient';
 import logoImg from '../assets/images/streampulse_logo_1791782499836.jpg';
@@ -23,13 +24,14 @@ export interface SidebarProps {
   currentUser: UserProfile | null;
   activeStreamsCount: number;
   unreadNotificationsCount?: number;
-  currentView?: 'studio';
   isCollapsed: boolean;
   onToggleCollapse: () => void;
   isMobileOpen: boolean;
   onCloseMobile: () => void;
   onOpenMobile?: () => void;
   onNavigateStudio: () => void;
+  currentView?: 'studio' | 'video-store';
+  onNavigateVideoStore?: () => void;
   isPlanModalOpen?: boolean;
   onOpenCreateModal: () => void;
   onOpenPlanModal: () => void;
@@ -51,6 +53,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isMobileOpen,
   onCloseMobile,
   onNavigateStudio,
+  currentView = 'studio',
+  onNavigateVideoStore,
   isPlanModalOpen = false,
   onOpenCreateModal,
   onOpenPlanModal,
@@ -71,9 +75,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Radio,
       badge: activeStreamsCount > 0 ? `${activeStreamsCount} Live` : undefined,
       badgeColor: 'text-emerald-400 bg-emerald-950/60 border border-emerald-500/20',
-      isActive: !isPlanModalOpen,
+      isActive: currentView === 'studio' && !isPlanModalOpen,
       onClick: () => {
         onNavigateStudio();
+        onCloseMobile();
+      },
+    },
+    {
+      id: 'video-store',
+      label: 'Video Store',
+      icon: ShoppingBag,
+      isActive: currentView === 'video-store',
+      onClick: () => {
+        onNavigateVideoStore?.();
         onCloseMobile();
       },
     },

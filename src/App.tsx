@@ -7,6 +7,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { StreamingDashboard } from './components/StreamingDashboard';
+import { VideoStore } from './components/VideoStore';
 import { PlanSelectionScreen } from './components/PlanSelectionScreen';
 import { AuthModal } from './components/AuthModal';
 import { NotificationsCenterModal } from './components/NotificationsCenterModal';
@@ -106,6 +107,7 @@ function MainApp() {
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
   const [isPlanModalOpen, setIsPlanModalOpen] = useState<boolean>(false);
+  const [currentView, setCurrentView] = useState<'studio' | 'video-store'>(() => window.location.pathname === '/video-store' ? 'video-store' : 'studio');
   const [isReferralModalOpen, setIsReferralModalOpen] = useState<boolean>(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authModalMode, setAuthModalMode] = useState<AuthMode>('login');
@@ -128,8 +130,22 @@ function MainApp() {
   ].filter((link) => Boolean(link.url));
 
   const handleNavigateToStudio = () => {
+    setCurrentView('studio');
+    if (window.location.pathname !== '/') window.history.pushState({}, '', '/');
     setIsPlanModalOpen(false);
   };
+
+  const handleNavigateToVideoStore = () => {
+    setCurrentView('video-store');
+    if (window.location.pathname !== '/video-store') window.history.pushState({}, '', '/video-store');
+    setIsPlanModalOpen(false);
+  };
+
+  useEffect(() => {
+    const onPopState = () => setCurrentView(window.location.pathname === '/video-store' ? 'video-store' : 'studio');
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const handleOpenLegal = (tab?: 'terms' | 'privacy', sectionId?: string) => {
     setLegalInitialTab(tab || 'terms');
@@ -283,6 +299,8 @@ function MainApp() {
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
         onOpenMobile={() => setIsMobileSidebarOpen(true)}
         onNavigateStudio={handleNavigateToStudio}
+        currentView={currentView}
+        onNavigateVideoStore={handleNavigateToVideoStore}
         isPlanModalOpen={isPlanModalOpen}
         onOpenCreateModal={() => setIsCreateModalOpen(true)}
         onOpenPlanModal={() => setIsPlanModalOpen(true)}
@@ -325,6 +343,8 @@ function MainApp() {
               <Loader2 className="w-8 h-8 text-red-500 animate-spin" />
               <p className="text-sm text-slate-400">Loading user profile and studio permissions...</p>
             </div>
+          ) : currentView === 'video-store' ? (
+            <VideoStore currentUser={currentUser} onRequestSignIn={() => openAuthModal('login')} />
           ) : !currentUser ? (
             <PlanSelectionScreen
               currentUser={{

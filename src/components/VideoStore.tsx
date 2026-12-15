@@ -1,0 +1,113 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { Download, Film, Loader2, Play, X } from 'lucide-react';
+import { UserProfile } from '../services/apiClient';
+
+type StoreVideo = {
+  id: string; title: string; description: string | null; thumbnail_url: string | null;
+  preview_video_url: string | null; duration_label: string | null; resolution: string | null;
+  price_bdt: number; is_active: boolean;
+};
+type Purchase = { id: string; video_id: string; payment_status: 'pending' | 'approved' | 'rejected'; payment_method: string | null; transaction_id: string | null };
+
+let client: SupabaseClient | null = null;
+function getClient() {
+  const env = (import.meta as any).env || {};
+  const url = env.VITE_SUPABASE_URL?.trim();
+  const key = env.VITE_SUPABASE_ANON_KEY?.trim() || env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
+  if (!url || !key) throw new Error('Video Store requires Supabase browser configuration.');
+  return client ||= createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'streempulse-auth' } });
+}
+
+export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSignIn: () => void }> = ({ currentUser, onRequestSignIn }) => {
+  const [videos, setVideos] = useState<StoreVideo[]>([]);
+  const [purchases, setPurchases] = useState<Purchase[]>([]);
+  const [filter, setFilter] = useState<'all' | 'purchased'>('all');
+  const [selected, setSelected] = useState<StoreVideo | null>(null);
+  const [preview, setPreview] = useState<StoreVideo | null>(null);
+  const [method, setMethod] = useState('bKash');
+  const [transaction, setTransaction] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const db = getClient();
+      const [{ data: catalog, error: catalogError }, purchaseResult] = await Promise.all([
+        db.from('store_videos').select('id,title,description,thumbnail_url,preview_video_url,duration_label,resolution,price_bdt,is_active').eq('is_active', true).order('created_at', { ascending: false }),
+        currentUser ? db.from('user_video_purchases').select('id,video_id,payment_status,payment_method,transaction_id').eq('user_id', currentUser.id) : Promise.resolve({ data: [], error: null }),
+      ]);
+      if (catalogError) throw catalogError;
+      if (purchaseResult.error) throw purchaseResult.error;
+      setVideos(catalog || []);
+      setPurchases((purchaseResult.data || []) as Purchase[]);
+      setError('');
+    } catch (e: any) { setError(e?.message || 'Unable to load the video catalog. Apply the Video Store migration and verify Supabase configuration.'); }
+    finally { setLoading(false); }
+  }, [currentUser?.id]);
+
+  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (!currentUser) return;
+    const timer = window.setInterval(() => void refresh(), 10000);
+    return () => window.clearInterval(timer);
+  }, [currentUser?.id, refresh]);
+
+  const submitPurchase = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!currentUser) { onRequestSignIn(); return; }
+    if (!selected || !transaction.trim()) return;
+    setBusy(true); setError('');
+    try {
+      const { error: insertError } = await getClient().from('user_video_purchases').insert({ user_id: currentUser.id, video_id: selected.id, payment_status: 'pending', payment_method: method, transaction_id: transaction.trim() });
+      if (insertError) throw insertError;
+      setSelected(null); setTransaction(''); await refresh();
+    } catch (e: any) { setError(e?.code === '23505' ? 'An order for this video already exists.' : e?.message || 'Unable to submit purchase.'); }
+    finally { setBusy(false); }
+  };
+
+  const download = async (video: StoreVideo) => {
+    if (!currentUser) return onRequestSignIn();
+    setBusy(true); setError('');
+    try {
+      const { data, error: rpcError } = await getClient().rpc('get_purchased_video_link', { p_video_id: video.id });
+      if (rpcError) throw rpcError;
+      if (typeof data !== 'string' || !data) throw new Error('No approved purchase was found for this video.');
+      window.open(data, '_blank', 'noopener,noreferrer');
+    } catch (e: any) { setError(e?.message || 'Could not retrieve the download link.'); }
+    finally { setBusy(false); }
+  };
+
+  const shownVideos = filter === 'purchased' ? videos.filter((video) => purchases.some((p) => p.video_id === video.id && p.payment_status === 'approved')) : videos;
+  return <section className="space-y-7">
+    <header><h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">Video Store</h1><p className="mt-2 text-sm text-slate-400">Ready-to-stream copyright-free videos for your 24/7 broadcasts.</p></header>
+    <div className="flex gap-2 border-b border-slate-800">
+      {(['all', 'purchased'] as const).map((value) => <button key={value} onClick={() => setFilter(value)} className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${filter === value ? 'border-red-500 text-white' : 'border-transparent text-slate-400 hover:text-white'}`}>{value === 'all' ? 'All Videos' : 'My Purchased Videos'}</button>)}
+    </div>
+    {error && <p role="alert" className="rounded-xl border border-red-800/70 bg-red-950/30 px-4 py-3 text-xs text-red-200">{error}</p>}
+    {loading ? <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-red-400" /></div> : shownVideos.length === 0 ? <div className="py-16 text-center text-sm text-slate-400">{filter === 'purchased' ? 'Your approved purchases will appear here.' : 'No videos are available yet.'}</div> :
+      <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{shownVideos.map((video) => {
+        const purchase = purchases.find((item) => item.video_id === video.id);
+        return <article key={video.id} className="overflow-hidden rounded-2xl border border-slate-800 bg-[#111522]">
+          <div className="relative aspect-video bg-slate-900">{video.thumbnail_url ? <img src={video.thumbnail_url} alt={video.title} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center"><Film className="h-10 w-10 text-slate-700" /></div>}
+            {video.preview_video_url && <button onClick={() => setPreview(video)} className="absolute inset-0 flex items-center justify-center bg-black/20 text-white transition hover:bg-black/40" aria-label={`Preview ${video.title}`}><span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/60"><Play className="h-5 w-5 fill-current" /></span></button>}
+          </div>
+          <div className="space-y-3 p-4"><div><h2 className="font-semibold text-white">{video.title}</h2>{video.description && <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-400">{video.description}</p>}</div>
+            <div className="flex items-center justify-between text-xs text-slate-400"><span>{video.duration_label || 'Video loop'}</span><span>{video.resolution || '1080p'}</span><strong className="text-sm font-semibold text-white">৳{Number(video.price_bdt).toLocaleString()}</strong></div>
+            {purchase?.payment_status === 'approved' ? <button disabled={busy} onClick={() => void download(video)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"><Download className="h-4 w-4" />Download Video</button> : purchase?.payment_status === 'pending' ? <button disabled className="w-full rounded-xl border border-amber-700/50 bg-amber-950/30 px-4 py-2.5 text-xs font-semibold text-amber-300">Approval Pending</button> : <button onClick={() => currentUser ? setSelected(video) : onRequestSignIn()} className="w-full rounded-xl bg-red-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-red-500">Buy Now</button>}
+          </div>
+        </article>;
+      })}</div>}
+
+    {selected && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setSelected(null); }}><form onSubmit={submitPurchase} className="w-full max-w-md space-y-5 rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
+      <div className="flex items-start justify-between"><div><h2 className="font-bold text-white">Purchase video</h2><p className="mt-1 text-xs text-slate-400">{selected.title} · ৳{Number(selected.price_bdt).toLocaleString()}</p></div><button type="button" onClick={() => setSelected(null)} aria-label="Close" className="text-slate-400 hover:text-white"><X className="h-5 w-5" /></button></div>
+      <p className="text-xs leading-relaxed text-slate-400">Send the exact amount using your chosen payment method, then enter the transaction ID. Your download unlocks after approval.</p>
+      <label className="block space-y-1.5 text-xs text-slate-300">Payment method<select value={method} onChange={(e) => setMethod(e.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-white"><option>bKash</option><option>Nagad</option><option>Rocket</option></select></label>
+      <label className="block space-y-1.5 text-xs text-slate-300">Transaction ID<input required value={transaction} onChange={(e) => setTransaction(e.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-white placeholder:text-slate-600" placeholder="Enter payment transaction ID" /></label>
+      <button disabled={busy} className="w-full rounded-xl bg-red-600 px-4 py-3 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-60">{busy ? 'Submitting…' : 'Submit for approval'}</button>
+    </form></div>}
+    {preview && <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/90 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setPreview(null); }}><div className="w-full max-w-4xl overflow-hidden rounded-2xl border border-slate-800 bg-slate-900"><div className="flex items-center justify-between p-3"><span className="text-sm font-semibold text-white">{preview.title} preview</span><button onClick={() => setPreview(null)} aria-label="Close preview" className="text-slate-400 hover:text-white"><X className="h-5 w-5" /></button></div><video className="max-h-[75vh] w-full bg-black" controls autoPlay src={preview.preview_video_url || undefined} /></div></div>}
+  </section>;
+};
