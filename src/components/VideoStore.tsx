@@ -94,8 +94,17 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
     setBusy(true); setError('');
     try {
       setUploadingScreenshot(true);
-      const paymentScreenshotUrl = await apiClient.uploadVideoPaymentScreenshot(screenshot);
-      setUploadingScreenshot(false);
+      let paymentScreenshotUrl: string;
+      try {
+        paymentScreenshotUrl = await apiClient.uploadVideoPaymentScreenshot(screenshot);
+      } catch (uploadError: any) {
+        const reason = typeof uploadError?.message === 'string' && uploadError.message.trim()
+          ? uploadError.message.trim()
+          : 'Please check your connection and try again.';
+        throw new Error(`Screenshot upload failed: ${reason}`);
+      } finally {
+        setUploadingScreenshot(false);
+      }
       const { error: insertError } = await getClient().from('user_video_purchases').insert({ user_id: currentUser.id, video_id: selected.id, payment_status: 'pending', payment_method: method, transaction_id: transaction.trim() || null, payment_screenshot_url: paymentScreenshotUrl });
       if (insertError) throw insertError;
       setSelected(null); setTransaction(''); setScreenshot(null); setScreenshotPreview(null); await refresh();
