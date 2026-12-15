@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { Check, Copy, Download, Film, ImagePlus, Loader2, Play, X } from 'lucide-react';
 import { apiClient, PaymentGatewayConfig, UserProfile } from '../services/apiClient';
@@ -42,26 +42,43 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
   const [loading, setLoading] = useState(true);
   const [failedThumbnailIds, setFailedThumbnailIds] = useState<Set<string>>(() => new Set());
   const [previewLoadState, setPreviewLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const refreshRequestId = useRef(0);
 
   useEffect(() => () => {
     if (screenshotPreview) URL.revokeObjectURL(screenshotPreview);
   }, [screenshotPreview]);
 
   const refresh = useCallback(async () => {
-    setLoading(true);
+    const requestId = ++refreshRequestId.current;
     try {
       const db = getClient();
       const [{ data: catalog, error: catalogError }, purchaseResult] = await Promise.all([
-        db.from('store_videos').select('id,title,description,thumbnail_url,preview_video_url,duration_label,resolution,format_type,category,price_bdt,is_active').eq('is_active', true).order('created_at', { ascending: false }),
+        db.from('store_videos').select('id,title,description,thumbnail_url,preview_video_url,duration_label,resolution,format_type,category,price_bdt,is_active').eq('is_active', true).order('created_at', { ascending: false }).order('id', { ascending: true }),
         currentUser ? db.from('user_video_purchases').select('id,video_id,payment_status,payment_method,transaction_id').eq('user_id', currentUser.id) : Promise.resolve({ data: [], error: null }),
       ]);
       if (catalogError) throw catalogError;
       if (purchaseResult.error) throw purchaseResult.error;
-      setVideos(catalog || []);
-      setPurchases((purchaseResult.data || []) as Purchase[]);
+      if (requestId !== refreshRequestId.current) return;
+      const nextVideos = (catalog || []) as StoreVideo[];
+      setVideos((current) => current.length === nextVideos.length
+        && current.every((video, index) => Object.keys(video).every((key) => video[key as keyof StoreVideo] === nextVideos[index]?.[key as keyof StoreVideo]))
+        ? current
+        : nextVideos);
+      const nextPurchases = (purchaseResult.data || []) as Purchase[];
+      setPurchases((current) => current.length === nextPurchases.length
+        && current.every((purchase) => nextPurchases.some((next) => next.id === purchase.id
+          && next.video_id === purchase.video_id
+          && next.payment_status === purchase.payment_status
+          && next.payment_method === purchase.payment_method
+          && next.transaction_id === purchase.transaction_id))
+        ? current
+        : nextPurchases);
       setError('');
-    } catch (e: any) { setError(e?.message || 'Unable to load the video catalog. Apply the Video Store migration and verify Supabase configuration.'); }
-    finally { setLoading(false); }
+    } catch (e: any) {
+      if (requestId === refreshRequestId.current) setError(e?.message || 'Unable to refresh the video catalog.');
+    } finally {
+      if (requestId === refreshRequestId.current) setLoading(false);
+    }
   }, [currentUser?.id]);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -195,7 +212,7 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
       <label className="flex items-center gap-2 text-xs text-slate-400">Category<select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)} className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-slate-600 focus:outline-none"><option>All Categories</option>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
     </div>
     {error && <p role="alert" className="rounded-xl border border-red-800/70 bg-red-950/30 px-4 py-3 text-xs text-red-200">{error}</p>}
-    {loading ? <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-red-400" /></div> : shownVideos.length === 0 ? <div className="py-16 text-center text-sm text-slate-400">{filter === 'purchased' ? 'Your approved purchases will appear here.' : 'No videos are available yet.'}</div> :
+    {loading && videos.length === 0 ? <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-red-400" /></div> : shownVideos.length === 0 ? <div className="py-16 text-center text-sm text-slate-400">{filter === 'purchased' ? 'Your approved purchases will appear here.' : 'No videos are available yet.'}</div> :
       <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{shownVideos.map((video) => {
         const purchase = purchases.find((item) => item.video_id === video.id);
         return <article key={video.id} className="overflow-hidden rounded-2xl border border-slate-800 bg-[#111522]">
