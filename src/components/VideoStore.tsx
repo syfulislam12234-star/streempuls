@@ -113,6 +113,16 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
     if (b === 'Entertainment') return 1;
     return a.localeCompare(b);
   });
+  const activeVideoCountsByCategory = videos.reduce<Record<string, number>>((counts, video) => {
+    const category = video.category?.trim() || 'General';
+    counts[category] = (counts[category] || 0) + 1;
+    return counts;
+  }, {});
+  const categoryCountSummary = Object.entries(activeVideoCountsByCategory).sort(([categoryA], [categoryB]) => {
+    if (categoryA === 'General') return 1;
+    if (categoryB === 'General') return -1;
+    return categoryA.localeCompare(categoryB);
+  });
   const shownVideos = videos.filter((video) => {
     if (filter === 'purchased' && !purchases.some((p) => p.video_id === video.id && p.payment_status === 'approved')) return false;
     const format = video.format_type?.trim() || 'Videos';
@@ -145,6 +155,7 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
           </div>
         </article>;
       })}</div>}
+    {!loading && categoryCountSummary.length > 0 && <div className="border-t border-slate-800 pt-4" aria-label="Active video counts by category"><div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-500">{categoryCountSummary.map(([category, count]) => <span key={category}>{category} · {count}</span>)}</div></div>}
 
     {selected && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setSelected(null); }}><form onSubmit={submitPurchase} className="w-full max-w-md space-y-5 rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
       <div className="flex items-start justify-between"><div><h2 className="font-bold text-white">Purchase video</h2><p className="mt-1 text-xs text-slate-400">{selected.title} · ৳{Number(selected.price_bdt).toLocaleString()}</p></div><button type="button" onClick={() => setSelected(null)} aria-label="Close" className="text-slate-400 hover:text-white"><X className="h-5 w-5" /></button></div>
