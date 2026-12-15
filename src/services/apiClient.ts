@@ -1098,7 +1098,12 @@ export const apiClient = {
     const payload = await response.json().catch(() => ({}));
     if (!response.ok || !payload.success || typeof payload.url !== 'string') {
       if (response.status === 401) throw new Error(AUTH_REQUIRED_MESSAGE);
-      throw new Error(payload.error || 'Payment screenshot upload failed.');
+      const message = typeof payload.error === 'string' && payload.error.trim()
+        ? payload.error.trim()
+        : response.status === 404
+          ? 'Video Store screenshot upload endpoint was not found. Please contact support.'
+          : `Upload service returned HTTP ${response.status || 'an error'} without a message.`;
+      throw new Error(message);
     }
     return payload.url;
   },

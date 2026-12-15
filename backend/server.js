@@ -124,6 +124,10 @@ const screenshotUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 20 * 1024 * 1024 },
 });
+const videoStoreScreenshotUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+});
 
 function readJsonFile(filePath, fallback) {
   try {
@@ -1798,6 +1802,33 @@ app.post('/api/upload/payment-screenshot', requireStreamAuthentication, (req, re
         success: false,
         code: error?.code || 'PAYMENT_SCREENSHOT_STORAGE_FAILED',
         error: error?.message || 'Payment screenshot storage is temporarily unavailable. No payment request was created. Please retry shortly.',
+      });
+    }
+  });
+});
+
+// Isolated Video Store receipt upload; this does not create or activate a plan payment.
+app.post('/api/video-store/payment-screenshot', requireStreamAuthentication, (req, res) => {
+  videoStoreScreenshotUpload.single('screenshot')(req, res, async (uploadError) => {
+    if (uploadError) {
+      const tooLarge = uploadError.code === 'LIMIT_FILE_SIZE';
+      return res.status(tooLarge ? 413 : 400).json({
+        success: false,
+        error: tooLarge ? 'Payment screenshots must be 5 MB or smaller.' : 'Unable to process the payment screenshot.',
+      });
+    }
+    if (!req.file) return res.status(400).json({ success: false, error: 'Payment screenshot is required.' });
+    try {
+      const uploaded = await uploadPaymentScreenshot(req.file);
+      return res.status(200).json({ success: true, url: uploaded.publicUrl });
+    } catch (error) {
+      if (/must be a JPEG|exceeds the 20 MB|empty or unavailable/.test(error.message || '')) {
+        return res.status(400).json({ success: false, error: error.message });
+      }
+      console.error('[Video Store] Payment screenshot upload failed:', error);
+      return res.status(503).json({
+        success: false,
+        error: error?.message || 'Payment screenshot could not be uploaded to secure storage. Please retry.',
       });
     }
   });
