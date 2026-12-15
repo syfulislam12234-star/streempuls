@@ -3,7 +3,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { Check, Copy, Download, Gamepad2, Loader2, X } from 'lucide-react';
 import { apiClient, PaymentGatewayConfig, UserProfile } from '../services/apiClient';
 
-type Game = { id: string; title: string; description: string | null; cover_image_url: string | null; price_bdt: number };
+type Game = { id: string; title: string; description: string | null; cover_image_url: string | null; category: string | null; price_bdt: number };
 type GamePurchase = { game_id: string; payment_status: 'pending' | 'approved' | 'rejected' };
 
 let gameStoreClient: SupabaseClient | null = null;
@@ -17,6 +17,7 @@ function getGameStoreClient() {
 
 export const GameStore: React.FC<{ currentUser: UserProfile | null; onRequestSignIn: () => void }> = ({ currentUser, onRequestSignIn }) => {
   const [games, setGames] = useState<Game[]>([]);
+  const [categoryFilter, setCategoryFilter] = useState('All');
   const [purchases, setPurchases] = useState<GamePurchase[]>([]);
   const [selected, setSelected] = useState<Game | null>(null);
   const [gatewayConfigs, setGatewayConfigs] = useState<PaymentGatewayConfig[]>([]);
@@ -35,7 +36,7 @@ export const GameStore: React.FC<{ currentUser: UserProfile | null; onRequestSig
     try {
       const db = getGameStoreClient();
       const [catalogResult, purchaseResult] = await Promise.all([
-        db.from('store_games').select('id,title,description,cover_image_url,price_bdt').eq('is_active', true).order('created_at', { ascending: false }),
+        db.from('store_games').select('id,title,description,cover_image_url,category,price_bdt').eq('is_active', true).order('created_at', { ascending: false }),
         currentUser ? db.from('user_game_purchases').select('game_id,payment_status').eq('user_id', currentUser.id) : Promise.resolve({ data: [], error: null }),
       ]);
       if (catalogResult.error) throw catalogResult.error;
@@ -49,6 +50,12 @@ export const GameStore: React.FC<{ currentUser: UserProfile | null; onRequestSig
       setLoading(false);
     }
   }, [currentUser?.id]);
+
+  const gameCategories = Array.from(new Set(games
+    .map((game) => game.category?.trim())
+    .filter((category): category is string => Boolean(category))))
+    .sort((a, b) => a.localeCompare(b));
+  const visibleGames = games.filter((game) => categoryFilter === 'All' || game.category?.trim() === categoryFilter);
 
   useEffect(() => { void refresh(); }, [refresh]);
   useEffect(() => {
@@ -139,12 +146,15 @@ export const GameStore: React.FC<{ currentUser: UserProfile | null; onRequestSig
   return <section className="space-y-7">
     <header><h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">Game Store</h1><p className="mt-2 text-sm text-slate-400">Browse downloadable games to play on your own device.</p></header>
     {error && <p role="alert" className="rounded-xl border border-red-800/70 bg-red-950/30 px-4 py-3 text-xs text-red-200">{error}</p>}
-    {loading ? <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-red-400" /></div> : games.length === 0 ? <div className="py-16 text-center text-sm text-slate-400">No games are available yet.</div> :
-      <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{games.map((game) => {
+    {!loading && games.length > 0 && <div className="flex flex-wrap gap-1.5 border-b border-slate-800 pb-3" aria-label="Filter games by category">
+      {['All', ...gameCategories].map((category) => <button key={category} type="button" onClick={() => setCategoryFilter(category)} aria-pressed={categoryFilter === category} className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${categoryFilter === category ? 'bg-slate-800 text-white' : 'text-slate-400 hover:bg-slate-900 hover:text-white'}`}>{category}</button>)}
+    </div>}
+    {loading ? <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-red-400" /></div> : games.length === 0 ? <div className="py-16 text-center text-sm text-slate-400">No games are available yet.</div> : visibleGames.length === 0 ? <div className="py-16 text-center text-sm text-slate-400">No games in this category.</div> :
+      <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{visibleGames.map((game) => {
         const purchase = purchases.find((item) => item.game_id === game.id);
         return <article key={game.id} className="overflow-hidden rounded-2xl border border-slate-800 bg-[#111522]">
           <div className="flex aspect-video items-center justify-center bg-slate-900">{game.cover_image_url ? <img src={game.cover_image_url} alt={game.title} className="h-full w-full object-cover" /> : <Gamepad2 className="h-12 w-12 text-slate-700" />}</div>
-          <div className="space-y-3 p-4"><div><h2 className="font-semibold text-white">{game.title}</h2>{game.description && <p className="mt-1 line-clamp-3 text-xs leading-relaxed text-slate-400">{game.description}</p>}</div>
+          <div className="space-y-3 p-4"><div><h2 className="font-semibold text-white">{game.title}</h2>{game.category?.trim() && <span className="mt-1 inline-block text-[11px] text-slate-500">{game.category.trim()}</span>}{game.description && <p className="mt-1 line-clamp-3 text-xs leading-relaxed text-slate-400">{game.description}</p>}</div>
             <strong className="block text-sm font-semibold text-white">৳{Number(game.price_bdt).toLocaleString()}</strong>
             {purchase?.payment_status === 'approved' ? <button disabled={busy} onClick={() => void downloadGame(game)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"><Download className="h-4 w-4" />Download Game</button> : purchase?.payment_status === 'pending' ? <button disabled className="w-full rounded-xl border border-amber-700/50 bg-amber-950/30 px-4 py-2.5 text-xs font-semibold text-amber-300">Approval Pending</button> : <button onClick={() => currentUser ? setSelected(game) : onRequestSignIn()} className="w-full rounded-xl bg-red-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-red-500">Buy Game</button>}
           </div>

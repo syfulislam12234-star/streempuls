@@ -5,11 +5,14 @@ create table if not exists public.store_games (
   title text not null,
   description text,
   cover_image_url text,
+  category text,
   download_url text not null,
   price_bdt numeric not null check (price_bdt >= 0),
   is_active boolean not null default true,
   created_at timestamptz not null default now()
 );
+
+alter table public.store_games add column if not exists category text;
 
 create table if not exists public.user_game_purchases (
   id uuid primary key default gen_random_uuid(),
@@ -27,7 +30,7 @@ alter table public.store_games enable row level security;
 alter table public.user_game_purchases enable row level security;
 
 revoke all on public.store_games from anon, authenticated;
-grant select (id, title, description, cover_image_url, price_bdt, is_active, created_at)
+grant select (id, title, description, cover_image_url, category, price_bdt, is_active, created_at)
   on public.store_games to anon, authenticated;
 drop policy if exists "Anyone can browse active games" on public.store_games;
 create policy "Anyone can browse active games" on public.store_games
