@@ -26,6 +26,9 @@ create table if not exists public.user_video_purchases (
   unique (user_id, video_id)
 );
 
+alter table public.user_video_purchases
+  add column if not exists payment_screenshot_url text;
+
 alter table public.store_videos enable row level security;
 alter table public.user_video_purchases enable row level security;
 
@@ -48,9 +51,9 @@ create policy "Users can submit their own purchases"
   on public.user_video_purchases for insert to authenticated
   with check (auth.uid() = user_id and payment_status = 'pending');
 revoke all on public.user_video_purchases from anon, authenticated;
-grant select (id, user_id, video_id, payment_status, payment_method, transaction_id, purchased_at)
+grant select (id, user_id, video_id, payment_status, payment_method, transaction_id, payment_screenshot_url, purchased_at)
   on public.user_video_purchases to authenticated;
-grant insert (user_id, video_id, payment_status, payment_method, transaction_id)
+grant insert (user_id, video_id, payment_status, payment_method, transaction_id, payment_screenshot_url)
   on public.user_video_purchases to authenticated;
 
 create or replace function public.get_purchased_video_link(p_video_id uuid)

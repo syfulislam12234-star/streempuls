@@ -938,6 +938,10 @@ const upload = multer({
   storage,
   limits: { fileSize: 500 * 1024 * 1024 }, // 500MB
 });
+const videoPaymentScreenshotUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+});
 
 // ----------------------------------------------------------------------------
 // Real Active Process Registry (Tracks isolated FFmpeg processes)
@@ -1140,6 +1144,41 @@ app.post('/api/storage/presigned-upload', async (req, res) => {
     console.error('[Presigned Upload Error]', err);
     return res.status(500).json({ success: false, error: err.message });
   }
+});
+
+// Isolated, authenticated Video Store payment receipt upload to Cloudflare R2.
+app.post('/api/video-store/payment-screenshot', requireSupabaseUser, (req, res, next) => {
+  videoPaymentScreenshotUpload.single('screenshot')(req, res, (uploadError: any) => {
+    if (uploadError instanceof multer.MulterError) {
+      const status = uploadError.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+      return res.status(status).json({ success: false, error: status === 413 ? 'Payment screenshots must be 5 MB or smaller.' : 'Invalid screenshot upload.' });
+    }
+    if (uploadError) return next(uploadError);
+    void (async () => {
+      try {
+    const file = req.file;
+    if (!file) return res.status(400).json({ success: false, error: 'Payment screenshot is required.' });
+    const allowedTypes: Record<string, { extension: string; signature: (bytes: Buffer) => boolean }> = {
+      'image/jpeg': { extension: 'jpg', signature: (bytes) => bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff },
+      'image/png': { extension: 'png', signature: (bytes) => bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) },
+      'image/webp': { extension: 'webp', signature: (bytes) => bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP' },
+    };
+    const imageType = allowedTypes[file.mimetype];
+    if (!imageType || !imageType.signature(file.buffer)) {
+      return res.status(415).json({ success: false, error: 'Choose a valid JPEG, PNG, or WebP image.' });
+    }
+    if (!process.env.CLOUDFLARE_R2_ACCOUNT_ID || !process.env.CLOUDFLARE_R2_ACCESS_KEY_ID || !process.env.CLOUDFLARE_R2_SECRET_ACCESS_KEY) {
+      return res.status(503).json({ success: false, error: 'Cloudflare R2 screenshot uploads are not configured.' });
+    }
+    const key = `video-payment-screenshots/${(req as any).profile.id}/${randomUUID()}.${imageType.extension}`;
+    const result = await getStorageProvider('r2').upload(key, file.buffer, file.mimetype);
+    return res.status(200).json({ success: true, url: result.publicUrl });
+  } catch (err: any) {
+    console.error('[Video Store Screenshot Upload]', err);
+    return res.status(500).json({ success: false, error: 'Unable to upload payment screenshot to Cloudflare R2.' });
+      }
+    })();
+  });
 });
 
 // 1b. POST /api/storage/confirm-upload (Register direct-uploaded asset metadata)

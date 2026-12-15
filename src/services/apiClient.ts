@@ -1085,6 +1085,24 @@ function putR2Part(
 }
 
 export const apiClient = {
+  async uploadVideoPaymentScreenshot(file: File): Promise<string> {
+    const accessToken = await getCurrentSupabaseAccessToken();
+    if (!accessToken) throw new Error(AUTH_REQUIRED_MESSAGE);
+    const formData = new FormData();
+    formData.append('screenshot', file);
+    const response = await globalThis.fetch(resolveApiUrl('/api/video-store/payment-screenshot') as string, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+      body: formData,
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || !payload.success || typeof payload.url !== 'string') {
+      if (response.status === 401) throw new Error(AUTH_REQUIRED_MESSAGE);
+      throw new Error(payload.error || 'Payment screenshot upload failed.');
+    }
+    return payload.url;
+  },
+
   async getPlans(): Promise<PlanCatalogEntry[]> {
     try {
       const res = await fetch('/api/plans');

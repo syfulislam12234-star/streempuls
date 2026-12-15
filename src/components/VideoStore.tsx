@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { Download, Film, Loader2, Play, X } from 'lucide-react';
-import { UserProfile } from '../services/apiClient';
+import { Download, Film, ImagePlus, Loader2, Play, X } from 'lucide-react';
+import { apiClient, UserProfile } from '../services/apiClient';
 
 type StoreVideo = {
   id: string; title: string; description: string | null; thumbnail_url: string | null;
@@ -27,9 +27,16 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
   const [preview, setPreview] = useState<StoreVideo | null>(null);
   const [method, setMethod] = useState('bKash');
   const [transaction, setTransaction] = useState('');
+  const [screenshot, setScreenshot] = useState<File | null>(null);
+  const [screenshotPreview, setScreenshotPreview] = useState<string | null>(null);
+  const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => () => {
+    if (screenshotPreview) URL.revokeObjectURL(screenshotPreview);
+  }, [screenshotPreview]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -61,11 +68,27 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
     if (!selected || !transaction.trim()) return;
     setBusy(true); setError('');
     try {
-      const { error: insertError } = await getClient().from('user_video_purchases').insert({ user_id: currentUser.id, video_id: selected.id, payment_status: 'pending', payment_method: method, transaction_id: transaction.trim() });
+      let paymentScreenshotUrl: string | null = null;
+      if (screenshot) {
+        setUploadingScreenshot(true);
+        paymentScreenshotUrl = await apiClient.uploadVideoPaymentScreenshot(screenshot);
+        setUploadingScreenshot(false);
+      }
+      const { error: insertError } = await getClient().from('user_video_purchases').insert({ user_id: currentUser.id, video_id: selected.id, payment_status: 'pending', payment_method: method, transaction_id: transaction.trim(), payment_screenshot_url: paymentScreenshotUrl });
       if (insertError) throw insertError;
-      setSelected(null); setTransaction(''); await refresh();
+      setSelected(null); setTransaction(''); setScreenshot(null); setScreenshotPreview(null); await refresh();
     } catch (e: any) { setError(e?.code === '23505' ? 'An order for this video already exists.' : e?.message || 'Unable to submit purchase.'); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setUploadingScreenshot(false); }
+  };
+
+  const chooseScreenshot = (file?: File) => {
+    setError('');
+    if (!file) { setScreenshot(null); setScreenshotPreview(null); return; }
+    const allowed = new Set(['image/jpeg', 'image/png', 'image/webp']);
+    if (!allowed.has(file.type)) { setError('Choose a JPEG, PNG, or WebP image.'); return; }
+    if (file.size <= 0 || file.size > 5 * 1024 * 1024) { setError('Screenshot must be between 1 byte and 5 MB.'); return; }
+    setScreenshot(file);
+    setScreenshotPreview(URL.createObjectURL(file));
   };
 
   const download = async (video: StoreVideo) => {
@@ -106,7 +129,8 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
       <p className="text-xs leading-relaxed text-slate-400">Send the exact amount using your chosen payment method, then enter the transaction ID. Your download unlocks after approval.</p>
       <label className="block space-y-1.5 text-xs text-slate-300">Payment method<select value={method} onChange={(e) => setMethod(e.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-white"><option>bKash</option><option>Nagad</option><option>Rocket</option></select></label>
       <label className="block space-y-1.5 text-xs text-slate-300">Transaction ID<input required value={transaction} onChange={(e) => setTransaction(e.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-white placeholder:text-slate-600" placeholder="Enter payment transaction ID" /></label>
-      <button disabled={busy} className="w-full rounded-xl bg-red-600 px-4 py-3 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-60">{busy ? 'Submitting…' : 'Submit for approval'}</button>
+      <div className="space-y-2"><label htmlFor="video-payment-screenshot" className="block text-xs font-medium text-slate-300">Payment Screenshot <span className="text-slate-500">(optional · JPEG, PNG, WebP · max 5 MB)</span></label><input id="video-payment-screenshot" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(e) => chooseScreenshot(e.target.files?.[0])} className="block w-full cursor-pointer text-xs text-slate-400 file:mr-3 file:rounded-lg file:border file:border-slate-700 file:bg-slate-800 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-slate-200 hover:file:bg-slate-700" />{screenshot && <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950 p-2.5"><ImagePlus className="h-4 w-4 shrink-0 text-emerald-400" />{screenshotPreview && <img src={screenshotPreview} alt="Payment screenshot preview" className="h-10 w-14 rounded-md object-cover" />}<span className="min-w-0 flex-1 truncate text-[11px] text-slate-300">{screenshot.name} · {(screenshot.size / 1024).toFixed(0)} KB</span><button type="button" disabled={busy} onClick={() => { chooseScreenshot(); const input = document.getElementById('video-payment-screenshot') as HTMLInputElement | null; if (input) input.value = ''; }} className="text-[11px] text-red-400 hover:text-red-300">Remove</button></div>}{uploadingScreenshot && <p className="flex items-center gap-2 text-[11px] text-slate-400"><Loader2 className="h-3.5 w-3.5 animate-spin" />Uploading screenshot securely to R2…</p>}</div>
+      <button disabled={busy} className="w-full rounded-xl bg-red-600 px-4 py-3 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-60">{busy ? uploadingScreenshot ? 'Uploading screenshot…' : 'Submitting…' : 'Submit for approval'}</button>
     </form></div>}
     {preview && <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/90 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setPreview(null); }}><div className="w-full max-w-4xl overflow-hidden rounded-2xl border border-slate-800 bg-slate-900"><div className="flex items-center justify-between p-3"><span className="text-sm font-semibold text-white">{preview.title} preview</span><button onClick={() => setPreview(null)} aria-label="Close preview" className="text-slate-400 hover:text-white"><X className="h-5 w-5" /></button></div><video className="max-h-[75vh] w-full bg-black" controls autoPlay src={preview.preview_video_url || undefined} /></div></div>}
   </section>;
