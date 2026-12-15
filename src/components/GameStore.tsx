@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { Download, Gamepad2, Loader2, X } from 'lucide-react';
-import { apiClient, UserProfile } from '../services/apiClient';
+import { Check, Copy, Download, Gamepad2, Loader2, X } from 'lucide-react';
+import { apiClient, PaymentGatewayConfig, UserProfile } from '../services/apiClient';
 
 type Game = { id: string; title: string; description: string | null; cover_image_url: string | null; price_bdt: number };
 type GamePurchase = { game_id: string; payment_status: 'pending' | 'approved' | 'rejected' };
@@ -19,6 +19,10 @@ export const GameStore: React.FC<{ currentUser: UserProfile | null; onRequestSig
   const [games, setGames] = useState<Game[]>([]);
   const [purchases, setPurchases] = useState<GamePurchase[]>([]);
   const [selected, setSelected] = useState<Game | null>(null);
+  const [gatewayConfigs, setGatewayConfigs] = useState<PaymentGatewayConfig[]>([]);
+  const [gatewayConfigsLoading, setGatewayConfigsLoading] = useState(false);
+  const [gatewayConfigsError, setGatewayConfigsError] = useState('');
+  const [copiedPaymentNumber, setCopiedPaymentNumber] = useState(false);
   const [screenshot, setScreenshot] = useState<File | null>(null);
   const [method, setMethod] = useState('bKash');
   const [transactionId, setTransactionId] = useState('');
@@ -47,6 +51,37 @@ export const GameStore: React.FC<{ currentUser: UserProfile | null; onRequestSig
   }, [currentUser?.id]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (!selected) return;
+    let cancelled = false;
+    setGatewayConfigsLoading(true);
+    setGatewayConfigsError('');
+    void apiClient.getGatewayConfigs().then((configs) => {
+      if (!cancelled) setGatewayConfigs(configs);
+    }).catch((e: any) => {
+      if (!cancelled) setGatewayConfigsError(e?.message || 'Unable to load current payment number.');
+    }).finally(() => {
+      if (!cancelled) setGatewayConfigsLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [selected?.id]);
+
+  const selectedPaymentNumber = gatewayConfigs.find((config) =>
+    config.provider?.toLowerCase() === method.toLowerCase()
+      && config.account_type?.toLowerCase() === 'personal'
+      && config.is_active,
+  )?.phone_number?.trim() || '';
+
+  const copyPaymentNumber = async () => {
+    if (!selectedPaymentNumber) return;
+    try {
+      await navigator.clipboard.writeText(selectedPaymentNumber);
+      setCopiedPaymentNumber(true);
+      window.setTimeout(() => setCopiedPaymentNumber(false), 1800);
+    } catch {
+      setError('Could not copy the payment number. Please copy it manually.');
+    }
+  };
 
   const submitPurchase = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -118,8 +153,10 @@ export const GameStore: React.FC<{ currentUser: UserProfile | null; onRequestSig
 
     {selected && <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelected(null); }}><form onSubmit={submitPurchase} className="w-full max-w-md space-y-5 rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl">
       <div className="flex items-start justify-between"><div><h2 className="font-bold text-white">Buy game</h2><p className="mt-1 text-xs text-slate-400">{selected.title} · ৳{Number(selected.price_bdt).toLocaleString()}</p></div><button type="button" onClick={() => setSelected(null)} aria-label="Close" className="text-slate-400 hover:text-white"><X className="h-5 w-5" /></button></div>
-      <p className="text-xs leading-relaxed text-slate-400">Send the exact amount. Your game download will be available after purchase approval.</p>
+      <p className="text-xs leading-relaxed text-slate-400">Send the exact amount using your chosen payment method, then enter the transaction ID. Your game download will be available after approval.</p>
       <label className="block space-y-1.5 text-xs text-slate-300">Payment method<select value={method} onChange={(event) => setMethod(event.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-white"><option>bKash</option><option>Nagad</option><option>Rocket</option></select></label>
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950 p-3"><div className="min-w-0"><span className="block text-[10px] font-medium uppercase tracking-wide text-slate-500">{method} · Personal</span><span className="mt-1 block truncate font-mono text-base font-bold tracking-wide text-white">{gatewayConfigsLoading ? 'Loading payment number…' : selectedPaymentNumber || 'Number unavailable'}</span></div><button type="button" onClick={() => void copyPaymentNumber()} disabled={!selectedPaymentNumber || gatewayConfigsLoading} className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:opacity-50">{copiedPaymentNumber ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}{copiedPaymentNumber ? 'Copied' : 'Copy'}</button></div>
+      {gatewayConfigsError && <p className="text-[11px] text-amber-300">{gatewayConfigsError}</p>}
       <label className="block space-y-1.5 text-xs text-slate-300">Transaction ID <span className="text-slate-500">(optional)</span><input value={transactionId} onChange={(event) => setTransactionId(event.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-white placeholder:text-slate-600" placeholder="Enter transaction ID if available" /></label>
       <label className="block space-y-1.5 text-xs text-slate-300">Payment screenshot <span className="text-red-400">(required)</span><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => {
         setError('');
