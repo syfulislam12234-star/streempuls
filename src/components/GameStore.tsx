@@ -104,7 +104,7 @@ export const GameStore: React.FC<{ currentUser: UserProfile | null; onRequestSig
         user_id: currentUser.id,
         game_id: selected.id,
         payment_status: 'pending',
-        payment_method: method,
+        payment_method: method.trim().toLowerCase(),
         transaction_id: transactionId.trim() || null,
         payment_screenshot_url: screenshotUrl,
       });
