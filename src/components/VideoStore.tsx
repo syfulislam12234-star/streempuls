@@ -86,16 +86,17 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
   const submitPurchase = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!currentUser) { onRequestSignIn(); return; }
-    if (!selected || !transaction.trim()) return;
+    if (!selected) return;
+    if (!screenshot) {
+      setError('Please attach a payment screenshot before submitting your purchase request.');
+      return;
+    }
     setBusy(true); setError('');
     try {
-      let paymentScreenshotUrl: string | null = null;
-      if (screenshot) {
-        setUploadingScreenshot(true);
-        paymentScreenshotUrl = await apiClient.uploadVideoPaymentScreenshot(screenshot);
-        setUploadingScreenshot(false);
-      }
-      const { error: insertError } = await getClient().from('user_video_purchases').insert({ user_id: currentUser.id, video_id: selected.id, payment_status: 'pending', payment_method: method, transaction_id: transaction.trim(), payment_screenshot_url: paymentScreenshotUrl });
+      setUploadingScreenshot(true);
+      const paymentScreenshotUrl = await apiClient.uploadVideoPaymentScreenshot(screenshot);
+      setUploadingScreenshot(false);
+      const { error: insertError } = await getClient().from('user_video_purchases').insert({ user_id: currentUser.id, video_id: selected.id, payment_status: 'pending', payment_method: method, transaction_id: transaction.trim() || null, payment_screenshot_url: paymentScreenshotUrl });
       if (insertError) throw insertError;
       setSelected(null); setTransaction(''); setScreenshot(null); setScreenshotPreview(null); await refresh();
     } catch (e: any) { setError(e?.code === '23505' ? 'An order for this video already exists.' : e?.message || 'Unable to submit purchase.'); }
@@ -106,8 +107,8 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
     setError('');
     if (!file) { setScreenshot(null); setScreenshotPreview(null); return; }
     const allowed = new Set(['image/jpeg', 'image/png', 'image/webp']);
-    if (!allowed.has(file.type)) { setError('Choose a JPEG, PNG, or WebP image.'); return; }
-    if (file.size <= 0 || file.size > 5 * 1024 * 1024) { setError('Screenshot must be between 1 byte and 5 MB.'); return; }
+    if (!allowed.has(file.type)) { setScreenshot(null); setScreenshotPreview(null); setError('Choose a JPEG, PNG, or WebP image.'); return; }
+    if (file.size <= 0 || file.size > 5 * 1024 * 1024) { setScreenshot(null); setScreenshotPreview(null); setError('Screenshot must be between 1 byte and 5 MB.'); return; }
     setScreenshot(file);
     setScreenshotPreview(URL.createObjectURL(file));
   };
@@ -196,8 +197,8 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
       <label className="block space-y-1.5 text-xs text-slate-300">Payment method<select value={method} onChange={(e) => setMethod(e.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-white"><option>bKash</option><option>Nagad</option><option>Rocket</option></select></label>
       <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950 p-3"><div className="min-w-0"><span className="block text-[10px] font-medium uppercase tracking-wide text-slate-500">{method} · Personal</span><span className="mt-1 block truncate font-mono text-base font-bold tracking-wide text-white">{gatewayConfigsLoading ? 'Loading payment number…' : selectedPaymentNumber || 'Number unavailable'}</span></div><button type="button" onClick={() => void copyPaymentNumber()} disabled={!selectedPaymentNumber || gatewayConfigsLoading} className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-slate-700 disabled:opacity-50">{copiedPaymentNumber ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}{copiedPaymentNumber ? 'Copied' : 'Copy'}</button></div>
       {gatewayConfigsError && <p className="text-[11px] text-amber-300">{gatewayConfigsError}</p>}
-      <label className="block space-y-1.5 text-xs text-slate-300">Transaction ID<input required value={transaction} onChange={(e) => setTransaction(e.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-white placeholder:text-slate-600" placeholder="Enter payment transaction ID" /></label>
-      <div className="space-y-2"><label htmlFor="video-payment-screenshot" className="block text-xs font-medium text-slate-300">Payment Screenshot <span className="text-slate-500">(optional · JPEG, PNG, WebP · max 5 MB)</span></label><input id="video-payment-screenshot" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(e) => chooseScreenshot(e.target.files?.[0])} className="block w-full cursor-pointer text-xs text-slate-400 file:mr-3 file:rounded-lg file:border file:border-slate-700 file:bg-slate-800 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-slate-200 hover:file:bg-slate-700" />{screenshot && <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950 p-2.5"><ImagePlus className="h-4 w-4 shrink-0 text-emerald-400" />{screenshotPreview && <img src={screenshotPreview} alt="Payment screenshot preview" className="h-10 w-14 rounded-md object-cover" />}<span className="min-w-0 flex-1 truncate text-[11px] text-slate-300">{screenshot.name} · {(screenshot.size / 1024).toFixed(0)} KB</span><button type="button" disabled={busy} onClick={() => { chooseScreenshot(); const input = document.getElementById('video-payment-screenshot') as HTMLInputElement | null; if (input) input.value = ''; }} className="text-[11px] text-red-400 hover:text-red-300">Remove</button></div>}{uploadingScreenshot && <p className="flex items-center gap-2 text-[11px] text-slate-400"><Loader2 className="h-3.5 w-3.5 animate-spin" />Uploading screenshot securely to R2…</p>}</div>
+      <label className="block space-y-1.5 text-xs text-slate-300">Transaction ID <span className="text-slate-500">(optional)</span><input value={transaction} onChange={(e) => setTransaction(e.target.value)} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-white placeholder:text-slate-600" placeholder="Enter transaction ID if available" /></label>
+      <div className="space-y-2"><label htmlFor="video-payment-screenshot" className="block text-xs font-medium text-slate-300">Payment Screenshot <span className="text-red-400">(required)</span><span className="ml-1 text-slate-500">JPEG, PNG, or WebP · max 5 MB</span></label><input id="video-payment-screenshot" type="file" accept="image/jpeg,image/png,image/webp" aria-required="true" disabled={busy} onChange={(e) => chooseScreenshot(e.target.files?.[0])} className="block w-full cursor-pointer text-xs text-slate-400 file:mr-3 file:rounded-lg file:border file:border-slate-700 file:bg-slate-800 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-slate-200 hover:file:bg-slate-700" />{screenshot && <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950 p-2.5"><ImagePlus className="h-4 w-4 shrink-0 text-emerald-400" />{screenshotPreview && <img src={screenshotPreview} alt="Payment screenshot preview" className="h-10 w-14 rounded-md object-cover" />}<span className="min-w-0 flex-1 truncate text-[11px] text-slate-300">{screenshot.name} · {(screenshot.size / 1024).toFixed(0)} KB</span><button type="button" disabled={busy} onClick={() => { chooseScreenshot(); const input = document.getElementById('video-payment-screenshot') as HTMLInputElement | null; if (input) input.value = ''; }} className="text-[11px] text-red-400 hover:text-red-300">Remove</button></div>}{uploadingScreenshot && <p className="flex items-center gap-2 text-[11px] text-slate-400"><Loader2 className="h-3.5 w-3.5 animate-spin" />Uploading screenshot securely to R2…</p>}</div>
       <button disabled={busy} className="w-full rounded-xl bg-red-600 px-4 py-3 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-60">{busy ? uploadingScreenshot ? 'Uploading screenshot…' : 'Submitting…' : 'Submit for approval'}</button>
     </form></div>}
     {preview?.preview_video_url?.trim() && <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/90 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setPreview(null); }}><div className="w-full max-w-4xl overflow-hidden rounded-2xl border border-slate-800 bg-slate-900"><div className="flex items-center justify-between p-3"><span className="text-sm font-semibold text-white">{preview.title} preview</span><button onClick={() => setPreview(null)} aria-label="Close preview" className="text-slate-400 hover:text-white"><X className="h-5 w-5" /></button></div><div className="relative bg-black"><video className="block max-h-[75vh] w-full bg-black" controls autoPlay src={preview.preview_video_url.trim()} /><div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center"><span className="select-none text-4xl font-extrabold tracking-wider text-white/45 drop-shadow-[0_2px_5px_rgba(0,0,0,0.95)] sm:text-5xl md:text-6xl">StreamPulse</span></div></div></div></div>}
