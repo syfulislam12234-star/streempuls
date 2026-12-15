@@ -10,10 +10,16 @@ create table if not exists public.store_videos (
   drive_download_url text not null,
   duration_label text,
   resolution text default '1080p',
+  format_type text default 'Videos',
+  category text default 'General',
   price_bdt numeric not null,
   is_active boolean default true,
   created_at timestamptz default now()
 );
+
+alter table public.store_videos
+  add column if not exists format_type text default 'Videos',
+  add column if not exists category text default 'General';
 
 create table if not exists public.user_video_purchases (
   id uuid primary key default gen_random_uuid(),
@@ -34,7 +40,7 @@ alter table public.user_video_purchases enable row level security;
 
 -- No direct catalog table grants: the public catalog view intentionally omits the Drive URL.
 revoke all on public.store_videos from anon, authenticated;
-grant select (id, title, description, thumbnail_url, preview_video_url, duration_label, resolution, price_bdt, is_active, created_at)
+grant select (id, title, description, thumbnail_url, preview_video_url, duration_label, resolution, format_type, category, price_bdt, is_active, created_at)
   on public.store_videos to anon, authenticated;
 -- Catalog writes are intentionally not granted to end-user roles. Manage rows
 -- through the trusted Supabase SQL editor/service role until an admin API exists.

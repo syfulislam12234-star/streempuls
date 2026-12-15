@@ -6,6 +6,7 @@ import { apiClient, UserProfile } from '../services/apiClient';
 type StoreVideo = {
   id: string; title: string; description: string | null; thumbnail_url: string | null;
   preview_video_url: string | null; duration_label: string | null; resolution: string | null;
+  format_type?: string | null; category?: string | null;
   price_bdt: number; is_active: boolean;
 };
 type Purchase = { id: string; video_id: string; payment_status: 'pending' | 'approved' | 'rejected'; payment_method: string | null; transaction_id: string | null };
@@ -23,6 +24,8 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
   const [videos, setVideos] = useState<StoreVideo[]>([]);
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [filter, setFilter] = useState<'all' | 'purchased'>('all');
+  const [formatFilter, setFormatFilter] = useState<'All' | 'Shorts' | 'Live' | 'Videos'>('All');
+  const [categoryFilter, setCategoryFilter] = useState('All Categories');
   const [selected, setSelected] = useState<StoreVideo | null>(null);
   const [preview, setPreview] = useState<StoreVideo | null>(null);
   const [method, setMethod] = useState('bKash');
@@ -43,7 +46,7 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
     try {
       const db = getClient();
       const [{ data: catalog, error: catalogError }, purchaseResult] = await Promise.all([
-        db.from('store_videos').select('id,title,description,thumbnail_url,preview_video_url,duration_label,resolution,price_bdt,is_active').eq('is_active', true).order('created_at', { ascending: false }),
+        db.from('store_videos').select('id,title,description,thumbnail_url,preview_video_url,duration_label,resolution,format_type,category,price_bdt,is_active').eq('is_active', true).order('created_at', { ascending: false }),
         currentUser ? db.from('user_video_purchases').select('id,video_id,payment_status,payment_method,transaction_id').eq('user_id', currentUser.id) : Promise.resolve({ data: [], error: null }),
       ]);
       if (catalogError) throw catalogError;
@@ -103,11 +106,29 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
     finally { setBusy(false); }
   };
 
-  const shownVideos = filter === 'purchased' ? videos.filter((video) => purchases.some((p) => p.video_id === video.id && p.payment_status === 'approved')) : videos;
+  const categories = Array.from(new Set(['Gaming', 'Entertainment', ...videos.map((video) => video.category?.trim()).filter((category): category is string => Boolean(category))])).sort((a, b) => {
+    if (a === 'Gaming') return -1;
+    if (b === 'Gaming') return 1;
+    if (a === 'Entertainment') return -1;
+    if (b === 'Entertainment') return 1;
+    return a.localeCompare(b);
+  });
+  const shownVideos = videos.filter((video) => {
+    if (filter === 'purchased' && !purchases.some((p) => p.video_id === video.id && p.payment_status === 'approved')) return false;
+    const format = video.format_type?.trim() || 'Videos';
+    const category = video.category?.trim() || 'General';
+    return (formatFilter === 'All' || format === formatFilter) && (categoryFilter === 'All Categories' || category === categoryFilter);
+  });
   return <section className="space-y-7">
     <header><h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">Video Store</h1><p className="mt-2 text-sm text-slate-400">Ready-to-stream copyright-free videos for your 24/7 broadcasts.</p></header>
     <div className="flex gap-2 border-b border-slate-800">
       {(['all', 'purchased'] as const).map((value) => <button key={value} onClick={() => setFilter(value)} className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${filter === value ? 'border-red-500 text-white' : 'border-transparent text-slate-400 hover:text-white'}`}>{value === 'all' ? 'All Videos' : 'My Purchased Videos'}</button>)}
+    </div>
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-wrap gap-1.5" aria-label="Filter by video format">
+        {(['All', 'Shorts', 'Live', 'Videos'] as const).map((format) => <button key={format} onClick={() => setFormatFilter(format)} className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${formatFilter === format ? 'border-slate-600 bg-slate-800 text-white' : 'border-transparent text-slate-400 hover:bg-slate-900 hover:text-white'}`}>{format}</button>)}
+      </div>
+      <label className="flex items-center gap-2 text-xs text-slate-400">Category<select value={categoryFilter} onChange={(event) => setCategoryFilter(event.target.value)} className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-200 focus:border-slate-600 focus:outline-none"><option>All Categories</option>{categories.map((category) => <option key={category}>{category}</option>)}</select></label>
     </div>
     {error && <p role="alert" className="rounded-xl border border-red-800/70 bg-red-950/30 px-4 py-3 text-xs text-red-200">{error}</p>}
     {loading ? <div className="flex justify-center py-16"><Loader2 className="h-6 w-6 animate-spin text-red-400" /></div> : shownVideos.length === 0 ? <div className="py-16 text-center text-sm text-slate-400">{filter === 'purchased' ? 'Your approved purchases will appear here.' : 'No videos are available yet.'}</div> :
@@ -119,6 +140,7 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
           </div>
           <div className="space-y-3 p-4"><div><h2 className="font-semibold text-white">{video.title}</h2>{video.description && <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-400">{video.description}</p>}</div>
             <div className="flex items-center justify-between text-xs text-slate-400"><span>{video.duration_label || 'Video loop'}</span><span>{video.resolution || '1080p'}</span><strong className="text-sm font-semibold text-white">৳{Number(video.price_bdt).toLocaleString()}</strong></div>
+            {(video.format_type?.trim() || video.category?.trim()) && <div className="flex gap-1.5">{video.format_type?.trim() && <span className="rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1 text-[10px] text-slate-400">{video.format_type.trim()}</span>}{video.category?.trim() && <span className="rounded-md border border-slate-800 bg-slate-950/60 px-2 py-1 text-[10px] text-slate-400">{video.category.trim()}</span>}</div>}
             {purchase?.payment_status === 'approved' ? <button disabled={busy} onClick={() => void download(video)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60"><Download className="h-4 w-4" />Download Video</button> : purchase?.payment_status === 'pending' ? <button disabled className="w-full rounded-xl border border-amber-700/50 bg-amber-950/30 px-4 py-2.5 text-xs font-semibold text-amber-300">Approval Pending</button> : <button onClick={() => currentUser ? setSelected(video) : onRequestSignIn()} className="w-full rounded-xl bg-red-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-red-500">Buy Now</button>}
           </div>
         </article>;
