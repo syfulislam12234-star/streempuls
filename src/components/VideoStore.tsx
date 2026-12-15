@@ -40,6 +40,8 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [failedThumbnailIds, setFailedThumbnailIds] = useState<Set<string>>(() => new Set());
+  const [previewLoadState, setPreviewLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
 
   useEffect(() => () => {
     if (screenshotPreview) URL.revokeObjectURL(screenshotPreview);
@@ -63,6 +65,11 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
   }, [currentUser?.id]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (!preview || previewLoadState !== 'loading') return;
+    const timeout = window.setTimeout(() => setPreviewLoadState('failed'), 12000);
+    return () => window.clearTimeout(timeout);
+  }, [preview?.id, previewLoadState]);
   useEffect(() => {
     if (!selected) return;
     let cancelled = false;
@@ -172,6 +179,10 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
     const category = video.category?.trim() || 'General';
     return (formatFilter === 'All' || format === formatFilter) && (categoryFilter === 'All Categories' || category === categoryFilter);
   });
+  const closePreview = () => {
+    setPreview(null);
+    setPreviewLoadState('loading');
+  };
   return <section className="space-y-7">
     <header><h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">Video Store</h1><p className="mt-2 text-sm text-slate-400">Ready-to-stream copyright-free videos for your 24/7 broadcasts.</p></header>
     <div className="flex gap-2 border-b border-slate-800">
@@ -188,8 +199,8 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
       <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">{shownVideos.map((video) => {
         const purchase = purchases.find((item) => item.video_id === video.id);
         return <article key={video.id} className="overflow-hidden rounded-2xl border border-slate-800 bg-[#111522]">
-          <div className="relative aspect-video bg-slate-900">{video.thumbnail_url ? <img src={video.thumbnail_url} alt={video.title} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center"><Film className="h-10 w-10 text-slate-700" /></div>}
-            {video.preview_video_url?.trim() && <button onClick={() => setPreview(video)} className="absolute inset-0 flex items-center justify-center bg-black/20 text-white transition hover:bg-black/40" aria-label={`Preview ${video.title}`}><span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/60"><Play className="h-5 w-5 fill-current" /></span></button>}
+          <div className="relative aspect-video bg-slate-900">{video.thumbnail_url?.trim() && !failedThumbnailIds.has(video.id) ? <img src={video.thumbnail_url.trim()} alt={video.title} loading="lazy" onError={() => setFailedThumbnailIds((previous) => new Set(previous).add(video.id))} className="h-full w-full object-cover" /> : <div className="flex h-full items-center justify-center"><Film className="h-10 w-10 text-slate-700" /></div>}
+            {video.preview_video_url?.trim() && <button onClick={() => { setPreviewLoadState('loading'); setPreview(video); }} className="absolute inset-0 flex items-center justify-center bg-black/20 text-white transition hover:bg-black/40" aria-label={`Preview ${video.title}`}><span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/60"><Play className="h-5 w-5 fill-current" /></span></button>}
           </div>
           <div className="space-y-3 p-4"><div><h2 className="font-semibold text-white">{video.title}</h2>{video.description && <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-400">{video.description}</p>}</div>
             <div className="flex items-center justify-between text-xs text-slate-400"><span>{video.duration_label || 'Video loop'}</span><span>{video.resolution || '1080p'}</span><strong className="text-sm font-semibold text-white">৳{Number(video.price_bdt).toLocaleString()}</strong></div>
@@ -210,6 +221,6 @@ export const VideoStore: React.FC<{ currentUser: UserProfile | null; onRequestSi
       <div className="space-y-2"><label htmlFor="video-payment-screenshot" className="block text-xs font-medium text-slate-300">Payment Screenshot <span className="text-red-400">(required)</span><span className="ml-1 text-slate-500">JPEG, PNG, or WebP · max 5 MB</span></label><input id="video-payment-screenshot" type="file" accept="image/jpeg,image/png,image/webp" aria-required="true" disabled={busy} onChange={(e) => chooseScreenshot(e.target.files?.[0])} className="block w-full cursor-pointer text-xs text-slate-400 file:mr-3 file:rounded-lg file:border file:border-slate-700 file:bg-slate-800 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-slate-200 hover:file:bg-slate-700" />{screenshot && <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950 p-2.5"><ImagePlus className="h-4 w-4 shrink-0 text-emerald-400" />{screenshotPreview && <img src={screenshotPreview} alt="Payment screenshot preview" className="h-10 w-14 rounded-md object-cover" />}<span className="min-w-0 flex-1 truncate text-[11px] text-slate-300">{screenshot.name} · {(screenshot.size / 1024).toFixed(0)} KB</span><button type="button" disabled={busy} onClick={() => { chooseScreenshot(); const input = document.getElementById('video-payment-screenshot') as HTMLInputElement | null; if (input) input.value = ''; }} className="text-[11px] text-red-400 hover:text-red-300">Remove</button></div>}{uploadingScreenshot && <p className="flex items-center gap-2 text-[11px] text-slate-400"><Loader2 className="h-3.5 w-3.5 animate-spin" />Uploading screenshot securely to R2…</p>}</div>
       <button disabled={busy} className="w-full rounded-xl bg-red-600 px-4 py-3 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-60">{busy ? uploadingScreenshot ? 'Uploading screenshot…' : 'Submitting…' : 'Submit for approval'}</button>
     </form></div>}
-    {preview?.preview_video_url?.trim() && <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/90 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) setPreview(null); }}><div className="w-full max-w-4xl overflow-hidden rounded-2xl border border-slate-800 bg-slate-900"><div className="flex items-center justify-between p-3"><span className="text-sm font-semibold text-white">{preview.title} preview</span><button onClick={() => setPreview(null)} aria-label="Close preview" className="text-slate-400 hover:text-white"><X className="h-5 w-5" /></button></div><div className="relative bg-black"><video className="block max-h-[75vh] w-full bg-black" controls autoPlay src={preview.preview_video_url.trim()} /><div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center"><span className="select-none text-4xl font-extrabold tracking-wider text-white/45 drop-shadow-[0_2px_5px_rgba(0,0,0,0.95)] sm:text-5xl md:text-6xl">StreamPulse</span></div></div></div></div>}
+    {preview?.preview_video_url?.trim() && <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/90 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) closePreview(); }}><div className="w-full max-w-4xl overflow-hidden rounded-2xl border border-slate-800 bg-slate-900"><div className="flex items-center justify-between p-3"><span className="text-sm font-semibold text-white">{preview.title} preview</span><button onClick={closePreview} aria-label="Close preview" className="text-slate-400 hover:text-white"><X className="h-5 w-5" /></button></div><div className="relative flex min-h-48 items-center justify-center bg-black">{previewLoadState === 'failed' ? <div className="flex flex-col items-center gap-2 text-slate-500"><Film className="h-8 w-8" /><span className="text-xs">Preview unavailable</span></div> : <><video className="block max-h-[75vh] w-full bg-black" controls autoPlay src={preview.preview_video_url.trim()} onLoadedData={() => setPreviewLoadState('ready')} onError={() => setPreviewLoadState('failed')} /><div aria-hidden="true" className="pointer-events-none absolute inset-0 flex items-center justify-center"><span className="select-none text-4xl font-extrabold tracking-wider text-white/45 drop-shadow-[0_2px_5px_rgba(0,0,0,0.95)] sm:text-5xl md:text-6xl">StreamPulse</span></div></>}</div></div></div>}
   </section>;
 };
