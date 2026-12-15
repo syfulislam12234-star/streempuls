@@ -16,6 +16,7 @@ import {
   CreditCard,
   Gift,
   ShoppingBag,
+  Gamepad2,
 } from 'lucide-react';
 import { hasActiveSubscription, UserProfile } from '../services/apiClient';
 import logoImg from '../assets/images/streampulse_logo_1791782499836.jpg';
@@ -30,8 +31,9 @@ export interface SidebarProps {
   onCloseMobile: () => void;
   onOpenMobile?: () => void;
   onNavigateStudio: () => void;
-  currentView?: 'studio' | 'video-store';
+  currentView?: 'studio' | 'video-store' | 'game-store';
   onNavigateVideoStore?: () => void;
+  onNavigateGameStore?: () => void;
   isPlanModalOpen?: boolean;
   onOpenCreateModal: () => void;
   onOpenPlanModal: () => void;
@@ -55,6 +57,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onNavigateStudio,
   currentView = 'studio',
   onNavigateVideoStore,
+  onNavigateGameStore,
   isPlanModalOpen = false,
   onOpenCreateModal,
   onOpenPlanModal,
@@ -88,6 +91,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       isActive: currentView === 'video-store',
       onClick: () => {
         onNavigateVideoStore?.();
+        onCloseMobile();
+      },
+    },
+    {
+      id: 'game-store',
+      label: 'Game Store',
+      icon: Gamepad2,
+      isActive: currentView === 'game-store',
+      onClick: () => {
+        onNavigateGameStore?.();
         onCloseMobile();
       },
     },

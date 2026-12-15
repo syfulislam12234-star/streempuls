@@ -8,6 +8,7 @@ import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { StreamingDashboard } from './components/StreamingDashboard';
 import { VideoStore } from './components/VideoStore';
+import { GameStore } from './components/GameStore';
 import { PlanSelectionScreen } from './components/PlanSelectionScreen';
 import { AuthModal } from './components/AuthModal';
 import { NotificationsCenterModal } from './components/NotificationsCenterModal';
@@ -107,7 +108,7 @@ function MainApp() {
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
   const [isPlanModalOpen, setIsPlanModalOpen] = useState<boolean>(false);
-  const [currentView, setCurrentView] = useState<'studio' | 'video-store'>(() => window.location.pathname === '/video-store' ? 'video-store' : 'studio');
+  const [currentView, setCurrentView] = useState<'studio' | 'video-store' | 'game-store'>(() => window.location.pathname === '/video-store' ? 'video-store' : window.location.pathname === '/game-store' ? 'game-store' : 'studio');
   const [isReferralModalOpen, setIsReferralModalOpen] = useState<boolean>(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authModalMode, setAuthModalMode] = useState<AuthMode>('login');
@@ -141,8 +142,14 @@ function MainApp() {
     setIsPlanModalOpen(false);
   };
 
+  const handleNavigateToGameStore = () => {
+    setCurrentView('game-store');
+    if (window.location.pathname !== '/game-store') window.history.pushState({}, '', '/game-store');
+    setIsPlanModalOpen(false);
+  };
+
   useEffect(() => {
-    const onPopState = () => setCurrentView(window.location.pathname === '/video-store' ? 'video-store' : 'studio');
+    const onPopState = () => setCurrentView(window.location.pathname === '/video-store' ? 'video-store' : window.location.pathname === '/game-store' ? 'game-store' : 'studio');
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
@@ -301,6 +308,7 @@ function MainApp() {
         onNavigateStudio={handleNavigateToStudio}
         currentView={currentView}
         onNavigateVideoStore={handleNavigateToVideoStore}
+        onNavigateGameStore={handleNavigateToGameStore}
         isPlanModalOpen={isPlanModalOpen}
         onOpenCreateModal={() => setIsCreateModalOpen(true)}
         onOpenPlanModal={() => setIsPlanModalOpen(true)}
@@ -345,6 +353,8 @@ function MainApp() {
             </div>
           ) : currentView === 'video-store' ? (
             <VideoStore currentUser={currentUser} onRequestSignIn={() => openAuthModal('login')} />
+          ) : currentView === 'game-store' ? (
+            <GameStore currentUser={currentUser} onRequestSignIn={() => openAuthModal('login')} />
           ) : !currentUser ? (
             <PlanSelectionScreen
               currentUser={{
