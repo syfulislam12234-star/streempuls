@@ -268,12 +268,28 @@ test('finalizes a stale stopping row without a controller only when both process
   const row = makeRow({ status: 'stopping', worker_node_id: null });
   row.ffmpeg_pid = null;
   const database = new FakeDatabase([row]);
+  let capturedQuery;
+  database.beforeUpdate = (query) => { capturedQuery = query; };
   await reconcile(database, new FakeRedis());
   assert.equal(row.status, 'stopped');
   assert.equal(row.ffmpeg_pid, null);
   assert.equal(row.worker_node_id, null);
   assert.equal(row.last_heartbeat, null);
   assert.equal(row.last_stopped_at, new Date(100_000).toISOString());
+  assert.deepEqual(capturedQuery.filtersByColumn.get('last_heartbeat'), { kind: 'eq', value: new Date(80_000).toISOString() });
+  assert.deepEqual(capturedQuery.filtersByColumn.get('updated_at'), { kind: 'eq', value: new Date(80_000).toISOString() });
+});
+
+test('stale stopping finalization uses null-safe filters for null timestamp snapshots', async () => {
+  const row = makeRow({ status: 'stopping', worker_node_id: null, heartbeatAgeMs: null, updatedAgeMs: null });
+  row.ffmpeg_pid = null;
+  const database = new FakeDatabase([row]);
+  let capturedQuery;
+  database.beforeUpdate = (query) => { capturedQuery = query; };
+  await reconcile(database, new FakeRedis());
+  assert.equal(row.status, 'stopped');
+  assert.deepEqual(capturedQuery.filtersByColumn.get('last_heartbeat'), { kind: 'is', value: null });
+  assert.deepEqual(capturedQuery.filtersByColumn.get('updated_at'), { kind: 'is', value: null });
 });
 
 test('does not finalize a stale stopping row without a controller when either process owner field remains', async () => {

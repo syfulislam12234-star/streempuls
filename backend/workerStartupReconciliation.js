@@ -128,7 +128,7 @@ export async function reconcileWorkerStartup({
       if (row.status === 'stopping') {
         if (!activeStreams?.has(row.id)) {
           if (row.ffmpeg_pid == null && row.worker_node_id == null) {
-            const { error } = await database.from('streams').update({
+            let update = database.from('streams').update({
               status: 'stopped',
               ffmpeg_pid: null,
               worker_node_id: null,
@@ -136,8 +136,10 @@ export async function reconcileWorkerStartup({
               updated_at: now,
               last_stopped_at: now,
             }).eq('id', row.id).eq('status', 'stopping')
-              .is('ffmpeg_pid', null).is('worker_node_id', null)
-              .is('last_heartbeat', row.last_heartbeat).is('updated_at', row.updated_at);
+              .is('ffmpeg_pid', null).is('worker_node_id', null);
+            update = addObservedValueFilter(update, 'last_heartbeat', row.last_heartbeat);
+            update = addObservedValueFilter(update, 'updated_at', row.updated_at);
+            const { error } = await update;
             if (error) throw error;
             continue;
           }
