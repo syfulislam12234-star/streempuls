@@ -482,8 +482,12 @@ test('paid STOP ownership change does not finalize a newer active owner', async 
   assert.doesNotMatch(reconcile, /if \(profile && isFreeTierProfile\(profile\)\)\s*\{[\s\S]{0,200}markStreamManuallyStopped/);
 });
 
-test('separate stop watchdog query and interval remain unchanged', async () => {
+test('stop watchdog hard-kills and finalizes only rows still stopping after 30 seconds', async () => {
   const source = await import('node:fs/promises').then((fs) => fs.readFile(new URL('../worker.js', import.meta.url), 'utf8'));
+  assert.match(source, /const STOP_HARD_LIMIT_MS = 30_000/);
+  assert.match(source, /\.eq\('status', 'stopping'\)\s*\.lte\('updated_at', hardLimitCutoff\)/);
+  assert.match(source, /localChild\.kill\('SIGKILL'\)/);
+  assert.match(source, /status: 'stopped',[\s\S]{0,180}ffmpeg_pid: null,[\s\S]{0,100}worker_node_id: null,[\s\S]{0,220}\.eq\('id', id\)\.eq\('status', 'stopping'\)/);
   assert.match(source, /\.eq\('status', 'stopping'\)\s*\.lt\('updated_at', cutoff\)/);
   assert.match(source, /\}, 15_000\);\s*stopWatchdogTimer\.unref\?\./);
 });

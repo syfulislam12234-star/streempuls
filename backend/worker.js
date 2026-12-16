@@ -1879,6 +1879,7 @@ export const streamWorker = new Worker(
 );
 
 const STOP_STALE_AFTER_MS = 10_000;
+const STOP_HARD_LIMIT_MS = 30_000;
 const stopWatchdogTimer = setInterval(async () => {
   try {
     await reconcileFreeStreamRows({
@@ -1889,6 +1890,35 @@ const stopWatchdogTimer = setInterval(async () => {
       pendingStreamStarts,
       stopLocalStream: (controller, row) => stopStreamProcess(row.id, 'Free stream startup recovery'),
     });
+    const hardLimitCutoff = new Date(Date.now() - STOP_HARD_LIMIT_MS).toISOString();
+    const { data: timedOutStops, error: timeoutError } = await supabase.from('streams')
+      .select('id')
+      .eq('status', 'stopping')
+      .lte('updated_at', hardLimitCutoff);
+    if (timeoutError) throw timeoutError;
+    await Promise.all((timedOutStops || []).map(async ({ id }) => {
+      const localChild = activeStreams.get(id)?.child;
+      if (localChild && localChild.exitCode == null && localChild.signalCode == null) {
+        try {
+          localChild.kill('SIGKILL');
+        } catch (killError) {
+          console.error(`[Stop Watchdog] SIGKILL failed for timed-out stream ${id}:`, killError?.message || killError);
+        }
+      }
+      const now = new Date().toISOString();
+      const { error: finalizeError } = await supabase.from('streams').update({
+        status: 'stopped',
+        ffmpeg_pid: null,
+        worker_node_id: null,
+        last_heartbeat: null,
+        updated_at: now,
+        last_stopped_at: now,
+      }).eq('id', id).eq('status', 'stopping');
+      if (finalizeError) {
+        console.error(`[Stop Watchdog] Could not force-finalize timed-out stream ${id}:`, finalizeError.message || finalizeError);
+      }
+    }));
+
     const cutoff = new Date(Date.now() - STOP_STALE_AFTER_MS).toISOString();
     const { data: staleStops, error } = await supabase.from('streams')
       .select('id')
