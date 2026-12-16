@@ -81,11 +81,15 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
 
   const cutoff = Date.now() - 10_000;
   for (const row of rows || []) {
+    const rowStatus = String(row.status).toLowerCase();
+    const isStopping = rowStatus === 'stopping';
     if (redis) {
       try {
         if (await isStreamManuallyStopped(redis, row.id)) {
           await discardFreeStreamStartJobs(queue, row.id, logger);
-          continue;
+          // A stop marker suppresses ordinary recovery, not finalization of a
+          // row already committed to stopping.
+          if (!isStopping) continue;
         }
       } catch (intentError) {
         logger.warn(`[Free Stream Recovery] Could not verify stop intent for ${row.id}; skipping recovery:`, intentError?.message || intentError);
@@ -96,7 +100,6 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
     const updatedAt = Date.parse(row.updated_at || '');
     const stale = !Number.isFinite(heartbeat) || heartbeat < cutoff
       || (row.status === 'starting' && !Number.isFinite(heartbeat) && updatedAt < cutoff);
-    const rowStatus = String(row.status).toLowerCase();
     if (rowStatus === 'idle') continue;
     const isStopped = rowStatus === 'stopped';
     const isFailed = rowStatus === 'failed';
@@ -108,7 +111,7 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
       && !activeStreams.has(row.id)
       && !pendingStreamStarts.has(row.id)
       && !queuedJobs.some((job) => job.name === 'start-stream' && job.data?.streamId === row.id && ['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized'].includes(job.state));
-    if (!stale && !isStopped && !isFailed) continue;
+    if (!stale && !isStopped && !isFailed && !isStopping) continue;
     if (freshExplicitStart && !explicitlyTerminal) continue;
     let profile;
     try {

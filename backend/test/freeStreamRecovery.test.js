@@ -135,6 +135,17 @@ test('recovery checks manual stop intent before cancelling or reconciling queued
   assert.equal(job.removed, true);
 });
 
+test('manual stop intent does not prevent finalizing a Free row already stopping', async () => {
+  const { stream, database, queue, job } = setup({ status: 'stopping' });
+  const values = new Map([[freeStreamManualStopKey('s1'), '1']]);
+  const redis = { async get(key) { return values.get(key) ?? null; } };
+  await reconcileFreeStreamRows({ database, queue, redis, logger: { warn() {} } });
+  assert.equal(stream.status, 'stopped');
+  assert.equal(stream.ffmpeg_pid, null);
+  assert.equal(stream.worker_node_id, null);
+  assert.equal(job.removed, true);
+});
+
 test('a queued paid start with stop intent is discarded before worker lease acquisition', async () => {
   const fs = await import('node:fs/promises');
   const source = await fs.readFile(new URL('../worker.js', import.meta.url), 'utf8');

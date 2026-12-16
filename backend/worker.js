@@ -215,14 +215,18 @@ async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', 
       await stopIntentPromise;
       return finalizeFreeStreamStopWithoutLocalController(streamId);
     }
-    return false;
+    // The watchdog may find a stale Free stopping row after its owning
+    // controller disappeared; finalize only after the helper verifies tier
+    // and current stopping status. Paid rows remain untouched.
+    return finalizeFreeStreamStopWithoutLocalController(streamId);
   }
   if (stopRequested) {
     try {
       await stopIntentPromise;
       if (pendingStreamStarts.has(streamId)) {
         pendingStreamStarts.get(streamId).abortController.abort();
-        return;
+        // Abort can race the worker's start handler. Continue through stop
+        // reconciliation so an already-registered controller is also stopped.
       }
     } catch (error) {
       console.error(`[Manual Stop] Could not complete pending-start cancellation for ${streamId}:`, error?.message || error);
@@ -271,7 +275,21 @@ async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', 
           if (finalizeError) throw finalizeError;
           return;
         }
-        if (stopRequested) {
+          const finalized = await finalizeFreeStreamStopWithoutLocalController(streamId);
+          if (finalized) return;
+          // A free-plan row can change during ownership reconciliation. Do not
+          // overwrite a newer/live owner; leave it for its owner or watchdog.
+          if (liveLocalChild) return;
+          const { data: currentRow, error: currentError } = await supabase.from('streams')
+            .select('id,user_id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
+            .eq('id', streamId).eq('status', 'stopping').maybeSingle();
+          if (currentError) throw currentError;
+          if (!currentRow) return;
+          const { data: currentProfile, error: currentProfileError } = await supabase.from('profiles')
+            .select('role,plan_tier,subscription_tier,expires_at,subscription_status,paid_plan_tier,paid_plan_expires_at')
+            .eq('id', currentRow.user_id).maybeSingle();
+          if (currentProfileError) throw currentProfileError;
+          if (currentProfile && isFreeTierProfile(currentProfile)) return;
           await finalizeFreeStreamStopWithoutLocalController(streamId);
           return;
         }
