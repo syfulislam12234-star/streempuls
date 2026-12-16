@@ -255,6 +255,10 @@ $$ LANGUAGE plpgsql STABLE SECURITY DEFINER;
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER AS $$
 BEGIN
+    IF lower(split_part(NEW.email, '@', 2)) NOT IN ('gmail.com', 'yahoo.com', 'outlook.com', 'hotmail.com') THEN
+        RAISE EXCEPTION 'Only Gmail, Yahoo, Outlook, and Hotmail email addresses are allowed.';
+    END IF;
+
     INSERT INTO public.profiles (
         id,
         email,

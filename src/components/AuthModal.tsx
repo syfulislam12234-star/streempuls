@@ -15,6 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { apiClient, UserProfile } from '../services/apiClient';
+import { validateAllowedEmailDomain } from '../utils/emailAllowlist';
 import { LegalTermsModal } from './LegalTermsModal';
 
 interface AuthModalProps {
@@ -106,6 +107,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     try {
       let user: UserProfile | null;
       if (mode === 'register') {
+        const emailDomainError = validateAllowedEmailDomain(normalizedEmail);
+        if (emailDomainError) {
+          setErrorMsg(emailDomainError);
+          return;
+        }
         user = await apiClient.registerUser({
           email: normalizedEmail,
           password,

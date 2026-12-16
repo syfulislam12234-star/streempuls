@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { validateAllowedEmailDomain } from '../utils/emailAllowlist';
 
 /**
  * StreamPulse Real Backend API Client
@@ -1804,6 +1805,8 @@ export const apiClient = {
     const fullName = payload.full_name.trim();
     if (!email) throw new Error('Please enter an email address.');
     if (!payload.password) throw new Error('Please enter a password.');
+    const emailDomainError = validateAllowedEmailDomain(email);
+    if (emailDomainError) throw new Error(emailDomainError);
 
     const supabase = getSupabaseSessionClient();
     const { data, error } = await supabase.auth.signUp({

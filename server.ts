@@ -34,6 +34,7 @@ import { scheduleRestartAfterExit } from './backend/ffmpegLifecycle.js';
 import { buildStrictLiveVideoEncodingArgs, isFreePlanTier } from './backend/planVideoLimits.js';
 import { getCacheFallbackReason, retryCachePreparation } from './backend/cacheFallback.js';
 import { validateCouponForPurchase } from './backend/couponValidation.js';
+import { validateAllowedEmailDomain } from './src/utils/emailAllowlist.ts';
 import {
   clusterRegistry,
   TIER_RESOURCE_PROFILES,
@@ -1473,6 +1474,10 @@ app.post('/api/auth/register', async (req, res) => {
     }
 
     const cleanEmail = email.trim().toLowerCase();
+    const emailDomainError = validateAllowedEmailDomain(cleanEmail);
+    if (emailDomainError) {
+      return res.status(400).json({ success: false, error: emailDomainError });
+    }
     const users = readLocalUsers();
     const existing = users.find((u) => u.email.toLowerCase() === cleanEmail);
     if (existing) {
@@ -1527,6 +1532,10 @@ app.post('/api/auth/login', async (req, res) => {
     let user = users.find((u) => u.email.toLowerCase() === cleanEmail);
 
     if (!user) {
+      const emailDomainError = validateAllowedEmailDomain(cleanEmail);
+      if (emailDomainError) {
+        return res.status(400).json({ success: false, error: emailDomainError });
+      }
       // Auto-register test user if logging in with new test email, defaulting to unpaid
       // New users start with no active subscription tier - they must select a paid plan
       const tierConfig = getTierConfig('basic'); // basic limits as default until plan selected
