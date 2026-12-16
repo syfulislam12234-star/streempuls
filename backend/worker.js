@@ -292,7 +292,7 @@ async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', 
           if (currentProfile && isFreeTierProfile(currentProfile)) return;
           await finalizeFreeStreamStopWithoutLocalController(streamId);
           return;
-        }
+      } else {
         let update = supabase.from('streams').update({
           status: 'stopped', ffmpeg_pid: null, worker_node_id: null,
           last_heartbeat: null, updated_at: now, last_stopped_at: now,
