@@ -359,6 +359,14 @@ test('direct R2 upload, confirmation, private preview, and per-user asset isolat
   const rangeResponse = await fetch(preview.previewUrl, { headers: { Range: 'bytes=0-7' } });
   assert.equal(rangeResponse.status, 206);
   assert.equal(rangeResponse.headers.get('content-range'), `bytes 0-7/${videoBytes.length}`);
+
+    const keyPreviewResponse = await postJson(baseUrl, '/api/storage/preview-url', { videoUrl: presign.key }, ownerToken);
+    assert.equal(keyPreviewResponse.status, 200, 'the raw R2 object key resolves to its owner catalog asset');
+    const encodedPublicUrl = `${new URL(presign.publicUrl).origin}/${presign.key.split('/').map(encodeURIComponent).join('/')}`;
+    const equivalentUrlPreview = await postJson(baseUrl, '/api/storage/preview-url', { videoUrl: encodedPublicUrl }, ownerToken);
+    assert.equal(equivalentUrlPreview.status, 200, 'equivalent encoded public URLs resolve to the same exact R2 key');
+    const missingPreview = await postJson(baseUrl, '/api/storage/preview-url', { videoUrl: 'media/not-in-catalog.mp4' }, ownerToken);
+    assert.equal(missingPreview.status, 404, 'missing owner media stays a clean not-found response');
   assert.equal(rangeResponse.headers.get('content-type'), 'video/mp4');
   assert.equal((await rangeResponse.arrayBuffer()).byteLength, 8);
 

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { getR2Configuration } from './r2Config.js';
+import { resolveR2AssetObjectKey } from './mediaReference.js';
 import { validateStreamConfiguration } from './streamDestinations.js';
 import {
   ensureStreamRecord,
@@ -1495,15 +1496,27 @@ app.post('/api/storage/preview-url', requireStreamAuthentication, async (req, re
     const videoUrl = typeof req.body?.videoUrl === 'string' ? req.body.videoUrl.trim() : '';
     if (!videoUrl) return res.status(400).json({ success: false, error: 'videoUrl is required.' });
 
+    const r2Config = getR2Configuration();
     const asset = await uploadedAssetStore.find(user.id,
       (item) => item.status === 'confirmed' && item.ownerUserId === user.id
-        && (item.url === videoUrl || item.source_url === videoUrl),
+        && resolveR2AssetObjectKey(videoUrl, item, {
+          bucket: r2Config.bucket,
+          endpoint: r2Config.endpoint,
+          publicDomain: process.env.CLOUDFLARE_R2_PUBLIC_DOMAIN,
+        }) !== null,
     );
-    if (!asset) return res.status(404).json({ success: false, error: 'Uploaded video not found for this user.' });
+    if (!asset) return res.status(404).json({ success: false, error: 'Uploaded media not found for this user.' });
+
+    const objectKey = resolveR2AssetObjectKey(videoUrl, asset, {
+      bucket: r2Config.bucket,
+      endpoint: r2Config.endpoint,
+      publicDomain: process.env.CLOUDFLARE_R2_PUBLIC_DOMAIN,
+    });
+    if (!objectKey) return res.status(404).json({ success: false, error: 'Uploaded media not found for this user.' });
 
     return res.status(200).json({
       success: true,
-      previewUrl: await createR2PreviewUrl(asset.normalized_object_key || asset.key),
+      previewUrl: await createR2PreviewUrl(objectKey),
       expiresInSeconds: 600,
     });
   } catch (error) {

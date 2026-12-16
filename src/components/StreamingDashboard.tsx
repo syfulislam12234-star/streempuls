@@ -113,16 +113,18 @@ interface BroadcastCardMediaProps {
 
 const BroadcastCardMedia: React.FC<BroadcastCardMediaProps> = ({ title, thumbnailUrl, videoUrl, orientation }) => {
   const [thumbnailFailed, setThumbnailFailed] = useState(false);
+  const [signedThumbnailUrl, setSignedThumbnailUrl] = useState<string | null>(null);
   const [videoFailed, setVideoFailed] = useState(false);
   const [signedPreviewUrl, setSignedPreviewUrl] = useState<string | null>(null);
   const [requestingSignedPreview, setRequestingSignedPreview] = useState(false);
-  const showVideo = !thumbnailUrl || thumbnailFailed;
+  const showVideo = !thumbnailUrl || (thumbnailFailed && !signedThumbnailUrl);
   const isVertical = orientation === 'vertical';
   const resolvedVideoUrl = signedPreviewUrl || videoUrl;
   const hintedVideoUrl = resolvedVideoUrl && !resolvedVideoUrl.includes('#') ? `${resolvedVideoUrl}#t=0.1` : resolvedVideoUrl;
 
   useEffect(() => {
     setThumbnailFailed(false);
+    setSignedThumbnailUrl(null);
     setVideoFailed(false);
     setSignedPreviewUrl(null);
     setRequestingSignedPreview(false);
@@ -153,13 +155,20 @@ const BroadcastCardMedia: React.FC<BroadcastCardMediaProps> = ({ title, thumbnai
     <>
       {!showVideo && thumbnailUrl && (
         <img
-          src={thumbnailUrl}
+          src={signedThumbnailUrl || thumbnailUrl}
           alt={title}
           className="absolute inset-0 h-full w-full object-cover"
-          onError={() => setThumbnailFailed(true)}
+          onError={() => {
+            setThumbnailFailed(true);
+            if (thumbnailUrl) {
+              apiClient.getR2PreviewUrl(thumbnailUrl).then((url) => {
+                if (url) setSignedThumbnailUrl(url);
+              }).catch(() => {});
+            }
+          }}
         />
       )}
-      {showVideo && !videoFailed && resolvedVideoUrl && (
+        {showVideo && !videoFailed && resolvedVideoUrl && (
         <video
           src={hintedVideoUrl}
           preload="metadata"
@@ -178,7 +187,7 @@ const BroadcastCardMedia: React.FC<BroadcastCardMediaProps> = ({ title, thumbnai
           onError={handleVideoError}
         />
       )}
-      {(videoFailed || !resolvedVideoUrl && (!thumbnailUrl || thumbnailFailed)) && fallback}
+        {(videoFailed || !resolvedVideoUrl && (!thumbnailUrl || (thumbnailFailed && !signedThumbnailUrl))) && fallback}
     </>
   );
 
@@ -221,7 +230,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
   // Modal States
   const [editingStream, setEditingStream] = useState<StreamRecord | null>(null);
-  const [previewingStream, setPreviewingStream] = useState<{ title: string; videoUrl: string } | null>(null);
+  const [previewingStream, setPreviewingStream] = useState<{ title: string; videoUrl: string; thumbnailUrl: string | null } | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
   const isPollingRef = useRef(false);
@@ -743,9 +752,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                 streamMedia.normalized_object_key, streamMedia.objectKey, streamMedia.object_key, streamMedia.key,
                 ...nestedAssets.flatMap((asset) => getField(asset, 'normalized_object_key', 'objectKey', 'object_key', 'key')),
               ]);
-              const videoUrl = videoReference || (videoKey && /^(?:https?:)?\/\//i.test(videoKey)
-                ? videoKey
-                : videoKey ? `/uploads/${videoKey.replace(/^\/+/, '')}` : '');
+              const videoUrl = videoReference || videoKey || '';
               const isActionLoading = actionLoadingId === stream.id;
               const stoppingAt = stoppingSinceRef.current.get(stream.id);
               const canForceStop = stream.status === 'stopping'
@@ -764,7 +771,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                       title={stream.title}
                       thumbnailUrl={thumbnailUrl}
                       videoUrl={videoUrl}
-                      orientation={stream.orientation}
+                        orientation={stream.orientation}
                     />
 
                       {isLive && (
@@ -887,7 +894,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                           onClick={() =>
                             setPreviewingStream({
                               title: stream.title,
-                              videoUrl: stream.video_url,
+                              videoUrl,
+                              thumbnailUrl: typeof stream.thumbnail_url === 'string' ? stream.thumbnail_url : null,
                             })
                           }
                           className="flex items-center justify-center space-x-1.5 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-md cursor-pointer"
@@ -954,6 +962,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
         <VideoPreviewModal
           title={previewingStream.title}
           videoUrl={previewingStream.videoUrl}
+          thumbnailUrl={previewingStream.thumbnailUrl}
           onClose={() => setPreviewingStream(null)}
         />
       )}

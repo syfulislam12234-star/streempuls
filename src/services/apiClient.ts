@@ -1480,9 +1480,6 @@ export const apiClient = {
       body: JSON.stringify({ videoUrl }),
     });
     if (res.status === 404) {
-      if (videoUrl.includes('.r2.cloudflarestorage.com/')) {
-        throw new Error('This private R2 video is not available in your account.');
-      }
       return null;
     }
     if (res.status === 401) throw new Error(AUTH_REQUIRED_MESSAGE);

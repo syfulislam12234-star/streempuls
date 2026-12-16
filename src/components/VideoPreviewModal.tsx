@@ -5,33 +5,46 @@ import { apiClient } from '../services/apiClient';
 interface VideoPreviewModalProps {
   title: string;
   videoUrl: string;
+  thumbnailUrl?: string | null;
   onClose: () => void;
 }
 
 export const VideoPreviewModal: React.FC<VideoPreviewModalProps> = ({
   title,
   videoUrl,
+  thumbnailUrl,
   onClose,
 }) => {
   const [playbackUrl, setPlaybackUrl] = useState('');
-  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [signedThumbnailUrl, setSignedThumbnailUrl] = useState('');
+  const [thumbnailFailed, setThumbnailFailed] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(true);
 
   useEffect(() => {
     let isCurrent = true;
     setPlaybackUrl('');
-    setPreviewError(null);
-    apiClient.getR2PreviewUrl(videoUrl.trim())
-      .then((previewUrl) => {
-        if (isCurrent) setPlaybackUrl(previewUrl || videoUrl.trim());
-      })
-      .catch((error) => {
-        if (isCurrent) setPreviewError(error instanceof Error ? error.message : 'Sign in again to preview this private video.');
-      });
+    setSignedThumbnailUrl('');
+    setThumbnailFailed(false);
+    setPreviewLoading(true);
+    const request = apiClient.getR2PreviewUrl(videoUrl.trim())
+      .then((previewUrl) => { if (isCurrent) setPlaybackUrl(previewUrl || ''); })
+      .catch(() => { if (isCurrent) setPlaybackUrl(''); })
+      .finally(() => { if (isCurrent) setPreviewLoading(false); });
 
     return () => {
       isCurrent = false;
     };
-  }, [videoUrl]);
+  }, [videoUrl, thumbnailUrl]);
+
+  const handleThumbnailError = () => {
+    if (!thumbnailUrl || signedThumbnailUrl || thumbnailFailed) {
+      setThumbnailFailed(true);
+      return;
+    }
+    apiClient.getR2PreviewUrl(thumbnailUrl)
+      .then((url) => { if (url) setSignedThumbnailUrl(url); else setThumbnailFailed(true); })
+      .catch(() => setThumbnailFailed(true));
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
@@ -58,18 +71,22 @@ export const VideoPreviewModal: React.FC<VideoPreviewModalProps> = ({
 
         {/* Video Player */}
         <div className="p-4 sm:p-6 bg-black flex items-center justify-center min-h-[220px]">
-          {previewError ? (
-            <p role="alert" className="text-sm text-amber-300 text-center py-12">{previewError}</p>
-          ) : playbackUrl ? (
+          {playbackUrl ? (
             <video
               src={playbackUrl}
               controls
               autoPlay
               loop
+              onError={() => setPlaybackUrl('')}
               className="max-h-[380px] w-full rounded-xl object-contain bg-slate-950 shadow-inner"
             />
+          ) : previewLoading ? (
+            <div className="text-slate-500 text-xs text-center py-12">Loading video preview…</div>
+          ) : thumbnailUrl && !thumbnailFailed ? (
+            <img src={signedThumbnailUrl || thumbnailUrl} alt={`${title} thumbnail`} onError={handleThumbnailError} className="max-h-[380px] w-full rounded-xl object-contain" />
           ) : (
             <div className="text-slate-500 text-xs text-center py-12">
+              <Play className="mx-auto mb-2 h-8 w-8 opacity-50" />
               No video preview available.
             </div>
           )}
