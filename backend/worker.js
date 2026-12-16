@@ -42,7 +42,7 @@ import { terminateChildAndWait, terminateChildAndReleaseCache, scheduleRestartAf
 import { retryCachePreparation } from './cacheFallback.js';
 import { downloadVideoToLocalFile, resolveLocalUpload } from './localVideoSource.js';
 import { parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryMb, sampleProcessCpuPercent } from './ffmpegProgress.js';
-import { inspectVideoPlanLimits } from './planVideoLimits.js';
+import { buildStrictLiveVideoEncodingArgs, inspectVideoPlanLimits } from './planVideoLimits.js';
 import { createFreeStreamQuota, getEffectiveQuotaTier, inspectFreeQuotaAtWorkerEntry, loadFreeQuotaProfile, loadFreeQuotaUsageEvents, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
 import { discardFreeStreamStartJobs, isFreeTierProfile, reconcileFreeStreamRows, stopFreeStreamRow } from './freeStreamRecovery.js';
 import { clearStreamManualStop, isStreamManuallyStopped, markStreamManuallyStopped } from './freeStreamStopIntent.js';
@@ -1194,8 +1194,9 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         return;
       }
 
-      ffmpegArgs.push(
-        '-c:v', 'copy',
+      ffmpegArgs.push(...(isFreePlan
+        ? buildStrictLiveVideoEncodingArgs({ subscriptionTier: 'free' })
+        : ['-c:v', 'copy']),
         '-c:a', 'copy',
         '-flags', 'low_delay',
       );

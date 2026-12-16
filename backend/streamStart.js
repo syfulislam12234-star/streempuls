@@ -115,6 +115,7 @@ export async function enqueueStreamStart({
     if (freeQuota?.allowed === false && !paidBypass) {
       return { kind: 'free-quota-exhausted', usedSeconds: freeQuota.usedSeconds, maxSeconds: freeQuota.maxSeconds };
     }
+    const manualStartRequestedAt = new Date().toISOString();
     if (typeof redis?.del === 'function') await clearStreamManualStop(redis, streamId);
 
     // --- Cleanup: clear stale/stopped records for this user in Supabase ---
@@ -183,7 +184,6 @@ export async function enqueueStreamStart({
       }
     }
 
-    const manualStartRequestedAt = new Date().toISOString();
     const job = await queue.add('start-stream', {
       streamId: stream.id,
       videoUrl: stream.video_url,

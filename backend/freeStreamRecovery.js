@@ -101,11 +101,15 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
     const isStopped = rowStatus === 'stopped';
     const isFailed = rowStatus === 'failed';
     const explicitlyTerminal = isStopped || isFailed;
+    const freshExplicitStart = queuedJobs.some((job) => job.name === 'start-stream'
+      && job.data?.streamId === row.id
+      && Date.parse(job.data?.manualStartRequestedAt || '') >= workerBootedAtMs);
     const hasNoProcessOrJob = row.ffmpeg_pid == null
       && !activeStreams.has(row.id)
       && !pendingStreamStarts.has(row.id)
       && !queuedJobs.some((job) => job.name === 'start-stream' && job.data?.streamId === row.id && ['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized'].includes(job.state));
     if (!stale && !isStopped && !isFailed) continue;
+    if (freshExplicitStart && !explicitlyTerminal) continue;
     let profile;
     try {
       const { data, error: profileError } = await database.from('profiles')
