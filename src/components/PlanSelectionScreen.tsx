@@ -108,16 +108,24 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
   const remainingPlanCountdown = `${Math.floor(remainingPlanSeconds / 86_400)}d ${Math.floor((remainingPlanSeconds % 86_400) / 3_600)}h ${Math.floor((remainingPlanSeconds % 3_600) / 60)}m ${remainingPlanSeconds % 60}s`;
 
   React.useEffect(() => {
+    if (isVisitor || !currentUser?.id) return;
     let active = true;
     let refreshInProgress = false;
+    let paymentRequestsUnauthorized = false;
 
     const refreshPaymentState = async () => {
       if (refreshInProgress) return;
       refreshInProgress = true;
       try {
-        const pendingPayments = await apiClient.getMyPaymentRequests(currentUser.id);
-        if (active) setMyPaymentRequests(pendingPayments.filter((payment) => payment.status === 'pending'));
-      } catch {
+        if (!paymentRequestsUnauthorized) {
+          const pendingPayments = await apiClient.getMyPaymentRequests(currentUser.id);
+          if (active) {
+            setMyPaymentRequests(pendingPayments.filter((payment) => payment.status === 'pending'));
+            if (pendingPayments.length === 0) paymentRequestsUnauthorized = false;
+          }
+        }
+      } catch (error) {
+        if ((error as Error & { status?: number })?.status === 401) paymentRequestsUnauthorized = true;
         // Keep the last known pending state visible during temporary API failures.
       }
 
@@ -151,6 +159,8 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
       window.removeEventListener('focus', refreshPaymentState);
     };
   }, [
+    isVisitor,
+    currentUser.id,
     currentUser.id,
     currentUser.plan_tier,
     currentUser.subscription_status,

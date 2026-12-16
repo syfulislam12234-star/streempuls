@@ -2093,7 +2093,9 @@ export const apiClient = {
     const res = await fetch('/api/subscription/manual-payments/me', { headers });
     const data = await res.json();
     if (!res.ok || !data.success) {
-      throw new Error(data.error || 'Failed to check pending payment requests');
+      const error = new Error(data.error || 'Failed to check pending payment requests') as Error & { status?: number };
+      error.status = res.status;
+      throw error;
     }
     return (data.paymentRequests || []).filter((payment: PaymentRequest) => payment.status === 'pending');
   },

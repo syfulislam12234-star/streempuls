@@ -127,6 +127,20 @@ const BroadcastCardMedia: React.FC<BroadcastCardMediaProps> = ({ title, thumbnai
     setRequestingSignedPreview(false);
   }, [thumbnailUrl, videoUrl]);
 
+  useEffect(() => {
+    if (!/\.r2\.cloudflarestorage\.com\//i.test(videoUrl)) return;
+    let active = true;
+    setRequestingSignedPreview(true);
+    apiClient.getR2PreviewUrl(videoUrl)
+      .then((previewUrl) => {
+        if (active && previewUrl) setSignedPreviewUrl(previewUrl);
+        else if (active) setVideoFailed(true);
+      })
+      .catch(() => { if (active) setVideoFailed(true); })
+      .finally(() => { if (active) setRequestingSignedPreview(false); });
+    return () => { active = false; };
+  }, [videoUrl]);
+
   const handleVideoError = () => {
     if (signedPreviewUrl || requestingSignedPreview) {
       setVideoFailed(true);
@@ -158,7 +172,8 @@ const BroadcastCardMedia: React.FC<BroadcastCardMediaProps> = ({ title, thumbnai
           onError={() => setThumbnailFailed(true)}
         />
       )}
-      {showVideo && !videoFailed && resolvedVideoUrl && (
+      {showVideo && !videoFailed && resolvedVideoUrl
+        && (!/\.r2\.cloudflarestorage\.com\//i.test(videoUrl) || signedPreviewUrl) && (
         <video
           src={hintedVideoUrl}
           preload="metadata"

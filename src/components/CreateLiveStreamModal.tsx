@@ -53,17 +53,12 @@ const UploadedClipPreview: React.FC<UploadedClipPreviewProps> = ({ title, thumbn
   const [videoFailed, setVideoFailed] = useState(false);
   const [authorizedPreviewUrl, setAuthorizedPreviewUrl] = useState<string | null>(null);
   const [requestingAuthorizedPreview, setRequestingAuthorizedPreview] = useState(false);
-  const [triedProvidedPreview, setTriedProvidedPreview] = useState(false);
-  const currentVideoUrl = authorizedPreviewUrl || (triedProvidedPreview ? previewUrl : null) || videoUrl;
+  const currentVideoUrl = authorizedPreviewUrl || previewUrl || videoUrl;
   const hintedVideoUrl = currentVideoUrl && !currentVideoUrl.includes('#')
     ? `${currentVideoUrl}#t=0.1`
     : currentVideoUrl;
 
   const handleVideoError = () => {
-    if (!triedProvidedPreview && previewUrl && previewUrl !== currentVideoUrl) {
-      setTriedProvidedPreview(true);
-      return;
-    }
     if (authorizedPreviewUrl || requestingAuthorizedPreview || !previewReference) {
       setVideoFailed(true);
       return;
