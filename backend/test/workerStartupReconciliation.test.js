@@ -469,6 +469,19 @@ test('normal user STOP reconciliation remains on its existing path', async () =>
   assert.equal(row.status, 'stopping');
 });
 
+test('paid STOP ownership change does not finalize a newer active owner', async () => {
+  const source = await import('node:fs/promises').then((fs) => fs.readFile(new URL('../worker.js', import.meta.url), 'utf8'));
+  const reconcileStart = source.indexOf('async function reconcileStoppedStream');
+  const reconcileEnd = source.indexOf('async function launchFfmpegStream', reconcileStart);
+  const reconcile = source.slice(reconcileStart, reconcileEnd);
+  assert.match(reconcile, /markStreamManuallyStopped\(redisClient, streamId\)/);
+  assert.match(reconcile, /discardFreeStreamStartJobs\(streamQueue, streamId\)/);
+  assert.match(reconcile, /Ownership changed while finalizing/);
+  assert.match(reconcile, /latest && !liveLocalChild && \(await isStreamManuallyStopped\(redisClient, streamId\) \|\| stopRequested\)/);
+  assert.match(reconcile, /\.eq\('id', streamId\)\.eq\('status', 'stopping'\)/);
+  assert.doesNotMatch(reconcile, /if \(profile && isFreeTierProfile\(profile\)\)\s*\{[\s\S]{0,200}markStreamManuallyStopped/);
+});
+
 test('separate stop watchdog query and interval remain unchanged', async () => {
   const source = await import('node:fs/promises').then((fs) => fs.readFile(new URL('../worker.js', import.meta.url), 'utf8'));
   assert.match(source, /\.eq\('status', 'stopping'\)\s*\.lt\('updated_at', cutoff\)/);

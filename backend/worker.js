@@ -195,33 +195,37 @@ async function finalizeFreeStreamStopWithoutLocalController(streamId) {
 }
 
 async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', cutoff = null) {
+  const stopRequested = reason.includes('STOP command');
+  const stopIntentPromise = stopRequested
+    ? markStreamManuallyStopped(redisClient, streamId).catch((error) => {
+      console.error(`[Manual Stop] Could not persist stop intent for ${streamId}:`, error?.message || error);
+    })
+    : Promise.resolve();
+  if (stopRequested) {
+    try { await stopIntentPromise; }
+    catch {}
+    try { await discardFreeStreamStartJobs(streamQueue, streamId); }
+    catch (error) { console.error(`[Manual Stop] Could not discard start jobs for ${streamId}:`, error?.message || error); }
+  }
   const streamInstance = activeStreams.get(streamId);
   if (!streamInstance) {
-    if (reason.includes('STOP command')) {
+    if (stopRequested) {
       const pendingStart = pendingStreamStarts.get(streamId);
       pendingStart?.abortController?.abort();
+      await stopIntentPromise;
       return finalizeFreeStreamStopWithoutLocalController(streamId);
     }
     return false;
   }
-  if (reason.includes('STOP command')) {
+  if (stopRequested) {
     try {
-      const { data: row, error } = await supabase.from('streams').select('user_id').eq('id', streamId).maybeSingle();
-      if (error) throw error;
-      const profile = row?.user_id ? await loadFreeQuotaProfile(supabase, row.user_id) : null;
-      if (profile && isFreeTierProfile(profile)) {
-        await markStreamManuallyStopped(redisClient, streamId);
-        await discardFreeStreamStartJobs(streamQueue, streamId);
-        if (pendingStreamStarts.has(streamId)) {
-          pendingStreamStarts.get(streamId).abortController.abort();
-          return;
-        }
-        const stopped = await stopStreamProcess(streamId, reason);
-        if (stopped) return finalizeFreeStreamStopWithoutLocalController(streamId);
+      await stopIntentPromise;
+      if (pendingStreamStarts.has(streamId)) {
+        pendingStreamStarts.get(streamId).abortController.abort();
         return;
       }
     } catch (error) {
-      console.error(`[Free Stream STOP] Could not cancel pending jobs for ${streamId}:`, error?.message || error);
+      console.error(`[Manual Stop] Could not complete pending-start cancellation for ${streamId}:`, error?.message || error);
     }
   }
   const leaseToken = streamInstance?.leaseToken;
@@ -235,7 +239,7 @@ async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', 
     console.error(`[Stop Reconciliation] Process termination failed for ${streamId}:`, error?.message || error);
   } finally {
     try {
-      if (reason.includes('STOP command')) {
+      if (stopRequested) {
         const now = new Date().toISOString();
         if (leaseToken) {
           const released = await updateStreamWhenOwned(supabase, {
@@ -247,10 +251,27 @@ async function reconcileStoppedStream(streamId, reason = 'Stop reconciliation', 
             },
             release: true,
           });
-          if (!released) console.warn(`[Stop Reconciliation] Ownership changed while finalizing ${streamId}; preserving the current owner.`);
+          if (released) return;
+          console.warn(`[Stop Reconciliation] Ownership changed while finalizing ${streamId}; checking stale stop state.`);
+        }
+        const { data: latest, error: latestError } = await supabase.from('streams')
+          .select('id,status,ffmpeg_pid,worker_node_id')
+          .eq('id', streamId).eq('status', 'stopping').maybeSingle();
+        if (latestError) throw latestError;
+        const local = activeStreams.get(streamId);
+        const child = local?.child;
+        const liveLocalChild = Boolean(child && child.exitCode == null && child.signalCode == null);
+        if (latest && !liveLocalChild && (await isStreamManuallyStopped(redisClient, streamId) || stopRequested)) {
+          let staleStop = supabase.from('streams').update({
+            status: 'stopped', ffmpeg_pid: null, worker_node_id: null,
+            last_heartbeat: null, updated_at: now, last_stopped_at: now,
+          }).eq('id', streamId).eq('status', 'stopping').eq('worker_node_id', latest.worker_node_id || null);
+          if (cutoff) staleStop = staleStop.lt('updated_at', cutoff);
+          const { error: finalizeError } = await staleStop;
+          if (finalizeError) throw finalizeError;
           return;
         }
-        if (reason.includes('STOP command')) {
+        if (stopRequested) {
           await finalizeFreeStreamStopWithoutLocalController(streamId);
           return;
         }
@@ -559,7 +580,14 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     };
     const handleAbort = () => {
       streamStartController.abort();
-      void streamController.stop('Start cancelled before broadcast');
+      void (async () => {
+        try {
+          await markStreamManuallyStopped(redisClient, streamId);
+        } catch (error) {
+          console.error(`[Manual Stop] Could not persist cancellation intent for ${streamId}:`, error?.message || error);
+        }
+        await streamController.stop('Start cancelled before broadcast');
+      })();
     };
     const updateOwnedStream = (updates, release = false) => updateStreamWhenOwned(supabase, {
       streamId,
@@ -1766,7 +1794,7 @@ async function loadDynamicConcurrency() {
 // ----------------------------------------------------------------------------
 currentConcurrency = await loadDynamicConcurrency();
 
-await reconcileFreeStreamRows({ database: supabase, queue: streamQueue, activeStreams, pendingStreamStarts, workerBootedAtMs: WORKER_BOOTED_AT_MS });
+await reconcileFreeStreamRows({ database: supabase, queue: streamQueue, redis: redisClient, activeStreams, pendingStreamStarts, workerBootedAtMs: WORKER_BOOTED_AT_MS });
 
 export const streamWorker = new Worker(
   QUEUE_NAME,
@@ -1775,6 +1803,10 @@ export const streamWorker = new Worker(
       const streamId = job.data?.streamId;
       if (typeof streamId !== 'string' || !streamId) throw new Error('Stream start job is missing its stream ID.');
       if (!job.data?.userId) throw new Error('Stream start job is missing its owner ID.');
+      if (await isStreamManuallyStopped(redisClient, streamId)) {
+        await discardFreeStreamStartJobs(streamQueue, streamId);
+        return;
+      }
       try {
         const result = await runWithStreamLease({
           redis: redisClient,
@@ -1833,6 +1865,7 @@ const stopWatchdogTimer = setInterval(async () => {
     await reconcileFreeStreamRows({
       database: supabase,
       queue: streamQueue,
+      redis: redisClient,
       activeStreams,
       pendingStreamStarts,
       stopLocalStream: (controller, row) => stopStreamProcess(row.id, 'Free stream startup recovery'),

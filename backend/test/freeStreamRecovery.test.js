@@ -123,6 +123,48 @@ test('Free manual stop intent persists in Redis until explicit start clears it',
   assert.equal(await isFreeStreamManuallyStopped(redis, 's1'), false);
 });
 
+test('recovery checks manual stop intent before cancelling or reconciling queued streams', async () => {
+  const { stream, database, queue, job } = setup({ status: 'starting' });
+  const values = new Map([[freeStreamManualStopKey('s1'), '1']]);
+  const redis = { async get(key) { return values.get(key) ?? null; } };
+  let aborts = 0;
+  const pendingStreamStarts = new Map([['s1', { abortController: { abort() { aborts++; } } }]]);
+  await reconcileFreeStreamRows({ database, queue, redis, pendingStreamStarts, logger: { warn() {} } });
+  assert.equal(aborts, 0);
+  assert.equal(stream.status, 'starting');
+  assert.equal(job.removed, true);
+});
+
+test('a queued paid start with stop intent is discarded before worker lease acquisition', async () => {
+  const fs = await import('node:fs/promises');
+  const source = await fs.readFile(new URL('../worker.js', import.meta.url), 'utf8');
+  const handlerStart = source.indexOf("if (job.name === 'start-stream')");
+  const leaseAt = source.indexOf('const result = await runWithStreamLease({', handlerStart);
+  const handler = source.slice(handlerStart, leaseAt);
+  const intentCheck = handler.indexOf('isStreamManuallyStopped(redisClient, streamId)');
+  assert.ok(intentCheck >= 0);
+  assert.ok(intentCheck < handler.length);
+});
+
+test('recovery preserves an active paid stream with stop intent rather than claiming or reconciling it', async () => {
+  const { stream, database, queue } = setup({ status: 'live', tier: 'pro' });
+  const values = new Map([[freeStreamManualStopKey('s1'), '1']]);
+  const redis = { async get(key) { return values.get(key) ?? null; } };
+  await reconcileFreeStreamRows({ database, queue, redis, logger: { warn() {} } });
+  assert.equal(stream.status, 'live');
+  assert.equal(stream.worker_node_id, 'old');
+});
+
+test('early start cancellation awaits persisted intent before stopping its controller', async () => {
+  const fs = await import('node:fs/promises');
+  const source = await fs.readFile(new URL('../worker.js', import.meta.url), 'utf8');
+  const handler = source.slice(source.indexOf("const handleAbort = () => {"), source.indexOf("const updateOwnedStream", source.indexOf("const handleAbort = () => {")));
+  assert.match(handler, /await markStreamManuallyStopped\(redisClient, streamId\)/);
+  assert.ok(handler.indexOf('await markStreamManuallyStopped') < handler.indexOf("streamController.stop('Start cancelled before broadcast')"));
+  const retry = source.slice(source.indexOf('async function handleProcessCrash'));
+  assert.match(retry, /isStreamManuallyStopped\(redisClient, streamId\)/);
+});
+
 test('Free crash recovery checks manual stop intent and quota before retry', async () => {
   const fs = await import('node:fs/promises');
   const source = await fs.readFile(new URL('../worker.js', import.meta.url), 'utf8');

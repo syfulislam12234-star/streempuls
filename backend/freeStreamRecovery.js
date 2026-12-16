@@ -1,4 +1,5 @@
 import { getEffectiveQuotaTier } from './freeStreamQuota.js';
+import { isStreamManuallyStopped, markStreamManuallyStopped } from './freeStreamStopIntent.js';
 
 export function isFreeTierProfile(profile) {
   return profile?.role !== 'admin' && profile?.role !== 'super_admin'
@@ -46,10 +47,21 @@ export async function stopFreeStreamRow({ database, row, now = new Date().toISOS
   return Boolean(data);
 }
 
-export async function reconcileFreeStreamRows({ database, queue, activeStreams = new Map(), pendingStreamStarts = new Map(), stopLocalStream, workerBootedAtMs = Date.now(), now = new Date().toISOString(), logger = console }) {
+export async function reconcileFreeStreamRows({ database, queue, redis, activeStreams = new Map(), pendingStreamStarts = new Map(), stopLocalStream, workerBootedAtMs = Date.now(), now = new Date().toISOString(), logger = console }) {
   const queuedJobs = queue ? await queue.getJobs(['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized', 'failed'], 0, -1) : [];
   for (const job of queuedJobs) {
     if (job.name !== 'start-stream' || !job.data?.streamId || !job.data?.userId) continue;
+    if (redis) {
+      try {
+        if (await isStreamManuallyStopped(redis, job.data.streamId)) {
+          await discardFreeStreamStartJobs(queue, job.data.streamId, logger);
+          continue;
+        }
+      } catch (intentError) {
+        logger.warn(`[Free Stream Recovery] Could not verify stop intent for queued job ${job.id}; leaving it unchanged:`, intentError?.message || intentError);
+        continue;
+      }
+    }
     const requestedAtMs = Date.parse(job.data.manualStartRequestedAt || '');
     if (Number.isFinite(requestedAtMs) && requestedAtMs >= workerBootedAtMs) continue;
     try {
@@ -69,6 +81,17 @@ export async function reconcileFreeStreamRows({ database, queue, activeStreams =
 
   const cutoff = Date.now() - 10_000;
   for (const row of rows || []) {
+    if (redis) {
+      try {
+        if (await isStreamManuallyStopped(redis, row.id)) {
+          await discardFreeStreamStartJobs(queue, row.id, logger);
+          continue;
+        }
+      } catch (intentError) {
+        logger.warn(`[Free Stream Recovery] Could not verify stop intent for ${row.id}; skipping recovery:`, intentError?.message || intentError);
+        continue;
+      }
+    }
     const heartbeat = Date.parse(row.last_heartbeat || '');
     const updatedAt = Date.parse(row.updated_at || '');
     const stale = !Number.isFinite(heartbeat) || heartbeat < cutoff
@@ -97,6 +120,13 @@ export async function reconcileFreeStreamRows({ database, queue, activeStreams =
     if (!profile || !isFreeTierProfile(profile)) continue;
 
     const pending = pendingStreamStarts.get(row.id);
+    if (pending && isStopped && redis) {
+      try { await markStreamManuallyStopped(redis, row.id); }
+      catch (intentError) {
+        logger.warn(`[Free Stream Recovery] Could not persist terminal stop intent for ${row.id}; skipping cancellation:`, intentError?.message || intentError);
+        continue;
+      }
+    }
     pending?.abortController?.abort();
     await discardFreeStreamStartJobs(queue, row.id, logger);
 
