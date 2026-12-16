@@ -211,6 +211,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   const [streams, setStreams] = useState<StreamRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [stopPendingIds, setStopPendingIds] = useState<Set<string>>(() => new Set());
+  const stopPendingIdsRef = useRef(new Set<string>());
   const [actionError, setActionError] = useState<string | null>(null);
   const quotaLimitError = actionError?.includes('3-day streaming limit')
     || actionError?.includes('3-day streaming quota')
@@ -293,6 +295,16 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
         for (const id of stoppingSinceRef.current.keys()) {
           if (!activeStoppingIds.has(id)) stoppingSinceRef.current.delete(id);
         }
+        const streamById = new Map(reconciledData.map((stream) => [stream.id, stream]));
+        for (const id of stopPendingIdsRef.current) {
+          const status = streamById.get(id)?.status;
+          if (status === 'stopped' || status === 'idle' || status === 'failed') stopPendingIdsRef.current.delete(id);
+        }
+        for (const stream of reconciledData) {
+          if (stream.status === 'stopping') stopPendingIdsRef.current.add(stream.id);
+        }
+        const pendingStops = new Set(stopPendingIdsRef.current);
+        setStopPendingIds(pendingStops);
         setStreams(reconciledData);
         const liveCount = reconciledData.filter((s) => ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping'].includes(s.status)).length;
         if (onActiveStreamsChange) {
@@ -322,6 +334,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
   // 2. Start Live Stream action
   const handleStartLive = async (stream: StreamRecord) => {
+    if (stream.status === 'stopping' || stopPendingIdsRef.current.has(stream.id)) return;
     const latestProfile = await refreshCurrentUserProfile();
     if (!latestProfile || latestProfile.id !== currentUser?.id) {
       setActionError('Unable to verify your current plan and Free streaming quota. Please retry shortly.');
@@ -355,12 +368,20 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
   // 3. Stop Live Stream action
   const handleStopLive = async (stream: StreamRecord) => {
+    stopPendingIdsRef.current.add(stream.id);
+    setStopPendingIds((current) => new Set(current).add(stream.id));
     setActionLoadingId(stream.id);
     setActionError(null);
     try {
       await apiClient.stopStream(stream.id);
       await loadStreams(false);
     } catch (err: any) {
+      stopPendingIdsRef.current.delete(stream.id);
+      setStopPendingIds((current) => {
+        const next = new Set(current);
+        next.delete(stream.id);
+        return next;
+      });
       setActionError(err.message || 'Unable to stop live stream. Please try again.');
     } finally {
       setActionLoadingId(null);
@@ -368,12 +389,20 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   };
 
   const handleForceStop = async (stream: StreamRecord) => {
+    stopPendingIdsRef.current.add(stream.id);
+    setStopPendingIds((current) => new Set(current).add(stream.id));
     setActionLoadingId(stream.id);
     setActionError(null);
     try {
       await apiClient.forceStopStream(stream.id);
       await loadStreams(false);
     } catch (err: any) {
+      stopPendingIdsRef.current.delete(stream.id);
+      setStopPendingIds((current) => {
+        const next = new Set(current);
+        next.delete(stream.id);
+        return next;
+      });
       setActionError(err.message || 'Unable to force stop stream. Please try again.');
     } finally {
       setActionLoadingId(null);
@@ -739,6 +768,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                 ? videoKey
                 : videoKey ? `/uploads/${videoKey.replace(/^\/+/, '')}` : '');
               const isActionLoading = actionLoadingId === stream.id;
+              const isStopPending = stream.status === 'stopping' || stopPendingIds.has(stream.id);
+              const showStoppingControl = isStopPending && !isLive && stream.status !== 'queued' && stream.status !== 'starting';
               const stoppingAt = stoppingSinceRef.current.get(stream.id);
               const canForceStop = stream.status === 'stopping'
                 && typeof stoppingAt === 'number'
@@ -818,6 +849,27 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                             </>
                           )}
                         </button>
+                      ) : showStoppingControl ? (
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            disabled
+                            className="w-full flex items-center justify-center space-x-2 py-3 rounded-xl bg-slate-700/70 text-slate-300 font-semibold text-sm cursor-not-allowed"
+                          >
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Stopping...</span>
+                          </button>
+                          {canForceStop && (
+                            <button
+                              type="button"
+                              onClick={() => handleForceStop(stream)}
+                              disabled={isActionLoading}
+                              className="w-full py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-xs font-bold"
+                            >
+                              {isActionLoading ? 'Force stopping...' : 'Force Stop'}
+                            </button>
+                          )}
+                        </div>
                       ) : isTransitioning ? (
                         <div className="space-y-2">
                           <button
@@ -838,10 +890,19 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                             </button>
                           )}
                         </div>
+                      ) : isStopPending ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="w-full flex items-center justify-center space-x-2 py-3 rounded-xl bg-slate-700/70 text-slate-300 font-semibold text-sm cursor-not-allowed"
+                        >
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Stopping...</span>
+                        </button>
                       ) : (
                         <button
                           onClick={() => handleStartLive(stream)}
-                          disabled={isActionLoading || isFreeQuotaExhausted}
+                          disabled={isActionLoading || isStopPending || isFreeQuotaExhausted}
                           className="w-full flex items-center justify-center space-x-2 py-3 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
                         >
                           {isActionLoading ? (
