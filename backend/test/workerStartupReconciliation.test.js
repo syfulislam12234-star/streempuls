@@ -264,6 +264,27 @@ test('preserves stale row without local ownership even when no Redis lease exist
   assert.equal(row.ffmpeg_pid, 4321);
 });
 
+test('finalizes a stale stopping row without a controller only when both process owner fields are null', async () => {
+  const row = makeRow({ status: 'stopping', worker_node_id: null });
+  row.ffmpeg_pid = null;
+  const database = new FakeDatabase([row]);
+  await reconcile(database, new FakeRedis());
+  assert.equal(row.status, 'stopped');
+  assert.equal(row.ffmpeg_pid, null);
+  assert.equal(row.worker_node_id, null);
+  assert.equal(row.last_heartbeat, null);
+  assert.equal(row.last_stopped_at, new Date(100_000).toISOString());
+});
+
+test('does not finalize a stale stopping row without a controller when either process owner field remains', async () => {
+  for (const fields of [{ ffmpeg_pid: 4321, worker_node_id: null }, { ffmpeg_pid: null, worker_node_id: 'worker-vps-a-token' }]) {
+    const row = makeRow({ status: 'stopping', ...fields });
+    const before = { ...row };
+    await reconcile(new FakeDatabase([row]), new FakeRedis());
+    assert.deepEqual(row, before);
+  }
+});
+
 test('Redis lease lookup errors fail closed without changing database state', async () => {
   const row = makeRow();
   const before = { ...row };

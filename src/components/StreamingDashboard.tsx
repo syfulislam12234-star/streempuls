@@ -226,6 +226,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
   const isPollingRef = useRef(false);
   const stoppingSinceRef = useRef(new Map<string, number>());
+  const autoForceStopAttemptedRef = useRef(new Set<string>());
 
   useEffect(() => {
     setQuotaProfile(currentUser || null);
@@ -269,10 +270,12 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
         const activeStoppingIds = new Set(data.filter((stream) => stream.status === 'stopping').map((stream) => stream.id));
         const timedOutStops = data.filter((stream) => {
           const stoppingAt = stoppingSinceRef.current.get(stream.id);
-          return stream.status === 'stopping' && stoppingAt && Date.now() - stoppingAt >= 30_000;
+          return stream.status === 'stopping' && stoppingAt && Date.now() - stoppingAt >= 30_000
+            && !autoForceStopAttemptedRef.current.has(stream.id);
         });
         const forceStoppedIds = new Set<string>();
         await Promise.all(timedOutStops.map(async (stream) => {
+          autoForceStopAttemptedRef.current.add(stream.id);
           try {
             await apiClient.forceStopStream(stream.id);
             forceStoppedIds.add(stream.id);
@@ -289,10 +292,14 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
             stoppingSinceRef.current.set(stream.id, Date.now());
           } else if (stream.status !== 'stopping') {
             stoppingSinceRef.current.delete(stream.id);
+            autoForceStopAttemptedRef.current.delete(stream.id);
           }
         }
         for (const id of stoppingSinceRef.current.keys()) {
-          if (!activeStoppingIds.has(id)) stoppingSinceRef.current.delete(id);
+          if (!activeStoppingIds.has(id)) {
+            stoppingSinceRef.current.delete(id);
+            autoForceStopAttemptedRef.current.delete(id);
+          }
         }
         setStreams(reconciledData);
         const liveCount = reconciledData.filter((s) => ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping'].includes(s.status)).length;

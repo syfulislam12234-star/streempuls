@@ -127,6 +127,20 @@ export async function reconcileWorkerStartup({
           && Number.isFinite(updatedAt) && updatedAt >= nowMs - staleAfterMs)) continue;
       if (row.status === 'stopping') {
         if (!activeStreams?.has(row.id)) {
+          if (row.ffmpeg_pid == null && row.worker_node_id == null) {
+            const { error } = await database.from('streams').update({
+              status: 'stopped',
+              ffmpeg_pid: null,
+              worker_node_id: null,
+              last_heartbeat: null,
+              updated_at: now,
+              last_stopped_at: now,
+            }).eq('id', row.id).eq('status', 'stopping')
+              .is('ffmpeg_pid', null).is('worker_node_id', null)
+              .is('last_heartbeat', row.last_heartbeat).is('updated_at', row.updated_at);
+            if (error) throw error;
+            continue;
+          }
           logger.warn(`[Worker Boot] No local FFmpeg controller for stale stopping stream ${row.id}; preserving state for verification.`);
           continue;
         }
