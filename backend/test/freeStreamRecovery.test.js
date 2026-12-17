@@ -6,13 +6,15 @@ import { clearFreeStreamManualStop, clearStreamManualStop, freeStreamManualStopK
 class Query {
   constructor(db, table, action, payload) { Object.assign(this, { db, table, action, payload, filters: [] }); }
   select() { return this; }
-  eq(key, value) { this.filters.push((row) => row[key] === value); return this; }
   is(key, value) { return this.eq(key, value); }
   in(key, values) { this.filters.push((row) => values.includes(row[key])); return this; }
+  eq(key, value) { this.filters.push((row) => row[key] === value); return this; }
   async maybeSingle() { return this.execute(true); }
   async execute(single = false) {
     const rows = this.db[this.table].filter((row) => this.filters.every((filter) => filter(row)));
-    if (this.action === 'update') for (const row of rows) Object.assign(row, this.payload);
+    if (this.action === 'update') {
+      for (const row of rows) Object.assign(row, this.payload);
+    }
     const data = rows.map((row) => ({ ...row }));
     return { data: single ? (data[0] || null) : data, error: null };
   }
@@ -100,6 +102,42 @@ test('STOP reconciliation stops Free rows even when the local worker has no cont
   assert.equal(localStopCalls, 0);
   assert.equal(stream.status, 'stopped');
   assert.equal(stream.ffmpeg_pid, null);
+});
+
+test('stale transitional Free rows are recovered only without PID, active job, or Redis lease', async () => {
+  for (const blocked of ['pid', 'job', 'lease']) {
+    const { stream: baseStream, database } = setup({ status: 'starting', heartbeatAgeMs: 60_000 });
+    const stream = {
+      ...baseStream,
+      status: 'starting',
+      ffmpeg_pid: blocked === 'pid' ? 123 : null,
+      worker_node_id: blocked === 'lease' ? 'old-worker' : null,
+      updated_at: new Date(Date.now() - 60_000).toISOString(),
+    };
+    database.streams[0] = stream;
+    const queue = {
+      jobs: blocked === 'job' ? [{ name: 'start-stream', data: { streamId: stream.id, userId: 'u1' }, state: 'waiting' }] : [],
+      async getJobs() { return this.jobs; },
+    };
+    const redis = { async ping() { return 'PONG'; }, async get() { return blocked === 'lease' ? 'worker-token' : null; } };
+    await reconcileFreeStreamRows({ database, queue, redis, logger: { warn() {} } });
+    assert.equal(stream.status, 'starting', `row with ${blocked} must not be recovered`);
+  }
+
+  const { stream: baseStream, database } = setup({ status: 'stopping', heartbeatAgeMs: 60_000 });
+  const stream = {
+    ...baseStream,
+    status: 'stopping',
+    ffmpeg_pid: null,
+    worker_node_id: null,
+    updated_at: new Date(Date.now() - 60_000).toISOString(),
+  };
+  database.streams[0] = stream;
+  const queue = { async getJobs() { return []; } };
+  const redis = { async ping() { return 'PONG'; }, async get() { return null; } };
+  await reconcileFreeStreamRows({ database, queue, redis, logger: { warn() {} } });
+  assert.equal(stream.status, 'stopped');
+  assert.match(stream.last_error, /stale stopping state/i);
 });
 
 test('retains usage history because reconciliation only updates stream rows', async () => {

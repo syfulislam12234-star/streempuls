@@ -1,4 +1,5 @@
 import { getEffectiveQuotaTier } from './freeStreamQuota.js';
+import { getStreamLeaseKey } from './streamLeaseRunner.js';
 
 export function isFreeTierProfile(profile) {
   return profile?.role !== 'admin' && profile?.role !== 'super_admin'
@@ -27,7 +28,7 @@ export async function discardFreeStreamStartJobs(queue, streamId, logger = conso
   return discarded;
 }
 
-export async function stopFreeStreamRow({ database, row, now = new Date().toISOString() }) {
+export async function stopFreeStreamRow({ database, row, now = new Date().toISOString(), lastError = undefined }) {
   const status = String(row?.status || '').toLowerCase();
   if (!['queued', 'starting', 'live', 'active', 'running', 'reconnecting', 'stopping', 'stopped', 'failed'].includes(status)) return false;
   let query = database.from('streams').update({
@@ -35,6 +36,7 @@ export async function stopFreeStreamRow({ database, row, now = new Date().toISOS
     ffmpeg_pid: null,
     worker_node_id: null,
     last_heartbeat: null,
+    ...(lastError === undefined ? {} : { last_error: lastError }),
     updated_at: now,
     last_stopped_at: now,
   }).eq('id', row.id).eq('user_id', row.user_id).eq('status', row.status);
@@ -46,7 +48,7 @@ export async function stopFreeStreamRow({ database, row, now = new Date().toISOS
   return Boolean(data);
 }
 
-export async function reconcileFreeStreamRows({ database, queue, activeStreams = new Map(), pendingStreamStarts = new Map(), stopLocalStream, workerBootedAtMs = Date.now(), now = new Date().toISOString(), logger = console }) {
+export async function reconcileFreeStreamRows({ database, queue, redis, activeStreams = new Map(), pendingStreamStarts = new Map(), stopLocalStream, workerBootedAtMs = Date.now(), now = new Date().toISOString(), logger = console }) {
   const queuedJobs = queue ? await queue.getJobs(['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized', 'failed'], 0, -1) : [];
   for (const job of queuedJobs) {
     if (job.name !== 'start-stream' || !job.data?.streamId || !job.data?.userId) continue;
@@ -71,17 +73,43 @@ export async function reconcileFreeStreamRows({ database, queue, activeStreams =
   for (const row of rows || []) {
     const heartbeat = Date.parse(row.last_heartbeat || '');
     const updatedAt = Date.parse(row.updated_at || '');
-    const stale = !Number.isFinite(heartbeat) || heartbeat < cutoff
-      || (row.status === 'starting' && !Number.isFinite(heartbeat) && updatedAt < cutoff);
+    const stale = Number.isFinite(heartbeat) ? heartbeat < cutoff : updatedAt < cutoff;
     const rowStatus = String(row.status).toLowerCase();
     if (rowStatus === 'idle') continue;
     const isStopped = rowStatus === 'stopped';
     const isFailed = rowStatus === 'failed';
     const explicitlyTerminal = isStopped || isFailed;
+    const transitional = ['starting', 'stopping'].includes(rowStatus);
     const hasNoProcessOrJob = row.ffmpeg_pid == null
       && !activeStreams.has(row.id)
       && !pendingStreamStarts.has(row.id)
-      && !queuedJobs.some((job) => job.name === 'start-stream' && job.data?.streamId === row.id && ['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized'].includes(job.state));
+      && !queuedJobs.some((job) => job.name === 'start-stream' && job.data?.streamId === row.id);
+    const orphanedTransition = transitional && stale && hasNoProcessOrJob;
+    if (rowStatus === 'starting' && transitional && !orphanedTransition) continue;
+    if (rowStatus === 'stopping' && row.ffmpeg_pid == null && !orphanedTransition
+      && !activeStreams.has(row.id) && !pendingStreamStarts.has(row.id)) continue;
+    if (orphanedTransition) {
+      const { data: profile, error: profileError } = await database.from('profiles')
+        .select('role,plan_tier,subscription_tier,expires_at,subscription_status,paid_plan_tier,paid_plan_expires_at')
+        .eq('id', row.user_id).maybeSingle();
+      if (profileError) {
+        logger.warn(`[Free Stream Recovery] Could not verify profile for ${row.id}; leaving stream unchanged:`, profileError.message || profileError);
+        continue;
+      }
+      if (!profile || !isFreeTierProfile(profile) || !redis?.get || !redis?.ping) continue;
+      try {
+        if (await redis.ping() !== 'PONG') continue;
+        if (await redis.get(getStreamLeaseKey(row.id)) !== null) continue;
+      } catch (leaseError) {
+        logger.warn(`[Free Stream Recovery] Could not verify worker lease for ${row.id}; leaving transitional state unchanged:`, leaseError?.message || leaseError);
+        continue;
+      }
+      const recoveryError = `Stream was recovered from stale ${rowStatus} state because no worker process, start job, or active lease was found.`;
+      if (await stopFreeStreamRow({ database, row, now, lastError: recoveryError })) {
+        await discardFreeStreamStartJobs(queue, row.id, logger);
+      }
+      continue;
+    }
     if (!stale && !isStopped && !isFailed) continue;
     let profile;
     try {

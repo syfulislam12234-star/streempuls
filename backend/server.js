@@ -2609,7 +2609,14 @@ app.post('/api/streams/:id/start', async (req, res, next) => {
   }
 });
 
+const streamStopRequestsInFlight = new Set();
+
 app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, next) => {
+  const streamId = req.params.id;
+  if (streamStopRequestsInFlight.has(streamId)) {
+    return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
+  }
+  streamStopRequestsInFlight.add(streamId);
   try {
     const streams = readStreams();
     const authorized = getAuthorizedStream(req.streamUser, streams, req.params.id);
@@ -2663,6 +2670,8 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
     });
   } catch (error) {
     return next(error);
+  } finally {
+    streamStopRequestsInFlight.delete(streamId);
   }
 });
 
@@ -3093,15 +3102,18 @@ attachStreamStatusBridge().catch(() => {});
 void (async () => {
   try {
     const streams = readStreams();
-    const staleStreams = await selectStaleStreamsForReset(streams, redisClient);
+    const staleStreams = await selectStaleStreamsForReset(streams, redisClient, { queue: streamQueue });
     if (!staleStreams.length) return;
     const staleIds = new Set(staleStreams.map((stream) => stream.id));
     const now = new Date().toISOString();
     for (const stream of streams) {
       if (!staleIds.has(stream.id)) continue;
+      const staleStatus = String(stream.status).toLowerCase();
       stream.status = 'stopped';
       stream.ffmpeg_pid = null;
-      stream.last_error = null;
+      stream.worker_node_id = null;
+      stream.last_heartbeat = null;
+      stream.last_error = `Stream was recovered from stale ${staleStatus} state: no worker process or active lease was found.`;
       stream.updated_at = now;
       stream.restarted_at = now;
     }

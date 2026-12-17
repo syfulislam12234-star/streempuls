@@ -1845,7 +1845,7 @@ async function loadDynamicConcurrency() {
 // ----------------------------------------------------------------------------
 currentConcurrency = await loadDynamicConcurrency();
 
-await reconcileFreeStreamRows({ database: supabase, queue: streamQueue, activeStreams, pendingStreamStarts, workerBootedAtMs: WORKER_BOOTED_AT_MS });
+await reconcileFreeStreamRows({ database: supabase, queue: streamQueue, redis: redisClient, activeStreams, pendingStreamStarts, workerBootedAtMs: WORKER_BOOTED_AT_MS });
 
 export const streamWorker = new Worker(
   QUEUE_NAME,
@@ -1912,6 +1912,7 @@ const stopWatchdogTimer = setInterval(async () => {
     await reconcileFreeStreamRows({
       database: supabase,
       queue: streamQueue,
+      redis: redisClient,
       activeStreams,
       pendingStreamStarts,
       stopLocalStream: (controller, row) => stopStreamProcess(row.id, 'Free stream startup recovery'),
@@ -2007,7 +2008,7 @@ streamWorker.on('ready', () => {
 // Runs every 5s to report health for Docker HEALTHCHECK and guard memory limits
 // ----------------------------------------------------------------------------
 const watchdogTimer = setInterval(async () => {
-  await reconcileFreeStreamRows({ database: supabase, queue: streamQueue, activeStreams, pendingStreamStarts, stopLocalStream: (controller, row) => stopStreamProcess(row.id, 'Free stream heartbeat enforcement') })
+  await reconcileFreeStreamRows({ database: supabase, queue: streamQueue, redis: redisClient, activeStreams, pendingStreamStarts, stopLocalStream: (controller, row) => stopStreamProcess(row.id, 'Free stream heartbeat enforcement') })
     .catch((error) => console.error('[Free Stream Heartbeat] Reconciliation failed:', error?.message || error));
   const mem = process.memoryUsage();
   const rssMb = +(mem.rss / (1024 * 1024)).toFixed(1);
