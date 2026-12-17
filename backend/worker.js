@@ -42,7 +42,7 @@ import { terminateChildAndWait, terminateChildAndReleaseCache, scheduleRestartAf
 import { retryCachePreparation } from './cacheFallback.js';
 import { downloadVideoToLocalFile, resolveLocalUpload } from './localVideoSource.js';
 import { parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryMb, sampleProcessCpuPercent } from './ffmpegProgress.js';
-import { buildStrictLiveVideoEncodingArgs, inspectVideoPlanLimits } from './planVideoLimits.js';
+import { buildLiveStreamCodecArgs, inspectVideoPlanLimits } from './planVideoLimits.js';
 import { FREE_QUOTA_EXHAUSTED_MESSAGE, FREE_QUOTA_EXHAUSTED_REASON, FREE_TRIAL_EXPIRED_REASON, createFreeStreamQuota, getEffectiveQuotaTier, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, loadFreeQuotaProfile, loadFreeQuotaUsageEvents, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
 import { discardFreeStreamStartJobs, isFreeTierProfile, reconcileFreeStreamRows, stopFreeStreamRow } from './freeStreamRecovery.js';
 import { isStreamManuallyStopped, markStreamManuallyStopped } from './freeStreamStopIntent.js';
@@ -1269,10 +1269,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         return;
       }
 
-      ffmpegArgs.push(...(isFreePlan
-        ? buildStrictLiveVideoEncodingArgs({ subscriptionTier: 'free' })
-        : ['-c:v', 'copy']),
-        '-c:a', 'copy',
+      ffmpegArgs.push(...buildLiveStreamCodecArgs(),
         '-flags', 'low_delay',
       );
 

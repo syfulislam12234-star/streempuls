@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  buildStrictLiveVideoEncodingArgs,
+  buildLiveStreamCodecArgs,
   inspectVideoPlanLimits,
   validateVideoPlanLimits,
 } from '../planVideoLimits.js';
@@ -65,19 +65,14 @@ test('marks Free-plan sources above the 720p output bound for downscaling', () =
   assert.equal(validateVideoPlanLimits(metadata({ width: 1920, height: 1080, ...freeBitrate }), limits).requiresResolutionDownscale, true);
 });
 
-test('builds an H.264 profile capped between 5 and 6 Mbps for every live stream', () => {
-  const freeArgs = buildStrictLiveVideoEncodingArgs({ subscriptionTier: 'free' });
-  const basicArgs = buildStrictLiveVideoEncodingArgs({ subscriptionTier: 'basic' });
-  const valueAfter = (args, flag) => args[args.indexOf(flag) + 1];
-
-  assert.equal(valueAfter(freeArgs, '-c:v'), 'libx264');
-  assert.equal(valueAfter(freeArgs, '-b:v'), '5500k');
-  assert.equal(valueAfter(freeArgs, '-minrate'), '5000k');
-  assert.equal(valueAfter(freeArgs, '-maxrate'), '6000k');
-  assert.equal(valueAfter(freeArgs, '-bufsize'), '6000k');
-  assert.equal(freeArgs.includes('copy'), false);
-  assert.match(valueAfter(freeArgs, '-vf'), /min\(1280,iw\).*min\(720,ih\)/);
-  assert.equal(basicArgs.includes('-vf'), false);
+test('uses codec passthrough with no video encoding or scaling for Free and Paid live streams', () => {
+  for (const subscriptionTier of ['free', 'basic']) {
+    const args = buildLiveStreamCodecArgs({ subscriptionTier });
+    assert.deepEqual(args, ['-c:v', 'copy', '-c:a', 'copy']);
+    assert.equal(args.includes('libx264'), false);
+    assert.equal(args.includes('-vf'), false);
+    assert.equal(args.some((arg) => /scale=|preset|zerolatency/i.test(arg)), false);
+  }
 });
 
 test('fails open and warns if dimensions or total bitrate are unknown', () => {

@@ -42,7 +42,7 @@ test('every tracked Docker deployment image receives the helpers it imports', ()
   const workerSource = readProjectFile('backend/worker.js');
   assert.match(
     workerSource,
-    /'-c:v', 'copy',\s*'-c:a', 'copy'/,
+    /buildLiveStreamCodecArgs\(\)/,
     'the isolated worker must copy cached video and audio streams without live re-encoding',
   );
   assert.doesNotMatch(

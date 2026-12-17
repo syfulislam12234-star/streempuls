@@ -1,43 +1,11 @@
 const isPositiveFinite = (value) => Number.isFinite(value) && value > 0;
 
-export const STRICT_LIVE_VIDEO_TARGET_BITRATE_KBPS = 5500;
-export const STRICT_LIVE_VIDEO_MIN_BITRATE_KBPS = 5000;
-export const STRICT_LIVE_VIDEO_MAX_BITRATE_KBPS = 6000;
 export const FREE_PLAN_MAX_OUTPUT_WIDTH = 1280;
 export const FREE_PLAN_MAX_OUTPUT_HEIGHT = 720;
 
-export function isFreePlanTier(tier) {
-  const normalized = String(tier || '').trim().toLowerCase();
-  return normalized === 'free' || normalized === 'starter';
-}
-
-/**
- * Every live stream is re-encoded through this profile so source bitrates
- * cannot bypass the output cap through `-c:v copy`. Free-plan output is
- * additionally bounded to a 1280x720 frame without upscaling smaller input.
- */
-export function buildStrictLiveVideoEncodingArgs({ subscriptionTier } = {}) {
-  const args = [];
-  if (isFreePlanTier(subscriptionTier)) {
-    args.push(
-      '-vf',
-      "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
-    );
-  }
-
-  args.push(
-    '-c:v', 'libx264',
-    '-preset', 'veryfast',
-    '-tune', 'zerolatency',
-    '-b:v', `${STRICT_LIVE_VIDEO_TARGET_BITRATE_KBPS}k`,
-    '-minrate', `${STRICT_LIVE_VIDEO_MIN_BITRATE_KBPS}k`,
-    '-maxrate', `${STRICT_LIVE_VIDEO_MAX_BITRATE_KBPS}k`,
-    '-bufsize', `${STRICT_LIVE_VIDEO_MAX_BITRATE_KBPS}k`,
-    '-pix_fmt', 'yuv420p',
-    '-g', '60',
-  );
-
-  return args;
+/** All plans use codec passthrough during live broadcasts; no filters or encoding. */
+export function buildLiveStreamCodecArgs() {
+  return ['-c:v', 'copy', '-c:a', 'copy'];
 }
 
 function getTotalBitrate(metadata) {
