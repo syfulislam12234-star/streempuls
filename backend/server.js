@@ -30,6 +30,7 @@ import { FREE_STREAM_LIMIT_SECONDS, getRollingFreeQuotaSnapshot } from './freeSt
 import { discardFreeStreamStartJobs } from './freeStreamRecovery.js';
 import { markStreamManuallyStopped } from './freeStreamStopIntent.js';
 import { requestStreamStop } from './streamStopRequest.js';
+import { hasUploadStreamReference } from './uploadStreamReferences.js';
 import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
@@ -1457,11 +1458,10 @@ app.delete('/api/uploads', requireStreamAuthentication, async (req, res, next) =
       return res.status(404).json({ success: false, error: 'Uploaded video not found for this user.' });
     }
 
-    const isUsedByStream = readStreams().some((stream) => (
-      stream.video_url === asset.url
-      || stream.video_url === asset.source_url
-      || stream.normalized_object_key === asset.normalized_object_key
-    ));
+    const isUsedByStream = await hasUploadStreamReference({
+      mode: DATA_STORE, database: supabase, streamsFile: STREAMS_FILE,
+      readStreams, asset,
+    });
     if (isUsedByStream) {
       return res.status(409).json({ success: false, error: 'This video is used by an existing stream and cannot be deleted.' });
     }
@@ -1472,11 +1472,10 @@ app.delete('/api/uploads', requireStreamAuthentication, async (req, res, next) =
     if (!deletingAsset) {
       return res.status(404).json({ success: false, error: 'Uploaded video not found for this user.' });
     }
-    const streamAppearedDuringDelete = readStreams().some((stream) => (
-      stream.video_url === deletingAsset.url
-      || stream.video_url === deletingAsset.source_url
-      || stream.normalized_object_key === deletingAsset.normalized_object_key
-    ));
+    const streamAppearedDuringDelete = await hasUploadStreamReference({
+      mode: DATA_STORE, database: supabase, streamsFile: STREAMS_FILE,
+      readStreams, asset: deletingAsset,
+    });
     if (streamAppearedDuringDelete) {
       await restoreVideoUploadDeleting(DATA_DIR, asset.key, user.id);
       return res.status(409).json({ success: false, error: 'This video is used by an existing stream and cannot be deleted.' });

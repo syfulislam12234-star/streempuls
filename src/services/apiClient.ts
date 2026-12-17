@@ -1490,7 +1490,8 @@ export const apiClient = {
     return data.previewUrl;
   },
 
-  // 2. Fetch all streams (resilient with local cache fallback)
+  // 2. Fetch all streams. On transient API failures return an empty result;
+  // never invent stream IDs that could be used for real API actions.
   async getStreams(): Promise<StreamRecord[]> {
     try {
       const res = await fetch('/api/streams', { headers: getAuthHeaders() });
@@ -1502,30 +1503,9 @@ export const apiClient = {
       }
     } catch (e) {
       if (e instanceof Error && e.message.startsWith('Authentication required')) throw e;
-      // Graceful fallback during server restarts or transient offline states
+      // Authentication failures are surfaced; other failures return no streams.
     }
-
-    // Return production sample stream if backend is temporarily unreachable
-    return [
-      {
-        id: 'prod-stream-01',
-        title: '24/7 Lofi Ambient Broadcast (1080p 60fps)',
-        video_url: '/uploads/sample_lofi_broadcast_1080p60.mp4',
-        stream_key: 'live_728491823_a9b1c8e7f2',
-        rtmp_server_url: 'rtmp://a.rtmp.youtube.com/live2',
-        status: 'idle',
-        direct_copy_mode: true,
-        is_looping: true,
-        uptime_seconds: 0,
-        current_bitrate_kbps: 0,
-        fps: 0,
-        cpu_usage_pct: 0,
-        mem_usage_mb: 0,
-        ffmpeg_pid: null,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      },
-    ];
+    return [];
   },
 
   // 3. Create a stream record with optional multi-casting destinations, orientation, category, audience, visibility, and schedule
