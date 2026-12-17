@@ -74,20 +74,28 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
       }
     }
   }
+  const freshExplicitStartByStream = new Map();
   for (const job of queuedJobs) {
     if (job.name !== 'start-stream' || !job.data?.streamId || !job.data?.userId) continue;
     const state = job.state || 'unknown';
     if (state === 'active') continue;
+    const requestedAt = Date.parse(job.data.manualStartRequestedAt || '');
     if (redis) {
       try {
-        if (await isStreamManuallyStopped(redis, job.data.streamId)) {
+        const stopped = await isStreamManuallyStopped(redis, job.data.streamId, job.data.manualStartRequestedAt);
+        if (stopped) {
           await discardFreeStreamStartJobs(queue, job.data.streamId, logger);
           continue;
+        }
+        if (Number.isFinite(requestedAt) && requestedAt >= workerBootedAtMs) {
+          freshExplicitStartByStream.set(job.data.streamId, job.data.manualStartRequestedAt);
         }
       } catch (intentError) {
         logger.warn(`[Free Stream Recovery] Could not verify stop intent for queued job ${job.id}; leaving it unchanged:`, intentError?.message || intentError);
         continue;
       }
+    } else if (Number.isFinite(requestedAt) && requestedAt >= workerBootedAtMs) {
+      freshExplicitStartByStream.set(job.data.streamId, job.data.manualStartRequestedAt);
     }
     const requestedAtMs = Date.parse(job.data.manualStartRequestedAt || '');
     if (Number.isFinite(requestedAtMs) && requestedAtMs >= workerBootedAtMs) continue;
@@ -179,9 +187,14 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
     const isStopped = rowStatus === 'stopped';
     const isFailed = rowStatus === 'failed';
     const explicitlyTerminal = isStopped || isFailed;
-    const freshExplicitStart = queuedJobs.some((job) => job.name === 'start-stream'
-      && job.data?.streamId === row.id
-      && Date.parse(job.data?.manualStartRequestedAt || '') >= workerBootedAtMs);
+    const freshExplicitStart = freshExplicitStartByStream.has(row.id)
+      || queuedJobs.some((job) => job.name === 'start-stream'
+        && job.data?.streamId === row.id
+        && Date.parse(job.data?.manualStartRequestedAt || '') >= workerBootedAtMs);
+    // The row list is a snapshot from before profile/quota/Redis lookups. A
+    // fresh explicit start may have claimed this ID while those lookups ran;
+    // never let an old terminal snapshot stop or clear that new owner.
+    if (freshExplicitStart && explicitlyTerminal && !isStopping) continue;
     const hasNoProcessOrJob = row.ffmpeg_pid == null
       && !activeStreams.has(row.id)
       && !pendingStreamStarts.has(row.id)
@@ -264,6 +277,7 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
         continue;
       }
     }
+    if (explicitlyTerminal && activeStreams.get(row.id) !== controller) continue;
     const stopped = await stopFreeStreamRow({ database, row, redis, now });
     if (stopped || isStopped) await discardFreeStreamStartJobs(queue, row.id, logger);
   }

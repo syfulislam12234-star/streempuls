@@ -56,6 +56,7 @@ test('starting Free rows with a live start job are not reclaimed during media pr
   const { stream, database, queue, job } = setup({ status: 'starting', heartbeatAgeMs: 60_000 });
   stream.ffmpeg_pid = null;
   stream.worker_node_id = 'startup-token';
+  job.data.manualStartRequestedAt = new Date().toISOString();
   await reconcileFreeStreamRows({ database, queue, redis: { async get() { return null; } }, logger: { warn() {} } });
   assert.equal(stream.status, 'starting');
   assert.equal(stream.worker_node_id, 'startup-token');
@@ -224,6 +225,27 @@ test('Free manual stop intent persists in Redis until explicit start clears it',
   assert.equal(await isFreeStreamManuallyStopped(redis, 's1'), false);
 });
 
+test('a fresh explicit start supersedes an older manual-stop marker without deleting it', async () => {
+  const values = new Map();
+  const redis = { async get(key) { return values.get(key) ?? null; }, async set(key, value) { values.set(key, value); }, async del(key) { values.delete(key); } };
+  const stoppedAt = new Date(Date.now() - 60_000).toISOString();
+  const startedAt = new Date().toISOString();
+  values.set(freeStreamManualStopKey('s1'), '1');
+  values.set(`${freeStreamManualStopKey('s1')}:at`, stoppedAt);
+
+  assert.equal(await isFreeStreamManuallyStopped(redis, 's1', startedAt), false);
+  assert.equal(await isFreeStreamManuallyStopped(redis, 's1'), true, 'legacy callers still see the durable marker');
+  assert.equal(values.get(freeStreamManualStopKey('s1')), '1', 'a fresh start does not erase a concurrent later STOP');
+});
+
+test('a STOP newer than the start request still cancels that start', async () => {
+  const values = new Map();
+  const redis = { async get(key) { return values.get(key) ?? null; } };
+  values.set(freeStreamManualStopKey('s1'), '1');
+  values.set(`${freeStreamManualStopKey('s1')}:at`, new Date().toISOString());
+  assert.equal(await isFreeStreamManuallyStopped(redis, 's1', new Date(Date.now() - 60_000).toISOString()), true);
+});
+
 test('recovery checks manual stop intent before cancelling or reconciling queued streams', async () => {
   const { stream, database, queue, job } = setup({ status: 'starting' });
   const values = new Map([[freeStreamManualStopKey('s1'), '1']]);
@@ -234,6 +256,22 @@ test('recovery checks manual stop intent before cancelling or reconciling queued
   assert.equal(aborts, 0);
   assert.equal(stream.status, 'starting');
   assert.equal(job.removed, true);
+});
+
+test('recovery does not discard a queued start because of an older STOP marker', async () => {
+  const { stream, database, queue, job } = setup({ status: 'starting' });
+  stream.ffmpeg_pid = null;
+  const startedAt = new Date().toISOString();
+  job.data.manualStartRequestedAt = startedAt;
+  const values = new Map([
+    [freeStreamManualStopKey('s1'), '1'],
+    [`${freeStreamManualStopKey('s1')}:at`, new Date(Date.now() - 60_000).toISOString()],
+  ]);
+  queue.jobs[0].removed = true;
+  const redis = { async get(key) { return values.get(key) ?? null; } };
+  await reconcileFreeStreamRows({ database, queue, redis, workerBootedAtMs: Date.now() - 5_000, logger: { warn() {} } });
+  assert.equal(job.removed, true);
+  assert.equal(stream.status, 'starting');
 });
 
 test('manual stop intent does not prevent finalizing a Free row already stopping', async () => {
@@ -253,9 +291,39 @@ test('a queued paid start with stop intent is discarded before worker lease acqu
   const handlerStart = source.indexOf("if (job.name === 'start-stream')");
   const leaseAt = source.indexOf('const result = await runWithStreamLease({', handlerStart);
   const handler = source.slice(handlerStart, leaseAt);
-  const intentCheck = handler.indexOf('isStreamManuallyStopped(redisClient, streamId)');
+  const intentCheck = handler.indexOf('isStreamManuallyStopped(redisClient, streamId, job.data.manualStartRequestedAt)');
   assert.ok(intentCheck >= 0);
   assert.ok(intentCheck < handler.length);
+});
+
+test('an older terminal-row snapshot cannot cancel a fresh explicit start', async () => {
+  const { stream, database, queue, job } = setup({ status: 'stopped', heartbeatAgeMs: 60_000 });
+  stream.ffmpeg_pid = null;
+  stream.worker_node_id = null;
+  job.data.manualStartRequestedAt = new Date().toISOString();
+  job.data.userId = 'u1';
+  let stopCalls = 0;
+  const activeStreams = new Map();
+  await reconcileFreeStreamRows({
+    database,
+    queue,
+    activeStreams,
+    workerBootedAtMs: Date.now() - 5_000,
+    logger: { warn() {} },
+    stopLocalStream: async () => { stopCalls++; return true; },
+  });
+  assert.equal(stream.status, 'stopped');
+  assert.equal(job.removed, false);
+  assert.equal(stopCalls, 0);
+});
+
+test('worker passes the explicit start timestamp to stop-intent checks throughout startup', async () => {
+  const fs = await import('node:fs/promises');
+  const source = await fs.readFile(new URL('../worker.js', import.meta.url), 'utf8');
+  const launch = source.slice(source.indexOf('async function launchFfmpegStream'), source.indexOf('// 3.', source.indexOf('async function launchFfmpegStream')));
+  assert.match(launch, /isStreamManuallyStopped\(redisClient, streamId, job\.data\.manualStartRequestedAt\)/);
+  assert.match(source.slice(source.indexOf('async \(job\) => {', source.indexOf('export const streamWorker'))),
+    /isStreamManuallyStopped\(redisClient, streamId, job\.data\.manualStartRequestedAt\)/);
 });
 
 test('recovery preserves an active paid stream with stop intent rather than claiming or reconciling it', async () => {
@@ -274,7 +342,7 @@ test('early start cancellation awaits persisted intent before stopping its contr
   assert.match(handler, /await markStreamManuallyStopped\(redisClient, streamId\)/);
   assert.ok(handler.indexOf('await markStreamManuallyStopped') < handler.indexOf("streamController.stop('Start cancelled before broadcast')"));
   const retry = source.slice(source.indexOf('async function handleProcessCrash'));
-  assert.match(retry, /isStreamManuallyStopped\(redisClient, streamId\)/);
+  assert.match(retry, /isStreamManuallyStopped\(redisClient, streamId, job\.data\.manualStartRequestedAt\)/);
 });
 
 test('worker honors persisted stopping state during startup, reconnect, and heartbeat', async () => {
@@ -291,7 +359,7 @@ test('Free crash recovery checks manual stop intent and quota before retry', asy
   const fs = await import('node:fs/promises');
   const source = await fs.readFile(new URL('../worker.js', import.meta.url), 'utf8');
   const crash = source.slice(source.indexOf('async function handleProcessCrash'));
-  assert.match(crash, /isStreamManuallyStopped\(redisClient, streamId\)/);
+  assert.match(crash, /isStreamManuallyStopped\(redisClient, streamId, job\.data\.manualStartRequestedAt\)/);
   assert.match(crash, /inspectFreeQuotaAtWorkerEntry/);
   assert.match(crash, /restart: async \(\) =>/);
   assert.match(crash, /if \(!retryQuota\.free \|\| retryQuota\.exhausted\)/);

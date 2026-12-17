@@ -45,7 +45,7 @@ import { parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryM
 import { buildStrictLiveVideoEncodingArgs, inspectVideoPlanLimits } from './planVideoLimits.js';
 import { FREE_QUOTA_EXHAUSTED_MESSAGE, FREE_QUOTA_EXHAUSTED_REASON, createFreeStreamQuota, getEffectiveQuotaTier, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, loadFreeQuotaProfile, loadFreeQuotaUsageEvents, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
 import { discardFreeStreamStartJobs, isFreeTierProfile, reconcileFreeStreamRows, stopFreeStreamRow } from './freeStreamRecovery.js';
-import { clearStreamManualStop, isStreamManuallyStopped, markStreamManuallyStopped } from './freeStreamStopIntent.js';
+import { isStreamManuallyStopped, markStreamManuallyStopped } from './freeStreamStopIntent.js';
 import { finalizeFreeQuotaStop } from './freeQuotaStopFinalizer.js';
 
 dotenv.config();
@@ -563,7 +563,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     throw error;
   }
   const isFreePlan = entry.free;
-  if (await isStreamManuallyStopped(redisClient, streamId)) {
+  if (await isStreamManuallyStopped(redisClient, streamId, job.data.manualStartRequestedAt)) {
     const timestamp = new Date().toISOString();
     const message = 'Stream was manually stopped; use an explicit start request before streaming again.';
     await updateStreamWhenOwned(supabase, { streamId, token: ownershipToken,
@@ -963,7 +963,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
 
     // Spawns FFmpeg with Zero-Lag and Low-Latency configuration
     async function startFfmpegProcess() {
-      if (await isStreamManuallyStopped(redisClient, streamId)) {
+      if (await isStreamManuallyStopped(redisClient, streamId, job.data.manualStartRequestedAt)) {
         await finishAsManualStop();
         return;
       }
@@ -1481,7 +1481,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if ((isTerminated || streamController.isIntentionalStop)
           && (!currentChild || currentChild.exitCode != null || currentChild.signalCode != null)) return;
         try {
-          if (await isStreamManuallyStopped(redisClient, streamId)) {
+          if (await isStreamManuallyStopped(redisClient, streamId, job.data.manualStartRequestedAt)) {
             await finishAsManualStop();
             return;
           }
@@ -1598,7 +1598,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     async function handleProcessCrash(error, code, signal, ffmpegExited = false) {
       if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
       if (progressWatchdogTimer) { clearInterval(progressWatchdogTimer); progressWatchdogTimer = null; }
-      if (await isStreamManuallyStopped(redisClient, streamId)) {
+      if (await isStreamManuallyStopped(redisClient, streamId, job.data.manualStartRequestedAt)) {
         await finishAsManualStop();
         return;
       }
@@ -1634,7 +1634,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         reject(error);
         return;
       }
-      if (await isStreamManuallyStopped(redisClient, streamId)) {
+      if (await isStreamManuallyStopped(redisClient, streamId, job.data.manualStartRequestedAt)) {
         await finishAsManualStop();
         return;
       }
@@ -1643,7 +1643,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         const quotaStop = streamController.isFreeQuotaStop;
         const { data: currentRow, error: rowError } = await supabase.from('streams').select('status').eq('id', streamId).maybeSingle();
         if (rowError) throw rowError;
-        const manualStop = await isStreamManuallyStopped(redisClient, streamId)
+        const manualStop = await isStreamManuallyStopped(redisClient, streamId, job.data.manualStartRequestedAt)
           || String(currentRow?.status || '').toLowerCase() === 'stopping';
         if (manualStop) await markStreamManuallyStopped(redisClient, streamId);
         const stopMessage = manualStop ? 'Free stream was manually stopped.' : quotaStop
@@ -1672,7 +1672,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           reconnectTimeout = scheduleRestartAfterExit({ child: currentChild, delayMs: backoffDelay,
             shouldRestart: () => !isTerminated && !streamController.isIntentionalStop,
             restart: async () => {
-              if (await isStreamManuallyStopped(redisClient, streamId)) { await finishAsManualStop(); return; }
+              if (await isStreamManuallyStopped(redisClient, streamId, job.data.manualStartRequestedAt)) { await finishAsManualStop(); return; }
               const retryQuota = await inspectFreeQuotaAtWorkerEntry({ userId: job.data.userId, loadProfile: (userId) => loadFreeQuotaProfile(supabase, userId), markExhausted: async () => {} });
               if (!retryQuota.free || retryQuota.exhausted) { streamController.isIntentionalStop = true; await streamController.stop('Free quota exhausted before retry'); return; }
               await startFfmpegProcess();
@@ -1748,7 +1748,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           delayMs: backoffDelay,
           shouldRestart: () => !isTerminated && !streamController.isIntentionalStop,
           restart: async () => {
-            if (await isStreamManuallyStopped(redisClient, streamId)) { await finishAsManualStop(); return; }
+            if (await isStreamManuallyStopped(redisClient, streamId, job.data.manualStartRequestedAt)) { await finishAsManualStop(); return; }
             await startFfmpegProcess();
           },
         });
@@ -1890,7 +1890,7 @@ export const streamWorker = new Worker(
       const streamId = job.data?.streamId;
       if (typeof streamId !== 'string' || !streamId) throw new Error('Stream start job is missing its stream ID.');
       if (!job.data?.userId) throw new Error('Stream start job is missing its owner ID.');
-      if (await isStreamManuallyStopped(redisClient, streamId)) {
+      if (await isStreamManuallyStopped(redisClient, streamId, job.data.manualStartRequestedAt)) {
         await discardFreeStreamStartJobs(streamQueue, streamId);
         return;
       }
