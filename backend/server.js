@@ -29,6 +29,7 @@ import { createFreeQuotaStartAuthorizer, createFreeQuotaUsageLoader } from './fr
 import { FREE_STREAM_LIMIT_SECONDS, getRollingFreeQuotaSnapshot } from './freeStreamQuota.js';
 import { discardFreeStreamStartJobs } from './freeStreamRecovery.js';
 import { markStreamManuallyStopped } from './freeStreamStopIntent.js';
+import { requestStreamStop } from './streamStopRequest.js';
 import { getActivePaidPlanLock, isPaidPlanTier, isSubscriptionExpired } from './subscriptionPlanLock.js';
 import { validateCouponForPurchase } from './couponValidation.js';
 import { createCouponRateLimiter } from './couponRateLimit.js';
@@ -2667,10 +2668,19 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
     }
 
     try {
-      await markStreamManuallyStopped(redisClient, req.params.id);
-      await discardFreeStreamStartJobs(streamQueue, req.params.id);
+      const { discardError } = await requestStreamStop({
+        redis: redisClient,
+        streamId: req.params.id,
+        markStopped: markStreamManuallyStopped,
+        discardJobs: (streamId) => discardFreeStreamStartJobs(streamQueue, streamId),
+        publishStop: (streamId) => redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId })),
+      });
+      if (discardError) {
+        console.error(`[Manual Stop] Could not discard queued starts for ${req.params.id}; durable stop intent was recorded:`, discardError?.message || discardError);
+      }
     } catch (error) {
-      console.error(`[Manual Stop] Could not persist stop intent for ${req.params.id}:`, error?.message || error);
+      console.error(`[Manual Stop] Could not safely deliver stop request for ${req.params.id}:`, error?.message || error);
+      return res.status(503).json({ success: false, error: 'Could not safely deliver the stop request. Please retry; the stream may still be running.' });
     }
 
     const stopRequestedAt = observedStatus === 'stopping'
@@ -2704,11 +2714,6 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
       updated_at: stopRequestedAt,
     };
     saveStreamsForApi(streams);
-    try {
-      await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId: req.params.id }));
-    } catch (error) {
-      console.error(`[Stream Stop] Could not publish stop request for ${req.params.id}:`, error?.message || error);
-    }
     return res.status(202).json({
       success: true,
       status: 'stopping',

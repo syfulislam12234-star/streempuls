@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
+const MAX_RENEW_RETRIES = 2;
+const RENEW_RETRY_DELAYS_MS = [100, 250];
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 const RENEW_IF_OWNER_SCRIPT = `
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('PEXPIRE', KEYS[1], ARGV[2])
@@ -34,6 +41,7 @@ export async function acquireRedisLease(redis, key, {
   let released = false;
   let lost = false;
   let renewalInFlight = false;
+  let consecutiveRenewalErrors = 0;
   const lostHandlers = new Set(onLost ? [onLost] : []);
 
   const markLost = (error) => {
@@ -53,14 +61,25 @@ export async function acquireRedisLease(redis, key, {
     if (released || lost || renewalInFlight) return false;
     renewalInFlight = true;
     try {
-      const renewed = await redis.eval(RENEW_IF_OWNER_SCRIPT, 1, key, token, String(ttlMs));
-      if (Number(renewed) !== 1) {
-        markLost(new Error('Distributed lease ownership was lost.'));
-        return false;
+      for (let attempt = 0; attempt <= MAX_RENEW_RETRIES; attempt++) {
+        try {
+          const renewed = await redis.eval(RENEW_IF_OWNER_SCRIPT, 1, key, token, String(ttlMs));
+          if (Number(renewed) !== 1) {
+            markLost(new Error('Distributed lease ownership was lost.'));
+            return false;
+          }
+          consecutiveRenewalErrors = 0;
+          return true;
+        } catch (error) {
+          consecutiveRenewalErrors++;
+          if (attempt === MAX_RENEW_RETRIES || released || lost) {
+            markLost(new Error('Distributed lease could not be renewed after bounded retries; protected work must stop.', { cause: error }));
+            return false;
+          }
+          await delay(RENEW_RETRY_DELAYS_MS[attempt]);
+          if (released || lost) return false;
+        }
       }
-      return true;
-    } catch {
-      markLost(new Error('Distributed lease could not be renewed; protected work must stop.'));
       return false;
     } finally {
       renewalInFlight = false;
@@ -75,6 +94,7 @@ export async function acquireRedisLease(redis, key, {
     token,
     get lost() { return lost; },
     get released() { return released; },
+    get consecutiveRenewalErrors() { return consecutiveRenewalErrors; },
     onLost(handler) {
       if (typeof handler !== 'function') throw new TypeError('Lease loss handler must be a function.');
       if (lost) {

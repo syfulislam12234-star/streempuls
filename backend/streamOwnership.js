@@ -135,7 +135,7 @@ export async function claimStreamOwnership(database, {
 
   const { data: current, error: readError } = await database
     .from('streams')
-    .select('id,status,worker_node_id,last_heartbeat')
+    .select('id,status,worker_node_id,last_heartbeat,updated_at')
     .eq('id', streamId)
     .maybeSingle();
   if (readError) throw readError;
@@ -167,6 +167,10 @@ export async function claimStreamOwnership(database, {
   // rows and the caller must not launch or continue FFmpeg.
   if (current.status === null || current.status === undefined) query = query.is('status', null);
   else query = query.eq('status', current.status);
+
+  for (const column of ['last_heartbeat', 'updated_at']) {
+    query = current[column] == null ? query.is(column, null) : query.eq(column, current[column]);
+  }
 
   const { data, error } = await query.select('id').maybeSingle();
   if (error) throw error;

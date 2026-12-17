@@ -71,6 +71,7 @@ test('a conditional claim allows one owner and fences the competing claimant', a
     status: 'idle',
     worker_node_id: null,
     last_heartbeat: null,
+      updated_at: null,
   });
 
   assert.equal(await claimStreamOwnership(database, {
@@ -88,6 +89,47 @@ test('a conditional claim allows one owner and fences the competing claimant', a
   assert.equal(database.row.worker_node_id, 'owner-one');
 });
 
+test('a claim is fenced if heartbeat or updated_at changes after the observed SELECT', async () => {
+  for (const changedColumn of ['last_heartbeat', 'updated_at']) {
+    const now = Date.now();
+    const database = new FakeDatabase({
+      id: `stream-claim-race-${changedColumn}`,
+      status: 'idle',
+      worker_node_id: null,
+      last_heartbeat: null,
+      updated_at: new Date(now - 60_000).toISOString(),
+    });
+    const originalFrom = database.from.bind(database);
+    let selectRead = false;
+    database.from = (table) => {
+      const queries = originalFrom(table);
+      const originalSelect = queries.select;
+      queries.select = (...args) => {
+        const query = originalSelect(...args);
+        const originalMaybeSingle = query.maybeSingle.bind(query);
+        query.maybeSingle = async () => {
+          const result = await originalMaybeSingle();
+          if (!selectRead) {
+            selectRead = true;
+            database.row[changedColumn] = new Date(now).toISOString();
+          }
+          return result;
+        };
+        return query;
+      };
+      return queries;
+    };
+
+    assert.equal(await claimStreamOwnership(database, {
+      streamId: database.row.id,
+      token: 'stale-claimant',
+      updates: { status: 'starting', last_heartbeat: new Date(now).toISOString() },
+      now,
+    }), false, `${changedColumn} changes must invalidate the stale claim`);
+    assert.equal(database.row.worker_node_id, null);
+  }
+});
+
 test('only an expired owner can be replaced and a valid heartbeat remains protected', async () => {
   const now = Date.now();
   assert.equal(hasFreshHeartbeat(new Date(now - 1_000).toISOString(), { now }), true);
@@ -98,6 +140,7 @@ test('only an expired owner can be replaced and a valid heartbeat remains protec
     status: 'reconnecting',
     worker_node_id: 'expired-owner',
     last_heartbeat: new Date(now - 31_000).toISOString(),
+    updated_at: null,
   });
   assert.equal(await claimStreamOwnership(database, {
     streamId: 'stream-expired',

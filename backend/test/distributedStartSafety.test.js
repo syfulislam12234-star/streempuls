@@ -292,3 +292,46 @@ test('stale lease owners cannot renew or release a successor lease', async () =>
   assert.equal(redis.entries.get('lease-owner-test').value, 'second-owner');
   await second.release();
 });
+
+test('lease renewal retries transient Redis errors and keeps the lease healthy after recovery', async () => {
+  const redis = new FakeRedis();
+  const evaluate = redis.eval.bind(redis);
+  let attempts = 0;
+  redis.eval = async (...args) => {
+    attempts++;
+    if (attempts < 3) throw new Error('temporary connection timeout');
+    return evaluate(...args);
+  };
+  let lostCalls = 0;
+  const lease = await acquireRedisLease(redis, 'lease-transient-renewal', {
+    ttlMs: 3_000,
+    renewIntervalMs: 60_000,
+    token: 'transient-owner',
+    onLost: () => { lostCalls++; },
+  });
+
+  assert.equal(await lease.renewNow(), true);
+  assert.equal(attempts, 3);
+  assert.equal(lease.lost, false);
+  assert.equal(lease.consecutiveRenewalErrors, 0);
+  assert.equal(lostCalls, 0);
+  await lease.release();
+});
+
+test('lease renewal stops after bounded transient failures', async () => {
+  const redis = new FakeRedis();
+  redis.eval = async () => { throw new Error('Redis unavailable'); };
+  let lostError;
+  const lease = await acquireRedisLease(redis, 'lease-renewal-outage', {
+    ttlMs: 3_000,
+    renewIntervalMs: 60_000,
+    token: 'outage-owner',
+    onLost: (error) => { lostError = error; },
+  });
+
+  assert.equal(await lease.renewNow(), false);
+  assert.equal(lease.lost, true);
+  assert.equal(lease.consecutiveRenewalErrors, 3);
+  assert.match(lostError.message, /bounded retries/i);
+  await lease.release();
+});
