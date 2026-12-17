@@ -79,9 +79,49 @@ test('pending local Free start is protected from stale-heartbeat cleanup during 
   stream.ffmpeg_pid = null;
   queue.jobs[0].removed = true;
   const pendingStreamStarts = new Map([['s1', { abortController: { abort() {} } }]]);
-  await reconcileFreeStreamRows({ database, queue, pendingStreamStarts, logger: { warn() {} } });
+  await reconcileFreeStreamRows({ database, queue, pendingStreamStarts, redis: { async get() { return null; } }, logger: { warn() {} } });
   assert.equal(stream.status, 'starting');
   assert.equal(job.removed, true);
+});
+
+test('recovery revalidates a stale row after async profile lookup before aborting a fresh startup', async () => {
+  const { stream, database, queue, job } = setup({ status: 'starting', heartbeatAgeMs: 60_000 });
+  stream.ffmpeg_pid = null;
+  job.state = 'completed';
+  job.removed = true;
+  let aborts = 0;
+  const pendingStreamStarts = new Map();
+  const originalFrom = database.from.bind(database);
+  database.from = (table) => {
+    const queries = originalFrom(table);
+    if (table === 'profiles') {
+      const originalSelect = queries.select;
+      queries.select = (...args) => {
+        const query = originalSelect(...args);
+        const originalMaybeSingle = query.maybeSingle.bind(query);
+        query.maybeSingle = async () => {
+          const result = await originalMaybeSingle();
+          // A new worker claims the previously observed stale row while the
+          // recovery profile lookup is awaiting I/O.
+          Object.assign(stream, {
+            worker_node_id: 'fresh-start-token',
+            last_heartbeat: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          });
+          pendingStreamStarts.set('s1', { abortController: { abort() { aborts++; } } });
+          return result;
+        };
+        return query;
+      };
+    }
+    return queries;
+  };
+
+  await reconcileFreeStreamRows({ database, queue, pendingStreamStarts, redis: { async get() { return null; } }, logger: { warn() {} } });
+
+  assert.equal(aborts, 0);
+  assert.equal(stream.status, 'starting');
+  assert.equal(stream.worker_node_id, 'fresh-start-token');
 });
 
 test('active Free reconnect backoff is not reclaimed while its worker job is alive', async () => {

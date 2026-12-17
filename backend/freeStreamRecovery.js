@@ -247,6 +247,23 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
     }
     if (!profile || !isFreeTierProfile(profile)) continue;
 
+    // Profile/quota lookups above can yield while a fresh start claims this
+    // stream. Revalidate the observed row and local startup state immediately
+    // before cancelling anything; the earlier row snapshot is not authority
+    // to abort a newly active FFmpeg start.
+    const { data: latestRow, error: latestRowError } = await database.from('streams')
+      .select('status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
+      .eq('id', row.id).maybeSingle();
+    if (latestRowError) {
+      logger.warn(`[Free Stream Recovery] Could not revalidate stream ${row.id} before recovery; preserving it:`, latestRowError?.message || latestRowError);
+      continue;
+    }
+    if (!latestRow || ['status', 'ffmpeg_pid', 'worker_node_id', 'last_heartbeat', 'updated_at']
+      .some((column) => latestRow[column] !== row[column])) continue;
+    if (['queued', 'starting', 'reconnecting'].includes(rowStatus)
+      && (pendingStreamStarts.has(row.id) || activeStreams.has(row.id)
+        || queuedJobs.some((job) => job.name === 'start-stream' && job.data?.streamId === row.id && job.state === 'active'))) continue;
+
     const pending = pendingStreamStarts.get(row.id);
     if (pending && isStopped && redis) {
       try { await markStreamManuallyStopped(redis, row.id); }
