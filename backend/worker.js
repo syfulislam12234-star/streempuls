@@ -530,6 +530,8 @@ async function launchFfmpegStream(job, lease, abortSignal) {
   const claimed = await claimStreamOwnership(supabase, {
     streamId,
     token: ownershipToken,
+    redis: redisClient,
+    workerNodeId: WORKER_NODE_ID,
     updates: {
       status: 'starting',
       ffmpeg_pid: null,
@@ -1899,6 +1901,7 @@ export const streamWorker = new Worker(
         const result = await runWithStreamLease({
           redis: redisClient,
           streamId,
+          workerId: WORKER_NODE_ID,
           run: async (lease) => {
             const abortController = new AbortController();
             const pendingStart = { abortController, jobId: job.id };

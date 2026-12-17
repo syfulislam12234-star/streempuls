@@ -1,5 +1,6 @@
 import { DATA_STORE, getStream, updateStream, listStreams, deleteStream } from './dataStore.js';
 import { buildStreamRuntimePatch } from './streamPersistence.js';
+import { getStreamOwnerMappingKey } from './streamLeaseRunner.js';
 
 const DEFAULT_STALE_AFTER_MS = 30_000;
 
@@ -106,7 +107,7 @@ export async function reconcileStaleStreamRecords(database, {
  */
 /**
  * @param {any} database
- * @param {{ streamId: string, token: string, updates?: Record<string, unknown>, now?: number, staleAfterMs?: number }} options
+ * @param {{ streamId: string, token: string, updates?: Record<string, unknown>, now?: number, staleAfterMs?: number, redis?: any }} options
  */
 export async function claimStreamOwnership(database, {
   streamId,
@@ -118,6 +119,7 @@ export async function claimStreamOwnership(database, {
   ownerId,
   dataDir,
   streamsFile,
+  redis,
 } = {}) {
   if (!database?.from || typeof streamId !== 'string' || !streamId || typeof token !== 'string' || !token) {
     throw new TypeError('A database client, stream ID, and ownership token are required.');
@@ -126,8 +128,8 @@ export async function claimStreamOwnership(database, {
   if (mode === 'json' && dataDir && streamsFile) {
     const current = await getStream(database, streamsFile, streamId, mode, ownerId);
     if (!current) return false;
-    if (current.worker_node_id && current.worker_node_id !== token
-      && hasFreshHeartbeat(current.last_heartbeat, { now, staleAfterMs }) && current.status !== 'idle') return false;
+    if (current.worker_node_id && current.worker_node_id !== token && current.status !== 'idle'
+      && hasFreshHeartbeat(current.last_heartbeat, { now, staleAfterMs })) return false;
     return Boolean(await updateStream(database, dataDir, streamsFile, streamId, ownerId, {
       ...updates, worker_node_id: token,
     }, { mode, expectedStatus: current.status, expectedUpdatedAt: current.updated_at }));
@@ -145,7 +147,17 @@ export async function claimStreamOwnership(database, {
     ? current.worker_node_id
     : null;
   if (currentToken && currentToken !== token && hasFreshHeartbeat(current.last_heartbeat, { now, staleAfterMs }) && current.status !== 'idle') {
-    return false;
+    // A fresh DB heartbeat normally protects a live owner. During redeploy,
+    // use the lease-token mapping to verify its worker process is still alive.
+    if (!redis || typeof redis.get !== 'function') return false;
+    let previousWorkerNodeId;
+    try {
+      previousWorkerNodeId = await redis.get(getStreamOwnerMappingKey(currentToken));
+      if (!previousWorkerNodeId) return false;
+      if (await redis.get(`worker:heartbeat:${previousWorkerNodeId}`)) return false;
+    } catch {
+      return false;
+    }
   }
 
   // Fenced atomic claim: only update if the row still matches the ownership

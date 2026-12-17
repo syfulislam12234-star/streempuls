@@ -151,6 +151,40 @@ test('only an expired owner can be replaced and a valid heartbeat remains protec
   assert.equal(database.row.worker_node_id, 'replacement-owner');
 });
 
+test('fresh database heartbeat is protected by mapped live worker and reclaimable after worker heartbeat expires', async () => {
+  const now = Date.now();
+  const makeDatabase = () => new FakeDatabase({
+    id: 'stream-runtime-heartbeat', status: 'starting', worker_node_id: 'lease-token-old',
+    last_heartbeat: new Date(now - 1_000).toISOString(), updated_at: new Date(now - 1_000).toISOString(),
+  });
+  const redis = { get: async (key) => ({
+    'streempulse:stream-owner:lease-token-old': 'worker-node-old',
+    'worker:heartbeat:worker-node-old': '{"timestamp":123}',
+  })[key] ?? null };
+  const options = {
+    streamId: 'stream-runtime-heartbeat', token: 'lease-token-new', now, redis,
+    updates: { status: 'starting', last_heartbeat: new Date(now).toISOString() },
+  };
+
+  const liveDatabase = makeDatabase();
+  assert.equal(await claimStreamOwnership(liveDatabase, options), false);
+  assert.equal(liveDatabase.row.worker_node_id, 'lease-token-old');
+
+  redis.get = async (key) => key === 'streempulse:stream-owner:lease-token-old' ? 'worker-node-old' : null;
+  const deadDatabase = makeDatabase();
+  assert.equal(await claimStreamOwnership(deadDatabase, options), true);
+  assert.equal(deadDatabase.row.worker_node_id, 'lease-token-new');
+});
+
+test('fresh ownership fails closed when Redis mapping cannot be resolved', async () => {
+  const now = Date.now();
+  const database = new FakeDatabase({ id: 'stream-unmapped', status: 'live', worker_node_id: 'old-token',
+    last_heartbeat: new Date(now).toISOString(), updated_at: new Date(now).toISOString() });
+  assert.equal(await claimStreamOwnership(database, {
+    streamId: database.row.id, token: 'new-token', redis: { get: async () => null }, now,
+  }), false);
+});
+
 test('missing and malformed heartbeats are stale while recent heartbeats are fresh', () => {
   const now = Date.now();
   assert.equal(isStaleHeartbeat(null, { now }), true);

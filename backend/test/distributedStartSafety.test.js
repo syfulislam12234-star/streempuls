@@ -38,12 +38,62 @@ class FakeRedis {
       return 1;
     }
     if (script.includes('DEL')) {
+      if (script.includes("ARGV[1]")) {
+        if (entry.value !== token) return 0;
+      }
       this.entries.delete(key);
       return 1;
     }
     throw new Error('Unexpected Lua command');
   }
 }
+
+test('stream lease owner mapping is published while owned and removed when released', async () => {
+  const redis = new FakeRedis();
+  let observed;
+  const result = await runWithStreamLease({
+    redis, streamId: 'mapping-stream', workerId: 'worker-node-a',
+    run: async (lease) => {
+      observed = redis.entries.get(`streempulse:stream-owner:${lease.token}`)?.value;
+      return 'done';
+    },
+  });
+  assert.equal(result.value, 'done');
+  assert.equal(observed, 'worker-node-a');
+  assert.equal([...redis.entries.keys()].some((key) => key.startsWith('streempulse:stream-owner:')), false);
+});
+
+test('stream owner mapping refreshes for the entire active stream callback and cleans up on exit', async () => {
+  const redis = new FakeRedis();
+  let leaseToken;
+  let finishStream;
+  let streamEntered;
+  const entered = new Promise((resolve) => { streamEntered = resolve; });
+  const streamExit = new Promise((resolve) => { finishStream = resolve; });
+  const activeRun = runWithStreamLease({
+    redis,
+    streamId: 'mapping-long-stream',
+    workerId: 'worker-node-long-lived',
+    run: async (lease) => {
+      leaseToken = lease.token;
+      streamEntered();
+      await streamExit;
+    },
+  });
+
+  await entered;
+  const mappingKey = `streempulse:stream-owner:${leaseToken}`;
+  const initialExpiry = redis.entries.get(mappingKey).expiresAt;
+  redis.now += 10_000;
+  await new Promise((resolve) => setTimeout(resolve, 5_100));
+  const refreshedMapping = redis.entries.get(mappingKey);
+  assert.equal(refreshedMapping?.value, 'worker-node-long-lived');
+  assert.ok(refreshedMapping.expiresAt > initialExpiry);
+
+  finishStream();
+  await activeRun;
+  assert.equal(redis.entries.has(mappingKey), false);
+});
 
 class FakeJob {
   constructor(id, data, state = 'waiting') {
