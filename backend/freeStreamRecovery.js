@@ -1,4 +1,4 @@
-import { getEffectiveQuotaTier } from './freeStreamQuota.js';
+import { FREE_QUOTA_EXHAUSTED_REASON, FREE_STREAM_LIMIT_SECONDS, getEffectiveQuotaTier, getRollingFreeUsageSeconds } from './freeStreamQuota.js';
 import { isStreamManuallyStopped, markStreamManuallyStopped } from './freeStreamStopIntent.js';
 import { getStreamLeaseKey } from './streamLeaseRunner.js';
 
@@ -141,6 +141,38 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
     const reconnectInProgress = rowStatus === 'reconnecting'
       && (pendingStreamStarts.has(row.id) || activeStreams.has(row.id) || hasPendingStartJob || hasValidOwnerHeartbeat);
     const liveProcessInProgress = ['live', 'active', 'running'].includes(rowStatus) && locallyOwnedProcess;
+    if (liveProcessInProgress) {
+      try {
+        const { data: profile, error: profileError } = await database.from('profiles')
+          .select('role,plan_tier,subscription_tier,expires_at,subscription_status,paid_plan_tier,paid_plan_expires_at')
+          .eq('id', row.user_id).maybeSingle();
+        if (profileError) throw profileError;
+        if (profile && isFreeTierProfile(profile)) {
+          const nowMs = Date.parse(now) || Date.now();
+          const { data: events, error: usageError } = await database.from('free_stream_usage_events')
+            .select('seconds_used, recorded_at').eq('user_id', row.user_id);
+          if (usageError) throw usageError;
+          const usedSeconds = getRollingFreeUsageSeconds(events || [], nowMs);
+          if (usedSeconds >= FREE_STREAM_LIMIT_SECONDS) {
+            await discardFreeStreamStartJobs(queue, row.id, logger);
+            const controller = activeStreams.get(row.id);
+            if (controller) {
+              controller.isIntentionalStop = true;
+              controller.cancelRestart?.();
+              const stopped = stopLocalStream
+                ? await stopLocalStream(controller, row)
+                : await controller.stop(FREE_QUOTA_EXHAUSTED_REASON);
+              if (!stopped) {
+                logger.warn(`[Free Stream Recovery] Could not confirm quota process stop for live stream ${row.id}.`);
+              }
+            }
+            continue;
+          }
+        }
+      } catch (quotaError) {
+        logger.warn(`[Free Stream Recovery] Could not verify exhausted quota for live stream ${row.id}; preserving it:`, quotaError?.message || quotaError);
+      }
+    }
     const stale = !startupInProgress && !reconnectInProgress && !freshStartup && !liveProcessInProgress
       && (!Number.isFinite(heartbeat) || heartbeat < cutoff);
     if (rowStatus === 'idle') continue;
@@ -184,7 +216,7 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
       }
     }
     if (!stale && !isStopped && !isFailed && !isStopping) continue;
-    if (freshExplicitStart && !explicitlyTerminal && !isStopping) continue;
+    if (freshExplicitStart && ['queued', 'starting', 'reconnecting'].includes(rowStatus) && !explicitlyTerminal && !isStopping) continue;
     let profile;
     try {
       const { data, error: profileError } = await database.from('profiles')

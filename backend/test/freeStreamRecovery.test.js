@@ -24,7 +24,7 @@ function setup({ status = 'live', tier = 'free', heartbeatAgeMs = 60_000 } = {})
   const stream = { id: 's1', user_id: 'u1', status, ffmpeg_pid: 123, worker_node_id: 'old', last_heartbeat: new Date(now - heartbeatAgeMs).toISOString(), updated_at: new Date(now - heartbeatAgeMs).toISOString() };
   const profile = { id: 'u1', plan_tier: tier };
   const database = {
-    streams: [stream], profiles: [profile],
+    streams: [stream], profiles: [profile], free_stream_usage_events: [],
     from(table) { return { select: () => new Query(this, table, 'select'), update: (patch) => new Query(this, table, 'update', patch) }; },
   };
   const job = { id: 'stream-start-s1', name: 'start-stream', data: { streamId: 's1', userId: 'u1', manualStartRequestedAt: new Date().toISOString() }, state: 'waiting', removed: false, async getState() { return this.state; }, async remove() { this.removed = true; }, async discard() { this.discarded = true; } };
@@ -312,4 +312,27 @@ test('live Free row with active local FFmpeg controller is not reclaimed by stal
   assert.equal(stream.ffmpeg_pid, 123);
   assert.equal(job.removed, false);
   assert.equal(job.discarded, undefined);
+});
+
+test('live Free row at 3600 seconds stops its active local FFmpeg controller', async () => {
+  const { stream, database, queue, job } = setup({ status: 'live', heartbeatAgeMs: 60_000 });
+  database.free_stream_usage_events = [{ user_id: 'u1', seconds_used: 3600, recorded_at: new Date().toISOString() }];
+  job.state = 'active';
+  let stoppedReason = null;
+  const controller = {
+    pid: 123,
+    cancelRestart() {},
+    async stop(reason) { stoppedReason = reason; return true; },
+  };
+  const activeStreams = new Map([['s1', controller]]);
+  await reconcileFreeStreamRows({
+    database,
+    queue,
+    activeStreams,
+    redis: { async get() { return null; } },
+    logger: { warn() {} },
+  });
+  assert.equal(controller.isIntentionalStop, true);
+  assert.equal(stoppedReason, 'Free lifetime streaming quota exhausted');
+  assert.equal(job.removed, false);
 });

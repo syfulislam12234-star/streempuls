@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createFreeStreamQuota, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, isFreeQuotaExhausted, loadFreeQuotaProfile, loadFreeQuotaUsageEvents } from '../freeStreamQuota.js';
+import { createFreeStreamQuota, getRollingFreeQuotaSnapshot, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, isFreeQuotaExhausted, loadFreeQuotaProfile, loadFreeQuotaUsageEvents } from '../freeStreamQuota.js';
 import { createFreeQuotaStartAuthorizer } from '../freeQuotaEnforcer.js';
 
 test('start authorizer blocks an exhausted Free lifetime ledger while retaining event history', async () => {
@@ -38,12 +38,15 @@ test('clamps a single Free stream reservation to the shared 3600 second lifetime
   assert.deepEqual(stops, ['Free lifetime streaming quota exhausted']);
 });
 
-test('lifetime usage sums all historical events without a rolling expiry', () => {
+test('Free usage counts only events in the rolling 72-hour window', () => {
   const now = Date.now();
   const usage = (ageHours, seconds) => ({ recorded_at: new Date(now - ageHours * 60 * 60 * 1000).toISOString(), seconds_used: seconds });
   assert.equal(getRollingFreeUsageSeconds([usage(1, 2100), usage(71, 1499)], now), 3599);
-  assert.equal(getRollingFreeUsageSeconds([usage(73, 3600)], now), 3600);
-  assert.equal(isFreeQuotaExhausted({ free_seconds_used: 0, free_stream_usage_events: [usage(1000, 3600)] }, now), true);
+  assert.equal(getRollingFreeUsageSeconds([usage(73, 3600)], now), 0);
+  assert.equal(isFreeQuotaExhausted({ free_seconds_used: 0, free_stream_usage_events: [usage(1000, 3600)] }, now), false);
+  assert.deepEqual(getRollingFreeQuotaSnapshot([usage(73, 3600), usage(1, 900)], now), {
+    usedSeconds: 900, remainingSeconds: 2700, maxSeconds: 3600,
+  });
 });
 
 test('active paid entitlements bypass even an exhausted lifetime usage ledger', async () => {
@@ -63,7 +66,7 @@ test('active paid entitlements bypass even an exhausted lifetime usage ledger', 
   }
 });
 
-test('atomic usage RPC receives lifetime cutoff and 3600-second cap', async () => {
+test('atomic usage RPC receives rolling 72-hour cutoff and 3600-second cap', async () => {
   const now = Date.now();
   let rpcCall;
   const db = {
@@ -76,7 +79,7 @@ test('atomic usage RPC receives lifetime cutoff and 3600-second cap', async () =
   const { recordFreeQuotaUsageWithLimit } = await import('../freeStreamQuota.js');
   const result = await recordFreeQuotaUsageWithLimit(db, { userId: 'owner', streamId: 'stream', seconds: 1, nowMs: now });
   assert.equal(rpcCall.name, 'record_free_stream_usage_event');
-  assert.equal(rpcCall.args.p_window_start, new Date(0).toISOString());
+  assert.equal(rpcCall.args.p_window_start, new Date(now - 72 * 60 * 60 * 1000).toISOString());
   assert.equal(rpcCall.args.p_max_seconds, 3600);
   assert.equal(result.exhausted, true);
 });
@@ -99,7 +102,7 @@ test('usage recorder surfaces missing RPC errors so the worker can log and handl
   );
 });
 
-test('lifetime sum reaching 3600 is exhausted', () => {
+test('rolling sum reaching 3600 is exhausted but expired events do not count', () => {
   const now = Date.now();
   const events = [{ seconds_used: 1800, recorded_at: new Date(now - 1000).toISOString() },
     { seconds_used: 1800, recorded_at: new Date(now - 2000).toISOString() }];
@@ -107,10 +110,10 @@ test('lifetime sum reaching 3600 is exhausted', () => {
   assert.equal(isFreeQuotaExhausted({ free_seconds_used: 3600, free_stream_usage_events: [] }, now), false);
 });
 
-test('recognizes lifetime exhaustion before a worker starts FFmpeg', () => {
+test('recognizes rolling-window exhaustion before a worker starts FFmpeg', () => {
   const recorded_at = new Date().toISOString();
   assert.equal(isFreeQuotaExhausted({ free_seconds_used: 3600, free_stream_usage_events: [{ seconds_used: 3599, recorded_at }] }), false);
-  assert.equal(isFreeQuotaExhausted({ free_stream_usage_events: [{ seconds_used: 3600, recorded_at: new Date(Date.now() - 1000 * 86400).toISOString() }] }), true);
+  assert.equal(isFreeQuotaExhausted({ free_stream_usage_events: [{ seconds_used: 3600, recorded_at: new Date(Date.now() - 1000 * 60 * 60 * 1000).toISOString() }] }), false);
   assert.equal(isFreeQuotaExhausted({ free_stream_usage_events: [{ seconds_used: 5000, recorded_at }] }), true);
 });
 
@@ -212,9 +215,8 @@ test('worker quota lookup fetches the latest profile and rolling usage events', 
     eq(column, value) { calls.push(['eq', table, column, value]); return this; },
     gte(column, value) { calls.push(['gte', table, column, value]); return this; },
     order() { return this; },
-    range() { return this; },
+    range() { return { data: [{ seconds_used: 300, recorded_at: new Date().toISOString() }], error: null }; },
     async maybeSingle() { return { data: { plan_tier: 'free' }, error: null }; },
-    then(resolve) { resolve({ data: [{ seconds_used: 300, recorded_at: new Date().toISOString() }], error: null }); },
   });
   const profile = await loadFreeQuotaProfile({
     from(table) { calls.push(['from', table]); return makeQuery(table); },
@@ -222,14 +224,11 @@ test('worker quota lookup fetches the latest profile and rolling usage events', 
   assert.equal(profile.free_stream_usage_events[0].seconds_used, 300);
   assert.equal(calls[0][1], 'profiles');
   assert.equal(calls.some((call) => call[1] === 'free_stream_usage_events'), true);
-  assert.equal(calls.some((call) => call[0] === 'gte'), false, 'lifetime query must not filter old usage events');
+  assert.equal(calls.some((call) => call[0] === 'gte'), false, 'worker event loader returns all rows for shared rolling-window filtering');
 });
 
 test('usage event lookup pages through all rows beyond the PostgREST response limit', async () => {
-  const rows = Array.from({ length: 2500 }, (_, index) => ({
-    seconds_used: 1,
-    recorded_at: new Date(index * 1000).toISOString(),
-  }));
+  const rows = Array.from({ length: 2500 }, (_, index) => ({ seconds_used: 1, recorded_at: new Date(Date.now() - index * 1000).toISOString() }));
   const ranges = [];
   const database = {
     from() {
@@ -239,10 +238,8 @@ test('usage event lookup pages through all rows beyond the PostgREST response li
         order() { return this; },
         range(from, to) {
           ranges.push([from, to]);
-          this.page = rows.slice(from, to + 1);
-          return this;
+          return { data: rows.slice(from, to + 1), error: null };
         },
-        then(resolve) { resolve({ data: this.page, error: null }); },
       };
     },
   };

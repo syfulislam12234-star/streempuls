@@ -1333,6 +1333,12 @@ async function launchFfmpegStream(job, lease, abortSignal) {
 
       console.log("[FFmpeg Spawn] Stream " + streamId + " active with PID " + pid + " (Attempts used: " + reconnectAttempts + "/" + MAX_RESTART_RETRIES + ")");
 
+      // Account for the hard Free limit from the moment the FFmpeg process is
+      // spawned, rather than depending solely on live telemetry arriving. This
+      // ensures an exhausted usage ledger is enforced even if status/telemetry
+      // confirmation is delayed or interrupted.
+      setFreeQuotaLive(true);
+
       // FFmpeg process spawned — but we do NOT mark 'live' yet.
       // Status becomes 'live' only after the first telemetry (bitrate/fps) confirms
       // that FFmpeg is actively sending data to the RTMP destination.
