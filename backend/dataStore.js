@@ -159,7 +159,9 @@ const STREAM_RUNTIME_FIELDS = Object.freeze([
 export function streamFromDatabase(row) {
   if (!row) return null;
   const { ui_metadata: uiMetadata, ...runtime } = row;
-  return { ...runtime, ...(uiMetadata && typeof uiMetadata === 'object' ? uiMetadata : {}) };
+  // Runtime columns are authoritative. Keep legacy or malformed metadata from
+  // overriding status/process ownership with stale dashboard state.
+  return { ...(uiMetadata && typeof uiMetadata === 'object' ? uiMetadata : {}), ...runtime };
 }
 
 export function streamToDatabase(stream) {

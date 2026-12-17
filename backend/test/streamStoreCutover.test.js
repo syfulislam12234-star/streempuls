@@ -103,7 +103,47 @@ test('JSON CRUD and guarded transitions retain the existing streams catalog shap
 test('Supabase serialization excludes unapproved UI and all telemetry fields', () => {
   const row = streamToDatabase(sample);
   assert.deepEqual(Object.keys(row.ui_metadata).sort(), ['audience', 'category', 'description', 'orientation', 'scheduled_for', 'thumbnail_url', 'title', 'visibility'].sort());
+
+test('Supabase runtime columns override stale UI metadata for stream status and process ownership', async () => {
+  const db = new Database();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stream-runtime-authority-'));
+  const file = path.join(dir, 'unused.json');
+  db.streams.push({
+    id: 'runtime-stream', user_id: 'owner-a', video_url: '/uploads/a.mp4', stream_key: 'key',
+    rtmp_server_url: 'rtmp://example/live', status: 'stopped', ffmpeg_pid: null,
+    worker_node_id: null, last_heartbeat: null, updated_at: '2026-02-02T00:00:00.000Z',
+    ui_metadata: { title: 'Title', status: 'live', ffmpeg_pid: 4242, worker_node_id: 'stale-worker' },
+  });
+
+  const [stream] = await listStreams(db, file, 'supabase', 'owner-a');
+  assert.equal(stream.status, 'stopped');
+  assert.equal(stream.ffmpeg_pid, null);
+  assert.equal(stream.worker_node_id, null);
+  assert.equal(stream.last_heartbeat, null);
+  assert.equal(stream.title, 'Title');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
   assert.equal(Object.hasOwn(row, 'dropped_frames'), false);
+});
+
+test('Supabase runtime columns override stale UI metadata for stream status and process ownership', async () => {
+  const db = new Database();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stream-runtime-authority-'));
+  const file = path.join(dir, 'unused.json');
+  db.streams.push({
+    id: 'runtime-stream', user_id: 'owner-a', video_url: '/uploads/a.mp4', stream_key: 'key',
+    rtmp_server_url: 'rtmp://example/live', status: 'stopped', ffmpeg_pid: null,
+    worker_node_id: null, last_heartbeat: null, updated_at: '2026-02-02T00:00:00.000Z',
+    ui_metadata: { title: 'Title', status: 'live', ffmpeg_pid: 4242, worker_node_id: 'stale-worker' },
+  });
+
+  const [stream] = await listStreams(db, file, 'supabase', 'owner-a');
+  assert.equal(stream.status, 'stopped');
+  assert.equal(stream.ffmpeg_pid, null);
+  assert.equal(stream.worker_node_id, null);
+  assert.equal(stream.last_heartbeat, null);
+  assert.equal(stream.title, 'Title');
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('two API replicas race start transitions with one Supabase winner and preserve worker-owned columns', async () => {
