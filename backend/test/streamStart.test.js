@@ -27,6 +27,17 @@ class FakeRedis {
     return 'OK';
   }
 
+  async get(key) {
+    this.expireEntries();
+    return this.entries.get(key)?.value ?? null;
+  }
+
+  async del(...keys) {
+    let deleted = 0;
+    for (const key of keys) deleted += Number(this.entries.delete(key));
+    return deleted;
+  }
+
   async eval(script, keyCount, key, token, ttlMs) {
     this.expireEntries();
     if (keyCount !== 1) throw new Error('Unexpected EVAL key count');
@@ -53,6 +64,7 @@ class FakeJob {
     this.removed = false;
   }
   async getState() { return this.state; }
+  async updateData(data) { this.data = data; }
   async remove() { this.removed = true; }
 }
 
@@ -230,6 +242,28 @@ test('enqueues a Free stream when the quota is unused even if the claim marker i
   assert.equal(job.data.freeSecondsRemaining, 3600);
   assert.equal(job.data.freeMaxSeconds, 3600);
   assert.equal(Number.isFinite(Date.parse(job.data.manualStartRequestedAt)), true);
+});
+
+test('a start request preserves its timestamp in the queued job and clears the old stop marker', async () => {
+  const redis = new FakeRedis();
+  const queue = new FakeQueue();
+  const stream = { id: 'fresh-start', status: 'idle', video_url: '/uploads/clip.mp4', stream_key: 'key-value', user_id: 'owner' };
+  const result = await enqueueStreamStart(startRequestOptions({ redis, queue, stream }));
+  assert.equal(result.kind, 'started');
+  const job = queue.jobs.get(result.jobId);
+  assert.equal(Number.isFinite(Date.parse(job.data.manualStartRequestedAt)), true);
+  assert.equal(await redis.get('stream:free:manual-stop:fresh-start'), null);
+});
+
+test('a fresh API request refreshes the explicit-start timestamp on an existing waiting job', async () => {
+  const redis = new FakeRedis();
+  const priorTimestamp = new Date(Date.now() - 60_000).toISOString();
+  const job = new FakeJob('stream-start-existing', { streamId: 'existing-start', manualStartRequestedAt: priorTimestamp });
+  const queue = new FakeQueue([job]);
+  const stream = { id: 'existing-start', status: 'idle', video_url: '/uploads/clip.mp4', stream_key: 'key-value', user_id: 'owner' };
+  const result = await enqueueStreamStart(startRequestOptions({ redis, queue, stream }));
+  assert.equal(result.kind, 'already-queued');
+  assert.ok(Date.parse(job.data.manualStartRequestedAt) > Date.parse(priorTimestamp));
 });
 
 test('refuses a Free stream only when the quota authorizer reports exhausted usage', async () => {

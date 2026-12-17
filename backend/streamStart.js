@@ -211,6 +211,11 @@ export async function enqueueStreamStart({
     if (existingJob) {
       const state = await existingJob.getState();
       if (ACTIVE_JOB_STATES.has(state)) {
+        if (['wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized'].includes(state)) {
+          const refreshedData = { ...existingJob.data, manualStartRequestedAt };
+          if (typeof existingJob.updateData === 'function') await existingJob.updateData(refreshedData);
+          else existingJob.data = refreshedData;
+        }
         await markStarting(stream);
         return { kind: 'already-queued', jobId: existingJob.id, state };
       }

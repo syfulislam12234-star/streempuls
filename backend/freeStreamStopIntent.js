@@ -10,7 +10,9 @@ export async function isFreeStreamManuallyStopped(redis, streamId, manualStartRe
   if (manualStartRequestedAt) {
     const stoppedAt = Date.parse(await redis.get(freeStreamManualStopAtKey(streamId)) || '');
     const startedAt = Date.parse(manualStartRequestedAt);
-    if (Number.isFinite(stoppedAt) && Number.isFinite(startedAt) && startedAt > stoppedAt) return false;
+    // A legacy marker may not have a timestamp. It predates this explicit
+    // start request, so it must not override a valid request timestamp.
+    if (Number.isFinite(startedAt) && (!Number.isFinite(stoppedAt) || startedAt > stoppedAt)) return false;
   }
   return true;
 }
@@ -18,8 +20,10 @@ export async function isFreeStreamManuallyStopped(redis, streamId, manualStartRe
 export async function markFreeStreamManuallyStopped(redis, streamId) {
   if (!redis || !streamId) return false;
   const ttlSeconds = 7 * 24 * 60 * 60;
-  await redis.set(freeStreamManualStopKey(streamId), '1', 'EX', ttlSeconds);
+  // Write the timestamp first: readers must never observe a fresh marker paired
+  // with a missing/old timestamp during the two Redis writes.
   await redis.set(freeStreamManualStopAtKey(streamId), new Date().toISOString(), 'EX', ttlSeconds);
+  await redis.set(freeStreamManualStopKey(streamId), '1', 'EX', ttlSeconds);
   return true;
 }
 

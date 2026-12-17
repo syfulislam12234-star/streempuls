@@ -257,6 +257,25 @@ test('a STOP newer than the start request still cancels that start', async () =>
   assert.equal(await isFreeStreamManuallyStopped(redis, 's1', new Date(Date.now() - 60_000).toISOString()), true);
 });
 
+test('a fresh explicit start supersedes a legacy stop marker with no timestamp', async () => {
+  const values = new Map([[freeStreamManualStopKey('s1'), '1']]);
+  const redis = { async get(key) { return values.get(key) ?? null; } };
+  assert.equal(await isFreeStreamManuallyStopped(redis, 's1', new Date().toISOString()), false);
+  assert.equal(await isFreeStreamManuallyStopped(redis, 's1'), true);
+});
+
+test('manual stop writes its timestamp before publishing the durable marker', async () => {
+  const writes = [];
+  const redis = {
+    async set(key, value) { writes.push([key, value]); },
+  };
+  await markFreeStreamManuallyStopped(redis, 's1');
+  assert.equal(writes.length, 2);
+  assert.equal(writes[0][0], `${freeStreamManualStopKey('s1')}:at`);
+  assert.equal(Number.isFinite(Date.parse(writes[0][1])), true);
+  assert.deepEqual(writes[1], [freeStreamManualStopKey('s1'), '1']);
+});
+
 test('recovery checks manual stop intent before cancelling or reconciling queued streams', async () => {
   const { stream, database, queue, job } = setup({ status: 'starting' });
   const values = new Map([[freeStreamManualStopKey('s1'), '1']]);
