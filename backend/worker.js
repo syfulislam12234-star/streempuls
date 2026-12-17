@@ -46,6 +46,7 @@ import { buildStrictLiveVideoEncodingArgs, inspectVideoPlanLimits } from './plan
 import { FREE_QUOTA_EXHAUSTED_MESSAGE, FREE_QUOTA_EXHAUSTED_REASON, createFreeStreamQuota, getEffectiveQuotaTier, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, loadFreeQuotaProfile, loadFreeQuotaUsageEvents, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
 import { discardFreeStreamStartJobs, isFreeTierProfile, reconcileFreeStreamRows, stopFreeStreamRow } from './freeStreamRecovery.js';
 import { clearStreamManualStop, isStreamManuallyStopped, markStreamManuallyStopped } from './freeStreamStopIntent.js';
+import { finalizeFreeQuotaStop } from './freeQuotaStopFinalizer.js';
 
 dotenv.config();
 
@@ -1554,6 +1555,12 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         console.log(`[FFmpeg Close] Stream ${streamId} exited (code=${code ?? 'N/A'}, signal=${signal ?? 'NONE'})`);
 
         if (streamController.isIntentionalStop || isTerminated) {
+          await finalizeFreeQuotaStop({
+            streamId,
+            reason: streamController.stopReason,
+            updateOwnedStream,
+            publishTelemetry,
+          });
           try {
             await updateOwnedStream({
               status: streamController.stopReason === 'Free quota accounting unavailable' ? 'failed' : 'stopped',
