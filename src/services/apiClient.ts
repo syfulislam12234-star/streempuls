@@ -1538,14 +1538,22 @@ export const apiClient = {
     return data.previewUrl;
   },
 
-  // 2. Fetch the authenticated user's authoritative streams from the backend.
+  // 2. Fetch all streams. On transient API failures return an empty result;
+  // never invent stream IDs that could be used for real API actions.
   async getStreams(): Promise<StreamRecord[]> {
-    const res = await fetch('/api/streams', { headers: getAuthHeaders() });
-    if (res.status === 401 || res.status === 403) throw new Error('Authentication required to view streams.');
-    if (!res.ok) throw new Error('Failed to fetch streams');
-    const data = await res.json();
-    if (!Array.isArray(data.streams)) throw new Error('The stream service returned an invalid response.');
-    return data.streams;
+    try {
+      const res = await fetch('/api/streams', { headers: getAuthHeaders() });
+      if (res.status === 401 || res.status === 403) throw new Error('Authentication required to view streams.');
+      if (!res.ok) throw new Error('Failed to fetch streams');
+      const data = await res.json();
+      if (Array.isArray(data.streams)) {
+        return data.streams;
+      }
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith('Authentication required')) throw e;
+      // Authentication failures are surfaced; other failures return no streams.
+    }
+    return [];
   },
 
   // 3. Create a stream record with optional multi-casting destinations, orientation, category, audience, visibility, and schedule
