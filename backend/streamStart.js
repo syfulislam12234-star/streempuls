@@ -4,6 +4,7 @@ import { countActiveStreams } from './streamQuota.js';
 import { DIRECT_STREAM_COPY_PROFILE, UPLOAD_PREPROCESS_PROFILE } from './videoPreprocess.js';
 import { DATA_STORE, getStream, updateStream, streamToRuntimePatch } from './dataStore.js';
 import { clearStreamManualStop } from './freeStreamStopIntent.js';
+import { getStreamLeaseKey } from './streamLeaseRunner.js';
 
 const START_REQUEST_LOCK_TTL_MS = 30_000;
 const STALE_START_TIMEOUT_MS = 30_000 // 30 seconds - same as lock TTL, can be configured separately
@@ -19,6 +20,10 @@ function isActiveHeartbeat(row, now) {
   }
   const heartbeat = typeof row?.last_heartbeat === 'string' ? Date.parse(row.last_heartbeat) : NaN;
   return Number.isFinite(heartbeat) && heartbeat >= now - 30_000;
+}
+
+function filterObserved(query, column, value) {
+  return value == null ? query.is(column, null) : query.eq(column, value);
 }
 
 export function getStreamStartJobId(streamId) {
@@ -105,13 +110,46 @@ export async function enqueueStreamStart({
       return { kind: 'video-not-ready', normalizationStatus: stream.normalization_status || 'required' };
     }
 
-    if (ACTIVE_STREAM_STATUSES.has(String(stream.status).toLowerCase())) {
-      return { kind: 'already-running', status: stream.status };
-    }
-
     const freeQuota = await authorizeFreeQuota(stream);
     const latestTier = await getSubscriptionTier(stream);
     const paidBypass = ['weekly', 'basic', 'pro', 'business'].includes(String(latestTier || '').toLowerCase());
+    if (ACTIVE_STREAM_STATUSES.has(String(stream.status).toLowerCase())) {
+      const status = String(stream.status).toLowerCase();
+      const stalePaidActive = paidBypass && ['active', 'live', 'reconnecting'].includes(status)
+        && !isActiveHeartbeat(stream, Date.now());
+      if (!stalePaidActive) return { kind: 'already-running', status: stream.status };
+      if (!database || !['supabase', 'json'].includes(dataStore)) return { kind: 'already-running', status: stream.status };
+      let leaseOwner;
+      try {
+        leaseOwner = await redis.get(getStreamLeaseKey(streamId));
+      } catch {
+        return { kind: 'already-running', status: stream.status };
+      }
+      if (leaseOwner) return { kind: 'already-running', status: stream.status };
+      const recoveredAt = new Date().toISOString();
+      const recovered = dataStore === 'supabase'
+        ? await (async () => {
+          let update = database.from('streams').update(streamToRuntimePatch({ status: 'idle', ffmpeg_pid: null, worker_node_id: null, last_heartbeat: null, updated_at: recoveredAt }))
+            .eq('id', streamId).eq('user_id', stream.user_id).eq('status', stream.status);
+          for (const column of ['worker_node_id', 'ffmpeg_pid', 'last_heartbeat', 'updated_at']) {
+            update = filterObserved(update, column, stream[column]);
+          }
+          const { data, error } = await update.select('*').maybeSingle();
+            if (error) throw error;
+            return data;
+          })()
+        : await updateStream(database, dataDir, streamsFile, streamId, stream.user_id,
+          { status: 'idle', ffmpeg_pid: null, worker_node_id: null, last_heartbeat: null, updated_at: recoveredAt },
+          { mode: dataStore, expectedStatus: stream.status, expectedUpdatedAt: stream.updated_at });
+      if (!recovered) {
+        const current = await getStream();
+        if (!current || current.status !== 'idle') return { kind: 'already-running', status: current?.status || stream.status };
+        Object.assign(stream, current);
+      } else {
+        Object.assign(stream, recovered);
+      }
+    }
+
     if (freeQuota?.allowed === false && !paidBypass) {
       return { kind: 'free-quota-exhausted', usedSeconds: freeQuota.usedSeconds, maxSeconds: freeQuota.maxSeconds };
     }

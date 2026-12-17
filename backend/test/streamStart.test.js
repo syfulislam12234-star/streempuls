@@ -119,6 +119,7 @@ function startRequestOptions({
   markStarting = async (value) => { value.status = 'starting'; },
   ensureStreamRecord = async () => {},
   authorizeFreeQuota,
+  tier = 'free',
 }) {
   const preparedStream = {
     normalized: true,
@@ -137,7 +138,7 @@ function startRequestOptions({
     maxBitrateKbps,
     streamId: preparedStream.id,
     getStream: async () => preparedStream,
-    getSubscriptionTier: async () => 'free',
+    getSubscriptionTier: async () => tier,
     markStarting,
     authorizeStream: async () => true,
     authorizeFreeQuota,
@@ -452,6 +453,53 @@ test('does not ensure or synchronize a stream after the already-running check', 
   assert.deepEqual(result, { kind: 'already-running', status: 'live' });
   assert.equal(ensureCount, 0);
   assert.equal(queue.addCount, 0);
+});
+
+test('paid start fails closed when it cannot confirm the stale-row compare-and-set', async () => {
+  const now = Date.now();
+  const row = { id: 'paid-stale-start', user_id: 'owner', status: 'live', worker_node_id: 'old-token', ffmpeg_pid: 55,
+    last_heartbeat: new Date(now - 60_000).toISOString(), updated_at: new Date(now - 60_000).toISOString() };
+  const database = new FakeDatabase([row]);
+  const stream = { ...row, video_url: '/uploads/clip.mp4', stream_key: 'key' };
+  const from = database.from.bind(database);
+  database.from = (table) => {
+    const queries = from(table);
+    const update = queries.update;
+    queries.update = (payload) => {
+      const query = update(payload);
+      const maybeSingle = query.maybeSingle.bind(query);
+      query.maybeSingle = async () => {
+        const result = await maybeSingle();
+        return result.data ? { data: { ...stream }, error: null } : result;
+      };
+      return query;
+    };
+    return queries;
+  };
+  const options = startRequestOptions({ redis: new FakeRedis(), queue: new FakeQueue(),
+    stream, database, tier: 'pro' });
+
+  const result = await enqueueStreamStart(options);
+  assert.equal(result.kind, 'already-running');
+  assert.equal(row.status, 'live');
+  assert.equal(row.ffmpeg_pid, 55);
+  assert.equal(row.worker_node_id, 'old-token');
+});
+
+test('paid start preserves a healthy active row and a stale row with a live lease', async () => {
+  for (const { heartbeatAge, lease } of [{ heartbeatAge: 1_000, lease: false }, { heartbeatAge: 60_000, lease: true }]) {
+    const now = Date.now();
+    const row = { id: `paid-protected-${heartbeatAge}-${lease}`, user_id: 'owner', status: 'active', worker_node_id: 'owner-token', ffmpeg_pid: 55,
+      last_heartbeat: new Date(now - heartbeatAge).toISOString(), updated_at: new Date(now - heartbeatAge).toISOString() };
+    const database = new FakeDatabase([row]);
+    const redis = new FakeRedis();
+    if (lease) redis.entries.set(`streempulse:active-stream:${row.id}`, { value: row.worker_node_id, expiresAt: redis.now + 30_000 });
+    const options = startRequestOptions({ redis, queue: new FakeQueue(),
+      stream: { ...row, video_url: '/uploads/clip.mp4', stream_key: 'key' }, database, tier: 'pro' });
+    assert.deepEqual(await enqueueStreamStart(options), { kind: 'already-running', status: 'active' });
+    assert.equal(row.status, 'active');
+    assert.equal(row.worker_node_id, 'owner-token');
+  }
 });
 
 test('still deduplicates concurrent start requests with new options present', async () => {

@@ -168,7 +168,7 @@ export async function reconcileWorkerStartup({
     }
 
     const { data: liveRows, error: liveError } = await database.from('streams')
-      .select('id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
+        .select('id,user_id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
       .in('status', ['live', 'active', 'reconnecting']);
     if (liveError) throw liveError;
 
@@ -176,7 +176,34 @@ export async function reconcileWorkerStartup({
       const heartbeat = Date.parse(row.last_heartbeat || '');
       if (!Number.isFinite(heartbeat) || heartbeat < nowMs - staleAfterMs) {
         if (!activeStreams?.has(row.id)) {
-          logger.warn(`[Worker Boot] No local FFmpeg controller for stale ${row.status} stream ${row.id}; preserving state for verification.`);
+          let leaseOwner;
+          try {
+            leaseOwner = await redis.get(getStreamLeaseKey(row.id));
+          } catch (error) {
+            logger.warn(`[Worker Boot] Could not verify lease for stale stream ${row.id}; preserving its state:`, error?.message || error);
+            continue;
+          }
+          if (leaseOwner) continue;
+          let tier = 'free';
+          try {
+            const profile = await loadProfile?.(row.user_id);
+            tier = String(getEffectiveQuotaTier(profile) || 'free').toLowerCase();
+          } catch (error) {
+            logger.warn(`[Worker Boot] Could not verify plan for stale stream ${row.id}; preserving its state:`, error?.message || error);
+            continue;
+          }
+          if (!['weekly', 'basic', 'pro', 'business'].includes(tier)) continue;
+          let update = database.from('streams').update({
+            status: 'idle', ffmpeg_pid: null, worker_node_id: null,
+            last_heartbeat: null, updated_at: now,
+          }).eq('id', row.id).eq('status', row.status);
+          for (const column of ['worker_node_id', 'ffmpeg_pid', 'last_heartbeat', 'updated_at']) {
+            update = addObservedValueFilter(update, column, row[column]);
+          }
+          const { data: reclaimed, error: reclaimError } = await update.select('id').maybeSingle();
+          if (reclaimError) throw reclaimError;
+          if (!reclaimed) continue;
+          logger.warn(`[Worker Boot] Reclaimed stale paid ${row.status} stream ${row.id}; no local controller or Redis lease exists.`);
           continue;
         }
         await reconcileStaleStartupRow({ database, redis, activeStreams, stopLocalStream, row, staleCutoff, now, redisLookupTimeoutMs, logger });

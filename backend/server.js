@@ -2733,45 +2733,44 @@ app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req,
 
     const now = new Date().toISOString();
     const streamId = req.params.id;
-    try {
-      await markStreamManuallyStopped(redisClient, streamId);
-      await discardFreeStreamStartJobs(streamQueue, streamId);
-    } catch (error) {
-      console.error(`[Manual Stop] Could not persist stop intent for ${streamId}:`, error?.message || error);
+    await markStreamManuallyStopped(redisClient, streamId);
+    try { await discardFreeStreamStartJobs(streamQueue, streamId); } catch (error) {
+      console.error(`[Force Stop] Could not discard queued starts for ${streamId}:`, error?.message || error);
     }
+    let persisted = null;
     if (SUPABASE_ADMIN_CONFIGURED) {
-      const { data: persisted, error: lookupError } = await supabase.from('streams')
-        .select('id,user_id,worker_node_id')
+      const { data, error: lookupError } = await supabase.from('streams')
+        .select('id,user_id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at')
         .eq('id', streamId)
         .eq('user_id', req.streamUser.id)
         .maybeSingle();
       if (lookupError) throw lookupError;
+      persisted = data;
       if (!persisted) return res.status(404).json({ success: false, error: 'Stream not found' });
-      streams[index].worker_node_id = persisted.worker_node_id;
     }
     if (SUPABASE_ADMIN_CONFIGURED) {
       let update = supabase.from('streams').update({
-        status: 'stopped', ffmpeg_pid: null, worker_node_id: null,
-        last_heartbeat: null, updated_at: now, last_stopped_at: now,
+        status: 'stopping', updated_at: now,
       }).eq('id', streamId).eq('user_id', req.streamUser.id);
-      update = streams[index].worker_node_id
-        ? update.eq('worker_node_id', streams[index].worker_node_id)
-        : update.is('worker_node_id', null);
-      update = update.in('status', ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping', 'stopped', 'idle', 'failed', 'ERROR']);
-      const { error } = await update;
+      update = persisted.worker_node_id ? update.eq('worker_node_id', persisted.worker_node_id) : update.is('worker_node_id', null);
+      update = persisted.ffmpeg_pid == null ? update.is('ffmpeg_pid', null) : update.eq('ffmpeg_pid', persisted.ffmpeg_pid);
+      update = update.eq('status', persisted.status);
+      update = persisted.updated_at == null ? update.is('updated_at', null) : update.eq('updated_at', persisted.updated_at);
+      const { data: changed, error } = await update.select('id').maybeSingle();
       if (error) throw error;
+      if (!changed) return res.status(409).json({ success: false, error: 'Stream ownership changed while requesting force stop. Retry the request.' });
     }
     streams[index] = {
-      ...streams[index], status: 'stopped', ffmpeg_pid: null,
-      updated_at: now, last_stopped_at: now,
+      ...streams[index], status: 'stopping', updated_at: now,
     };
     saveStreamsForApi(streams);
     try {
       await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId }));
     } catch (error) {
       console.error(`[Force Stop] Could not signal worker for ${streamId}:`, error?.message || error);
+      return res.status(503).json({ success: false, status: 'stopping', error: 'Stop dispatch could not be confirmed. The stream may still be running.' });
     }
-    return res.status(200).json({ success: true, status: 'stopped' });
+    return res.status(202).json({ success: true, status: 'stopping', message: 'Force stop requested; waiting for worker termination confirmation.' });
   } catch (error) {
     console.error(`[Force Stop] Failed for ${req.params.id}:`, error?.message || error);
     return next(error);

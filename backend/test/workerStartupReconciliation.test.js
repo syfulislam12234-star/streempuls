@@ -112,9 +112,11 @@ function makeRow({
   heartbeatAgeMs = 20_000,
   updatedAgeMs = heartbeatAgeMs,
   nowMs = 100_000,
+  user_id = 'paid-user',
 } = {}) {
   return {
     id,
+    user_id,
     status,
     worker_node_id,
     last_heartbeat: heartbeatAgeMs == null ? null : new Date(nowMs - heartbeatAgeMs).toISOString(),
@@ -130,6 +132,7 @@ async function reconcile(database, redis, nowMs = 100_000) {
     nowMs,
     staleAfterMs: 10_000,
     activeStreams: new Map(),
+    loadProfile: async () => ({ subscription_tier: 'pro' }),
     stopLocalStream: async () => false,
     logger: { warn() {}, error() {} },
   });
@@ -233,10 +236,10 @@ test('heartbeat refresh between selection and update prevents stale reclamation'
 
   assert.equal(row.status, 'live');
   assert.equal(row.worker_node_id, 'worker-vps-a-token');
-  assert.equal(row.last_heartbeat, new Date(80_000).toISOString());
+  assert.equal(row.last_heartbeat, new Date(99_500).toISOString());
 });
 
-test('expired Redis lease without local controller preserves stale database ownership', async () => {
+test('expired Redis lease without local controller reclaims stale paid database ownership', async () => {
   const row = makeRow();
   const database = new FakeDatabase([row]);
   const redis = new FakeRedis();
@@ -244,24 +247,43 @@ test('expired Redis lease without local controller preserves stale database owne
 
   await reconcile(database, redis);
 
-  assert.equal(row.status, 'live');
-  assert.equal(row.worker_node_id, 'worker-vps-a-token');
-  assert.equal(row.last_heartbeat, new Date(80_000).toISOString());
-  assert.equal(row.ffmpeg_pid, 4321);
-  assert.equal(redis.entries.get(getStreamLeaseKey(row.id)).value, 'expired-worker-lease');
+  assert.equal(row.status, 'idle');
+  assert.equal(row.worker_node_id, null);
+  assert.equal(row.last_heartbeat, null);
+  assert.equal(row.ffmpeg_pid, null);
+  assert.equal(redis.entries.has(getStreamLeaseKey(row.id)), false);
 });
 
-test('preserves stale row without local ownership even when no Redis lease exists', async () => {
+test('reclaims stale paid row without local ownership when no Redis lease exists', async () => {
   const row = makeRow({ id: 'legacy-worker-stream', status: 'reconnecting', worker_node_id: null });
   const database = new FakeDatabase([row]);
   const redis = new FakeRedis();
 
   await reconcile(database, redis);
 
-  assert.equal(row.status, 'reconnecting');
+  assert.equal(row.status, 'idle');
   assert.equal(row.worker_node_id, null);
-  assert.equal(row.last_heartbeat, new Date(80_000).toISOString());
-  assert.equal(row.ffmpeg_pid, 4321);
+  assert.equal(row.last_heartbeat, null);
+  assert.equal(row.ffmpeg_pid, null);
+});
+
+test('healthy paid streams, Free stale streams, and Redis lease lookup failures are preserved', async () => {
+  const healthy = makeRow({ heartbeatAgeMs: 1_000 });
+  await reconcile(new FakeDatabase([healthy]), new FakeRedis());
+  assert.equal(healthy.status, 'live');
+
+  const free = makeRow({ id: 'free-stale', user_id: 'free-user' });
+  await reconcileWorkerStartup({ database: new FakeDatabase([free]), redis: new FakeRedis(), nowMs: 100_000,
+    staleAfterMs: 10_000, activeStreams: new Map(), loadProfile: async () => ({ subscription_tier: 'free' }),
+    logger: { warn() {}, error() {} } });
+  assert.equal(free.status, 'live');
+
+  const unknown = makeRow({ id: 'unknown-lease' });
+  const redis = new FakeRedis();
+  redis.failGet = true;
+  await reconcile(new FakeDatabase([unknown]), redis);
+  assert.equal(unknown.status, 'live');
+  assert.equal(unknown.worker_node_id, 'worker-vps-a-token');
 });
 
 test('finalizes a stale stopping row without a controller only when both process owner fields are null', async () => {
@@ -306,9 +328,11 @@ test('Redis lease lookup errors fail closed without changing database state', as
   const before = { ...row };
   const database = new FakeDatabase([row]);
   const redis = new FakeRedis();
-  redis.failSet = true;
+  redis.failGet = true;
+  const profileLookup = async () => ({ subscription_tier: 'free' });
 
-  await reconcile(database, redis);
+  await reconcileWorkerStartup({ database, redis, nowMs: 100_000, staleAfterMs: 10_000, activeStreams: new Map(),
+    loadProfile: profileLookup, logger: { warn() {}, error() {} } });
 
   assert.deepEqual(row, before);
 });
@@ -476,13 +500,14 @@ test('stale row without a local controller preserves existing single-worker stat
   const row = makeRow({ status: 'live' });
   const before = { ...row };
   const database = new FakeDatabase([row]);
-  await reconcile(database, new FakeRedis());
+  await reconcileWorkerStartup({ database, redis: new FakeRedis(), nowMs: 100_000, staleAfterMs: 10_000,
+    activeStreams: new Map(), loadProfile: async () => ({ subscription_tier: 'free' }), logger: { warn() {}, error() {} } });
   assert.deepEqual(row, before);
 });
 
 test('startup reconciliation preserves stream ownership snapshots during recovery', async () => {
   const source = await import('node:fs/promises').then((fs) => fs.readFile(new URL('../workerStartupReconciliation.js', import.meta.url), 'utf8'));
-  assert.match(source, /select\('id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at'\)/);
+  assert.match(source, /select\('id,user_id,status,ffmpeg_pid,worker_node_id,last_heartbeat,updated_at'\)/);
   assert.match(source, /worker_node_id/);
 });
 
