@@ -241,6 +241,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
   const isPollingRef = useRef(false);
+  const refreshQueuedRef = useRef(false);
   const stoppingSinceRef = useRef(new Map<string, number>());
 
   useEffect(() => {
@@ -275,7 +276,10 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   // 1. Fetch Streams from backend
   const loadStreams = async (showLoadingSpinner = false) => {
     if (!currentUser?.id) return;
-    if (isPollingRef.current) return;
+    if (isPollingRef.current) {
+      refreshQueuedRef.current = true;
+      return;
+    }
     isPollingRef.current = true;
     if (showLoadingSpinner) setIsLoading(true);
 
@@ -331,6 +335,10 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
     } finally {
       isPollingRef.current = false;
       if (showLoadingSpinner) setIsLoading(false);
+      if (refreshQueuedRef.current) {
+        refreshQueuedRef.current = false;
+        void loadStreams(false);
+      }
     }
   };
 
@@ -344,7 +352,17 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       }
     }, 2000);
 
-    return () => clearInterval(pollId);
+    const refreshOnForeground = () => {
+      if (document.visibilityState === 'visible') void loadStreams(false);
+    };
+    window.addEventListener('focus', refreshOnForeground);
+    document.addEventListener('visibilitychange', refreshOnForeground);
+
+    return () => {
+      clearInterval(pollId);
+      window.removeEventListener('focus', refreshOnForeground);
+      document.removeEventListener('visibilitychange', refreshOnForeground);
+    };
   }, [currentUser?.id]);
 
   // 2. Start Live Stream action
