@@ -43,7 +43,7 @@ import { retryCachePreparation } from './cacheFallback.js';
 import { downloadVideoToLocalFile, resolveLocalUpload } from './localVideoSource.js';
 import { parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryMb, sampleProcessCpuPercent } from './ffmpegProgress.js';
 import { buildStrictLiveVideoEncodingArgs, inspectVideoPlanLimits } from './planVideoLimits.js';
-import { createFreeStreamQuota, getEffectiveQuotaTier, inspectFreeQuotaAtWorkerEntry, loadFreeQuotaProfile, loadFreeQuotaUsageEvents, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
+import { FREE_QUOTA_EXHAUSTED_MESSAGE, FREE_QUOTA_EXHAUSTED_REASON, createFreeStreamQuota, getEffectiveQuotaTier, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, loadFreeQuotaProfile, loadFreeQuotaUsageEvents, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
 import { discardFreeStreamStartJobs, isFreeTierProfile, reconcileFreeStreamRows, stopFreeStreamRow } from './freeStreamRecovery.js';
 import { clearStreamManualStop, isStreamManuallyStopped, markStreamManuallyStopped } from './freeStreamStopIntent.js';
 
@@ -183,7 +183,7 @@ async function finalizeFreeStreamStopWithoutLocalController(streamId) {
   await discardFreeStreamStartJobs(streamQueue, streamId);
   if (String(row.status).toLowerCase() === 'stopped' && row.ffmpeg_pid == null) return true;
   if (String(row.status).toLowerCase() !== 'stopping') return false;
-  const stopped = await stopFreeStreamRow({ database: supabase, row });
+  const stopped = await stopFreeStreamRow({ database: supabase, row, redis: redisClient });
   if (!stopped) {
     const { data: latest, error: latestError } = await supabase.from('streams')
       .select('status,ffmpeg_pid').eq('id', streamId).maybeSingle();
@@ -365,7 +365,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
   let signedUrlGeneratedAt = null;
   let signedUrlTtlMs = null;
   let refreshSignedInputSource = null;
-  let r2SourceToCache = null;
+  let storageSourceToCache = null;
   let r2CacheAttempted = false;
   let cachedR2SourceLease = null;
   const streamStartController = new AbortController();
@@ -386,7 +386,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       if (r2Provider) {
         logR2ObjectRequest({ operation: 'HeadObject', bucket: r2Provider.bucket, key: cleanPath });
         const metadata = await r2Provider.headObject(cleanPath);
-        r2SourceToCache = {
+        storageSourceToCache = {
           provider: r2Provider,
           objectKey: cleanPath,
           expectedBytes: Number(metadata.ContentLength),
@@ -395,6 +395,22 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         };
         inputSource = '[R2 source will be cached locally]';
       } else {
+        const provider = getStorageProvider(STORAGE_PROVIDER);
+        if (typeof provider.headObject === 'function') {
+          try {
+            const metadata = await provider.headObject(cleanPath);
+            const expectedBytes = Number(metadata?.ContentLength);
+            const etag = metadata?.ETag || null;
+            const lastModified = metadata?.LastModified
+              ? new Date(metadata.LastModified).toISOString()
+              : null;
+            if (Number.isSafeInteger(expectedBytes) && expectedBytes > 0 && (etag || lastModified)) {
+              storageSourceToCache = { provider, objectKey: cleanPath, expectedBytes, etag, lastModified };
+            }
+          } catch {
+            // Metadata is optional; retain the existing signed-URL download path.
+          }
+        }
         let signedUrl = null;
         try {
           signedUrl = await getSignedStorageUrl(cleanPath);
@@ -403,7 +419,6 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         }
         inputSource = signedUrl || getPublicStorageUrl(cleanPath);
         if (signedUrl) {
-          const provider = getStorageProvider(STORAGE_PROVIDER);
           refreshSignedInputSource = () => provider.getSignedUrl(cleanPath, SIGNED_SOURCE_URL_TTL_MS / 1000);
           signedUrlGeneratedAt = Date.now();
           signedUrlTtlMs = SIGNED_SOURCE_URL_TTL_MS;
@@ -431,7 +446,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (isR2Url) {
           logR2ObjectRequest({ operation: 'HeadObject', bucket: r2Object.bucket, key: objectKey });
           const metadata = await provider.headObject(objectKey);
-          r2SourceToCache = {
+          storageSourceToCache = {
             provider,
             objectKey,
             expectedBytes: Number(metadata.ContentLength),
@@ -440,6 +455,19 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           };
           inputSource = '[R2 source will be cached locally]';
         } else {
+          try {
+            const metadata = await provider.headObject(objectKey);
+            const expectedBytes = Number(metadata?.ContentLength);
+            const etag = metadata?.ETag || null;
+            const lastModified = metadata?.LastModified
+              ? new Date(metadata.LastModified).toISOString()
+              : null;
+            if (Number.isSafeInteger(expectedBytes) && expectedBytes > 0 && (etag || lastModified)) {
+              storageSourceToCache = { provider, objectKey, expectedBytes, etag, lastModified };
+            }
+          } catch {
+            // Metadata is optional; retain the existing signed-URL download path.
+          }
           const signedUrl = await provider.getSignedUrl(objectKey, SIGNED_SOURCE_URL_TTL_MS / 1000);
           if (signedUrl && signedUrl !== videoUrl) {
             inputSource = signedUrl;
@@ -555,7 +583,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     throw new UnrecoverableError(message);
   }
   if (entry.exhausted) {
-    const message = 'Your Free lifetime streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.';
+    const message = FREE_QUOTA_EXHAUSTED_MESSAGE;
     const timestamp = new Date().toISOString();
     console.warn(`[Free Quota] ${timestamp} Blocked FFmpeg start for exhausted Free user ${job.data.userId} on stream ${streamId} (${entry.usedSeconds}/${entry.maxSeconds}s lifetime).`);
     await updateStreamWhenOwned(supabase, {
@@ -580,7 +608,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     let leaseLossHandled = false;
     let heartbeatTimer = null;
     let progressWatchdogTimer = null;
-    let cacheTelemetry = { cache_status: r2SourceToCache ? 'pending' : 'local-or-remote' };
+    let cacheTelemetry = { cache_status: storageSourceToCache ? 'pending' : 'local-or-remote' };
     const releaseCachedR2Source = async () => {
       const cacheLease = cachedR2SourceLease;
       cachedR2SourceLease = null;
@@ -631,7 +659,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           const { data: events, error: readError } = await supabase.from('free_stream_usage_events')
             .select('seconds_used, recorded_at').eq('user_id', job.data.userId);
           if (readError) throw readError;
-          const used = (events || []).reduce((total, event) => total + Math.max(0, Math.floor(Number(event.seconds_used) || 0)), 0);
+        const used = getRollingFreeUsageSeconds(events);
           if (used >= 3600) return { tracked: true, used_seconds: used, remaining_seconds: 0, exhausted: true };
           const added = Math.min(Math.max(0, Math.floor(Number(seconds) || 0)), 3600 - used);
           if (added > 0) {
@@ -648,11 +676,11 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (result.paid) return { ...result, paid: true };
         if (result.tracked === false && result.exhausted === true) return { ...result, exhausted: true };
         const usedSeconds = Number(result.used_seconds) || 0;
-        if (usedSeconds >= 3600) streamController.stopReason = 'Free lifetime streaming quota exhausted';
+        if (usedSeconds >= 3600) streamController.stopReason = FREE_QUOTA_EXHAUSTED_REASON;
         return { ...result, used_seconds: usedSeconds, remaining_seconds: Math.max(0, 3600 - usedSeconds), exhausted: result.exhausted === true || usedSeconds >= 3600 };
       },
       stop: async (reason) => {
-        freeQuotaStopRequested = reason === 'Free lifetime streaming quota exhausted';
+        freeQuotaStopRequested = reason === FREE_QUOTA_EXHAUSTED_REASON;
         if (freeQuotaTimer) clearInterval(freeQuotaTimer);
         freeQuotaTimer = null;
         streamController.stopReason = reason;
@@ -718,7 +746,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (freeQuotaTimer) {
           clearInterval(freeQuotaTimer);
           freeQuotaTimer = null;
-          if (!['Free lifetime streaming quota exhausted', 'Free quota accounting unavailable'].includes(reason)) {
+          if (![FREE_QUOTA_EXHAUSTED_REASON, 'Free quota accounting unavailable'].includes(reason)) {
             const elapsed = Math.max(0, Math.floor((Date.now() - freeQuotaLastTickAt) / 1000));
             freeQuotaLastTickAt = null;
             freeQuotaFlushPromise = freeQuotaFlushPromise.then(() => freeQuota?.addSeconds(elapsed)).catch(() => {});
@@ -728,7 +756,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           await freeQuotaFlushPromise;
         } catch (error) {
           console.error('[Free Quota] Final usage write failed:', error?.message || error);
-          if (reason !== 'Free lifetime streaming quota exhausted') {
+          if (reason !== FREE_QUOTA_EXHAUSTED_REASON) {
             streamController.stopReason = 'Free quota accounting unavailable';
             reason = 'Free quota accounting unavailable';
           }
@@ -755,7 +783,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             logFfmpegLifecycle('stop_unconfirmed', { streamId, pid: currentChild.pid ?? null, reason, workerNodeId: WORKER_NODE_ID });
           }
         }
-        if (reason === 'Free lifetime streaming quota exhausted') {
+        if (reason === FREE_QUOTA_EXHAUSTED_REASON) {
           await freeQuotaFlushPromise;
           try { await freeQuota?.drain(); }
           catch (error) {
@@ -763,7 +791,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             streamController.stopReason = 'Free quota accounting unavailable';
           }
         }
-        if (reason !== 'Free lifetime streaming quota exhausted') {
+        if (reason !== FREE_QUOTA_EXHAUSTED_REASON) {
           try { await freeQuotaFlushPromise; }
           catch (error) {
             console.error('[Free Quota] Final usage write failed:', error?.message || error);
@@ -780,8 +808,8 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         const released = startupReconciliation ? true : await updateOwnedStream({
           status: reason === 'Free quota accounting unavailable' ? 'failed' : 'stopped',
           ffmpeg_pid: null,
-          last_error: reason === 'Free lifetime streaming quota exhausted'
-            ? 'Your Free lifetime streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.'
+          last_error: reason === FREE_QUOTA_EXHAUSTED_REASON
+          ? FREE_QUOTA_EXHAUSTED_MESSAGE
             : streamController.stopReason === 'Free quota accounting unavailable' ? 'Free quota accounting unavailable' : null,
           updated_at: new Date().toISOString(),
           last_stopped_at: new Date().toISOString(),
@@ -799,8 +827,8 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             streamId,
             status: reason === 'Free quota accounting unavailable' ? 'failed' : 'stopped',
             health_status: reason === 'Free quota accounting unavailable' ? 'error' : 'warning',
-            last_error: reason === 'Free lifetime streaming quota exhausted'
-              ? 'Your Free lifetime streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.'
+            last_error: reason === FREE_QUOTA_EXHAUSTED_REASON
+              ? FREE_QUOTA_EXHAUSTED_MESSAGE
               : reason === 'Free quota accounting unavailable' ? 'Free quota accounting unavailable' : undefined,
             timestamp: new Date().toISOString(),
           });
@@ -823,6 +851,22 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       streamController.isIntentionalStop = true;
       streamController.cancelRestart?.();
       await streamController.stop('Manual stop');
+    }
+
+    async function stopIfDatabaseRequested() {
+      try {
+        const { data: currentStream, error } = await supabase.from('streams')
+          .select('status').eq('id', streamId).maybeSingle();
+        if (error) return false;
+        if (!['stopping', 'stopped', 'idle', 'failed'].includes(String(currentStream?.status || '').toLowerCase())) {
+          return false;
+        }
+        await finishAsManualStop();
+        return true;
+      } catch {
+        // A transient status lookup failure must not stop a valid stream.
+        return false;
+      }
     }
 
     abortSignal?.addEventListener('abort', handleAbort, { once: true });
@@ -922,6 +966,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         await finishAsManualStop();
         return;
       }
+      if (await stopIfDatabaseRequested()) return;
       if (isTerminated || streamController.isIntentionalStop) {
         abortSignal?.removeEventListener('abort', handleAbort);
         if (leaseLostError) reject(new Error('Distributed stream lock was lost; FFmpeg was stopped.'));
@@ -929,10 +974,10 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         return;
       }
 
-      if (r2SourceToCache && !cachedR2SourceLease && !r2CacheAttempted) {
+      if (storageSourceToCache && !cachedR2SourceLease && !r2CacheAttempted) {
         r2CacheAttempted = true;
         const cacheDir = process.env.VIDEO_CACHE_DIR || path.join(os.tmpdir(), 'streempulse-video-cache');
-        const expectedBytes = r2SourceToCache.expectedBytes;
+        const expectedBytes = storageSourceToCache.expectedBytes;
         const maxFileBytes = Number(process.env.VIDEO_CACHE_MAX_FILE_BYTES) || 5_000_000_000;
         const minFreeBytes = Number(process.env.VIDEO_CACHE_MIN_FREE_BYTES) || 1024 * 1024 * 1024;
         try { await cleanupOrphanedVideoCacheFiles(cacheDir, { redis: redisClient }); } catch {}
@@ -943,8 +988,8 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             attempts: 2,
             shouldAbort: () => streamStartController.signal.aborted || Boolean(lease?.lost),
             prepare: async () => {
-              const signedUrl = await r2SourceToCache.provider.getSignedUrl(
-                r2SourceToCache.objectKey,
+              const signedUrl = await storageSourceToCache.provider.getSignedUrl(
+                storageSourceToCache.objectKey,
                 SIGNED_SOURCE_URL_TTL_MS / 1000,
               );
               if (!signedUrl) throw new Error('Storage URL unavailable.');
@@ -955,11 +1000,11 @@ async function launchFfmpegStream(job, lease, abortSignal) {
                 redis: redisClient,
                 cacheDir,
                 identity: {
-                  provider: 'r2',
-                  bucket: r2SourceToCache.provider.bucket,
-                  objectKey: r2SourceToCache.objectKey,
-                  etag: r2SourceToCache.etag,
-                  lastModified: r2SourceToCache.lastModified,
+                  provider: storageSourceToCache.provider.name,
+                  bucket: storageSourceToCache.provider.bucket,
+                  objectKey: storageSourceToCache.objectKey,
+                  etag: storageSourceToCache.etag,
+                  lastModified: storageSourceToCache.lastModified,
                   expectedBytes,
                 },
                 expectedBytes,
@@ -987,11 +1032,13 @@ async function launchFfmpegStream(job, lease, abortSignal) {
                   void publishTelemetry({ streamId, ...cacheTelemetry, timestamp: new Date().toISOString() });
                 },
                 download: (destinationPath, { signal, onProgress }) => {
-                  logR2ObjectRequest({
-                    operation: 'GetObject',
-                    bucket: r2SourceToCache.provider.bucket,
-                    key: r2SourceToCache.objectKey,
-                  });
+                  if (storageSourceToCache.provider.name === 'r2') {
+                    logR2ObjectRequest({
+                      operation: 'GetObject',
+                      bucket: storageSourceToCache.provider.bucket,
+                      key: storageSourceToCache.objectKey,
+                    });
+                  }
                   return downloadVideoToLocalFile(signedUrl, destinationPath, {
                     expectedBytes, maxBytes: maxFileBytes, signal, onProgress,
                   });
@@ -1000,7 +1047,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             },
           });
         } catch (error) {
-          if (!isR2ObjectNotFound(error)) throw error;
+          if (storageSourceToCache.provider.name !== 'r2' || !isR2ObjectNotFound(error)) throw error;
           const unrecoverable = await classifyR2SourceError(error);
           const missingMessage = r2ObjectMissingMessage();
           const recorded = await updateOwnedStream({
@@ -1052,21 +1099,25 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           console.log('[Video Cache] ' + (cachedVideo.cacheHit ? 'hit' : 'created') + ' for stream ' + streamId);
         } else {
           r2CacheAttempted = false;
-          await handleProcessCrash(new Error('The video could not be prepared in the local cache; refusing to stream directly from R2.'), null, null);
+          await handleProcessCrash(new Error('The video could not be prepared in the local cache; refusing to stream without a verified local source.'), null, null);
           return;
         }
         void publishTelemetry({ streamId, ...cacheTelemetry, timestamp: new Date().toISOString() });
       }
 
-      if (!r2SourceToCache && /^https?:\/\//i.test(inputSource) && !cachedR2SourceLease) {
+      if (!storageSourceToCache && /^https?:\/\//i.test(inputSource) && !cachedR2SourceLease) {
         const cacheDir = process.env.VIDEO_CACHE_DIR || path.join(os.tmpdir(), 'streempuls-video-cache');
         const maxFileBytes = Number(process.env.VIDEO_CACHE_MAX_FILE_BYTES) || 5_000_000_000;
         const localPath = path.join(cacheDir, `${randomUUID()}.media`);
+        let lastProgressAt = 0;
         try {
           await downloadVideoToLocalFile(inputSource, localPath, {
             maxBytes: maxFileBytes,
             signal: streamStartController.signal,
             onProgress: (receivedBytes, totalBytes) => {
+              const now = Date.now();
+              if (now - lastProgressAt < 1000 && !(totalBytes && receivedBytes >= totalBytes)) return;
+              lastProgressAt = now;
               cacheTelemetry = {
                 cache_status: 'downloading',
                 cache_bytes_downloaded: receivedBytes,
@@ -1105,6 +1156,8 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         await releaseCachedR2Source();
         return;
       }
+
+      if (await stopIfDatabaseRequested()) return;
 
       if (refreshSignedInputSource && signedUrlGeneratedAt && signedUrlTtlMs
         && !cachedR2SourceLease
@@ -1431,9 +1484,11 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             .eq('id', streamId)
             .maybeSingle();
           if (statusReadError) throw statusReadError;
-          if (['stopped', 'idle', 'failed'].includes(String(currentStream?.status || '').toLowerCase())) {
+          if (['stopping', 'stopped', 'idle', 'failed'].includes(String(currentStream?.status || '').toLowerCase())) {
             streamController.isIntentionalStop = true;
-            streamController.stopReason = 'Stream marked stopped in database';
+            streamController.stopReason = String(currentStream.status).toLowerCase() === 'stopping'
+              ? 'Stop requested in database'
+              : 'Stream marked stopped in database';
             streamController.cancelRestart?.();
             if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
             await streamController.stop(streamController.stopReason);
@@ -1473,7 +1528,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
         if (progressWatchdogTimer) { clearInterval(progressWatchdogTimer); progressWatchdogTimer = null; }
         if (freeQuota) {
-            if (streamController.stopReason === 'Free lifetime streaming quota exhausted') {
+            if (streamController.stopReason === FREE_QUOTA_EXHAUSTED_REASON) {
             if (freeQuotaTimer) clearInterval(freeQuotaTimer);
             freeQuotaTimer = null;
             freeQuotaLastTickAt = null;
@@ -1497,8 +1552,8 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             await updateOwnedStream({
               status: streamController.stopReason === 'Free quota accounting unavailable' ? 'failed' : 'stopped',
               ffmpeg_pid: null,
-              last_error: streamController.stopReason === 'Free lifetime streaming quota exhausted'
-                ? 'Your Free lifetime streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.'
+              last_error: streamController.stopReason === FREE_QUOTA_EXHAUSTED_REASON
+                ? FREE_QUOTA_EXHAUSTED_MESSAGE
                 : streamController.stopReason === 'Free quota accounting unavailable' ? 'Free quota accounting unavailable' : null,
               updated_at: new Date().toISOString(),
             }, true);
@@ -1579,7 +1634,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           || String(currentRow?.status || '').toLowerCase() === 'stopping';
         if (manualStop) await markStreamManuallyStopped(redisClient, streamId);
         const stopMessage = manualStop ? 'Free stream was manually stopped.' : quotaStop
-          ? 'Your Free lifetime streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.'
+          ? FREE_QUOTA_EXHAUSTED_MESSAGE
           : 'Free stream process exited unexpectedly; attempting quota-checked recovery.';
         const latestQuota = manualStop || quotaStop ? null : await inspectFreeQuotaAtWorkerEntry({
           userId: job.data.userId, loadProfile: (userId) => loadFreeQuotaProfile(supabase, userId), markExhausted: async () => {},
@@ -1845,7 +1900,7 @@ export const streamWorker = new Worker(
           console.log(`[Distributed Stream Lock] Stream ${streamId} is owned by another worker; duplicate job will not spawn FFmpeg.`);
         }
       } catch (error) {
-        const quotaMessage = 'Your Free lifetime streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.';
+        const quotaMessage = FREE_QUOTA_EXHAUSTED_MESSAGE.replace(/^The /, 'Your ');
         const streamController = activeStreams.get(streamId);
         const quotaAccountingFailed = streamController?.stopReason === 'Free quota accounting unavailable';
         if ((error?.name === 'UnrecoverableError' && error.message === quotaMessage) || quotaAccountingFailed) {
@@ -1970,7 +2025,7 @@ streamWorker.on('failed', (job, err) => {
           .eq('id', job.data.streamId).eq('user_id', job.data.userId).maybeSingle();
         if (error) throw error;
         if (row && ['queued', 'starting', 'live', 'active', 'running', 'reconnecting', 'stopping'].includes(String(row.status).toLowerCase())) {
-          await stopFreeStreamRow({ database: supabase, row });
+          await stopFreeStreamRow({ database: supabase, row, redis: redisClient });
         }
       } catch (failureError) {
         console.error(`[Free Stream Recovery] Failed-job cleanup failed for ${job.data.streamId}:`, failureError?.message || failureError);
@@ -1992,7 +2047,7 @@ streamWorker.on('stalled', (jobId) => {
         .eq('id', job.data.streamId).eq('user_id', job.data.userId).maybeSingle();
       if (error) throw error;
       if (row && ['queued', 'starting', 'live', 'active', 'running', 'reconnecting', 'stopping'].includes(String(row.status).toLowerCase())) {
-        await stopFreeStreamRow({ database: supabase, row });
+        await stopFreeStreamRow({ database: supabase, row, redis: redisClient });
       }
     } catch (error) {
       console.error(`[Free Stream Recovery] Stalled-job cleanup failed for ${jobId}:`, error?.message || error);

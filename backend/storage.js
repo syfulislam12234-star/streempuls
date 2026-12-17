@@ -67,6 +67,31 @@ export class SupabaseStorageAdapter {
     }
   }
 
+  async headObject(fileName) {
+    const cleanPath = fileName.replace(/^\/+/, '');
+    const separator = cleanPath.lastIndexOf('/');
+    const directory = separator >= 0 ? cleanPath.slice(0, separator) : '';
+    const objectName = separator >= 0 ? cleanPath.slice(separator + 1) : cleanPath;
+    const { data, error } = await this.client.storage.from(this.bucket).list(directory, {
+      limit: 100,
+      search: objectName,
+    });
+    if (error) throw error;
+    const object = (data || []).find((item) => item.name === objectName);
+    if (!object) {
+      const missing = new Error('Supabase Storage source object was not found.');
+      missing.name = 'NotFound';
+      throw missing;
+    }
+    const metadata = object.metadata || {};
+    const lastModified = object.updated_at || object.created_at || metadata.lastModified || null;
+    return {
+      ContentLength: Number(metadata.size),
+      ETag: metadata.eTag || metadata.etag || null,
+      LastModified: lastModified ? new Date(lastModified) : null,
+    };
+  }
+
   async upload(fileName, buffer, contentType = 'video/mp4') {
     const cleanPath = fileName.replace(/^\/+/, '');
     const { data, error } = await this.client.storage

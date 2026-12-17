@@ -56,7 +56,7 @@ test('starting Free rows with a live start job are not reclaimed during media pr
   const { stream, database, queue, job } = setup({ status: 'starting', heartbeatAgeMs: 60_000 });
   stream.ffmpeg_pid = null;
   stream.worker_node_id = 'startup-token';
-  await reconcileFreeStreamRows({ database, queue, logger: { warn() {} } });
+  await reconcileFreeStreamRows({ database, queue, redis: { async get() { return null; } }, logger: { warn() {} } });
   assert.equal(stream.status, 'starting');
   assert.equal(stream.worker_node_id, 'startup-token');
   assert.equal(job.removed, false);
@@ -72,13 +72,47 @@ test('pending local Free start is protected from stale-heartbeat cleanup during 
   assert.equal(job.removed, true);
 });
 
+test('active Free reconnect backoff is not reclaimed while its worker job is alive', async () => {
+  const { stream, database, queue, job } = setup({ status: 'reconnecting', heartbeatAgeMs: 60_000 });
+  job.state = 'completed';
+  const activeStreams = new Map([['s1', { cancelRestart() {} }]]);
+  await reconcileFreeStreamRows({ database, queue, activeStreams, logger: { warn() {} } });
+  assert.equal(stream.status, 'reconnecting');
+  assert.equal(stream.worker_node_id, 'old');
+  assert.equal(job.removed, false);
+});
+
 test('starting Free rows with old updated_at and missing heartbeat are still reclaimed', async () => {
   const { stream, database, queue, job } = setup({ status: 'starting', heartbeatAgeMs: 60_000 });
   stream.last_heartbeat = null;
   stream.ffmpeg_pid = null;
   job.removed = true;
-  await reconcileFreeStreamRows({ database, queue, logger: { warn() {} } });
+  await reconcileFreeStreamRows({ database, queue, redis: { async get() { return null; } }, logger: { warn() {} } });
   assert.equal(stream.status, 'stopped');
+});
+
+test('stale orphaned starting rows without a job or pending start are reclaimed when no Redis lease exists', async () => {
+  const { stream, database, queue, job } = setup({ status: 'starting', heartbeatAgeMs: 60_000 });
+  stream.ffmpeg_pid = null;
+  job.removed = true;
+  const redis = { async get() { return null; } };
+  await reconcileFreeStreamRows({ database, queue, redis, logger: { warn() {} } });
+  assert.equal(stream.status, 'stopped');
+  assert.equal(stream.worker_node_id, null);
+});
+
+test('stale starting rows are preserved while a Redis lease is held or lease lookup fails', async () => {
+  for (const redis of [
+    { async get() { return 'current-owner-token'; } },
+    { async get() { throw new Error('Redis unavailable'); } },
+  ]) {
+    const { stream, database, queue, job } = setup({ status: 'starting', heartbeatAgeMs: 60_000 });
+    stream.ffmpeg_pid = null;
+    job.removed = true;
+    const before = { ...stream };
+    await reconcileFreeStreamRows({ database, queue, redis, logger: { warn() {} } });
+    assert.deepEqual(stream, before);
+  }
 });
 
 test('idle Free row without a process, pending start or quota breach stays idle', async () => {
@@ -106,6 +140,20 @@ test('STOP row finalization refuses idle Free rows but accepts stopping rows', a
   assert.equal(await stopFreeStreamRow({ database, row: stream }), true);
   assert.equal(stream.status, 'stopped');
   assert.equal(stream.ffmpeg_pid, null);
+});
+
+test('confirmed Free stop finalization publishes status to both Redis telemetry channels', async () => {
+  const { stream, database } = setup({ status: 'stopping' });
+  const published = [];
+  const redis = { async publish(channel, message) { published.push([channel, JSON.parse(message)]); } };
+  const now = new Date().toISOString();
+  assert.equal(await stopFreeStreamRow({ database, row: stream, redis, now }), true);
+  assert.deepEqual(published.map(([channel]) => channel).sort(), [
+    'stream-telemetry-events',
+    'stream:telemetry:s1',
+  ]);
+  assert.ok(published.every(([, event]) => event.streamId === 's1'
+    && event.status === 'stopped' && event.timestamp === now));
 });
 
 test('active Free start jobs are marked unrecoverable, not removed while active', async () => {
@@ -203,6 +251,16 @@ test('early start cancellation awaits persisted intent before stopping its contr
   assert.ok(handler.indexOf('await markStreamManuallyStopped') < handler.indexOf("streamController.stop('Start cancelled before broadcast')"));
   const retry = source.slice(source.indexOf('async function handleProcessCrash'));
   assert.match(retry, /isStreamManuallyStopped\(redisClient, streamId\)/);
+});
+
+test('worker honors persisted stopping state during startup, reconnect, and heartbeat', async () => {
+  const fs = await import('node:fs/promises');
+  const source = await fs.readFile(new URL('../worker.js', import.meta.url), 'utf8');
+  const startupStart = source.indexOf('async function startFfmpegProcess()');
+  const startup = source.slice(startupStart, source.indexOf('Autonomous Auto-Recovery', startupStart));
+  assert.ok((startup.match(/stopIfDatabaseRequested\(\)/g) || []).length >= 2);
+  assert.match(source, /async function stopIfDatabaseRequested\(\)[\s\S]*?\['stopping', 'stopped', 'idle', 'failed'\]/);
+  assert.match(source, /\['stopping', 'stopped', 'idle', 'failed'\]\.includes\(String\(currentStream\?\.status/);
 });
 
 test('Free crash recovery checks manual stop intent and quota before retry', async () => {

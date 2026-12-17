@@ -1,5 +1,6 @@
 import { getEffectiveQuotaTier } from './freeStreamQuota.js';
 import { isStreamManuallyStopped, markStreamManuallyStopped } from './freeStreamStopIntent.js';
+import { getStreamLeaseKey } from './streamLeaseRunner.js';
 
 export function isFreeTierProfile(profile) {
   return profile?.role !== 'admin' && profile?.role !== 'super_admin'
@@ -28,7 +29,7 @@ export async function discardFreeStreamStartJobs(queue, streamId, logger = conso
   return discarded;
 }
 
-export async function stopFreeStreamRow({ database, row, now = new Date().toISOString() }) {
+export async function stopFreeStreamRow({ database, row, redis, now = new Date().toISOString() }) {
   const status = String(row?.status || '').toLowerCase();
   if (!['queued', 'starting', 'live', 'active', 'running', 'reconnecting', 'stopping', 'stopped', 'failed'].includes(status)) return false;
   let query = database.from('streams').update({
@@ -44,7 +45,20 @@ export async function stopFreeStreamRow({ database, row, now = new Date().toISOS
   }
   const { data, error } = await query.select('id').maybeSingle();
   if (error) throw error;
-  return Boolean(data);
+  if (!data) return false;
+  if (typeof redis?.publish === 'function') {
+    const payload = JSON.stringify({
+      streamId: row.id,
+      status: 'stopped',
+      health_status: 'warning',
+      timestamp: now,
+    });
+    await Promise.all([
+      redis.publish(`stream:telemetry:${row.id}`, payload).catch(() => {}),
+      redis.publish('stream-telemetry-events', payload).catch(() => {}),
+    ]);
+  }
+  return true;
 }
 
 export async function reconcileFreeStreamRows({ database, queue, redis, activeStreams = new Map(), pendingStreamStarts = new Map(), stopLocalStream, workerBootedAtMs = Date.now(), now = new Date().toISOString(), logger = console }) {
@@ -106,9 +120,13 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
     const hasPendingStartJob = queuedJobs.some((job) => job.name === 'start-stream'
       && job.data?.streamId === row.id
       && ['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized'].includes(job.state));
+    const hasValidOwnerHeartbeat = Boolean(row.worker_node_id)
+      && Number.isFinite(heartbeat) && heartbeat >= cutoff;
     const startupInProgress = rowStatus === 'starting'
-      && (pendingStreamStarts.has(row.id) || hasPendingStartJob);
-    const stale = !startupInProgress && !freshStartup
+      && (pendingStreamStarts.has(row.id) || hasPendingStartJob || hasValidOwnerHeartbeat);
+    const reconnectInProgress = rowStatus === 'reconnecting'
+      && (pendingStreamStarts.has(row.id) || activeStreams.has(row.id) || hasPendingStartJob || hasValidOwnerHeartbeat);
+    const stale = !startupInProgress && !reconnectInProgress && !freshStartup
       && (!Number.isFinite(heartbeat) || heartbeat < cutoff);
     if (rowStatus === 'idle') continue;
     const isStopped = rowStatus === 'stopped';
@@ -121,6 +139,35 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
       && !activeStreams.has(row.id)
       && !pendingStreamStarts.has(row.id)
       && !queuedJobs.some((job) => job.name === 'start-stream' && job.data?.streamId === row.id && ['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized'].includes(job.state));
+    if (rowStatus === 'starting' && stale && hasNoProcessOrJob && !redis) {
+      logger.warn(`[Free Stream Recovery] Cannot verify Redis lease for stale starting row ${row.id}; preserving it.`);
+      continue;
+    }
+    if (rowStatus === 'starting' && stale && hasNoProcessOrJob && redis) {
+      try {
+        const leaseOwner = await redis.get(getStreamLeaseKey(row.id));
+        if (leaseOwner) {
+          logger.warn(`[Free Stream Recovery] Preserving stale starting row ${row.id}; Redis lease is still held.`);
+          continue;
+        }
+        if (row.worker_node_id) {
+          const { data: currentOwner, error: ownerError } = await database.from('streams')
+            .select('worker_node_id,last_heartbeat,updated_at,status')
+            .eq('id', row.id).maybeSingle();
+          if (ownerError) throw ownerError;
+          if (!currentOwner || currentOwner.status !== 'starting'
+            || currentOwner.worker_node_id !== row.worker_node_id
+            || currentOwner.last_heartbeat !== row.last_heartbeat
+            || currentOwner.updated_at !== row.updated_at) {
+            logger.warn(`[Free Stream Recovery] Ownership snapshot changed for stale starting row ${row.id}; preserving it.`);
+            continue;
+          }
+        }
+      } catch (leaseError) {
+        logger.warn(`[Free Stream Recovery] Could not verify Redis lease for stale starting row ${row.id}; preserving it:`, leaseError?.message || leaseError);
+        continue;
+      }
+    }
     if (!stale && !isStopped && !isFailed && !isStopping) continue;
     if (freshExplicitStart && !explicitlyTerminal) continue;
     let profile;
@@ -170,7 +217,7 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
         continue;
       }
     }
-    const stopped = await stopFreeStreamRow({ database, row, now });
+    const stopped = await stopFreeStreamRow({ database, row, redis, now });
     if (stopped || isStopped) await discardFreeStreamStartJobs(queue, row.id, logger);
   }
 }
