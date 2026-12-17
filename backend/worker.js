@@ -39,6 +39,7 @@ import { claimStreamOwnership, updateStreamWhenOwned } from './streamOwnership.j
 import { cleanupOrphanedVideoCacheFiles, acquireVideoCache, getVideoCacheStats } from './videoCache.js';
 import { stopStreamsThenClose } from './workerShutdown.js';
 import { terminateChildAndWait, terminateChildAndReleaseCache, scheduleRestartAfterExit } from './ffmpegLifecycle.js';
+import { formatActiveProcessCount, removeTrackedStream, stopControllerOnce } from './streamProcessTracker.js';
 import { retryCachePreparation } from './cacheFallback.js';
 import { downloadVideoToLocalFile, resolveLocalUpload } from './localVideoSource.js';
 import { parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryMb, sampleProcessCpuPercent } from './ffmpegProgress.js';
@@ -142,7 +143,10 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
       if (settled) return;
       settled = true;
       clearTimeout(forceKillTimer);
-      if (stopped) activeStreams.delete(streamId);
+      if (stopped) {
+        removeTrackedStream(activeStreams, streamId, streamInstance);
+        console.log('[Process Tracker] Stream ' + streamId + ' stopped. Remaining active: ' + formatActiveProcessCount(activeStreams, MAX_CONCURRENT_STREAMS));
+      }
       logFfmpegLifecycle('stop_wait_finished', { streamId, pid: pid ?? null, reason, exitConfirmed: stopped, exitCode: child?.exitCode ?? null, signalCode: child?.signalCode ?? null });
       resolve(stopped);
     };
@@ -160,7 +164,6 @@ export async function stopStreamProcess(streamId, reason = 'User requested stop'
 
     child?.once('exit', (code, signal) => {
       logFfmpegLifecycle('child_exit', { streamId, pid: pid ?? null, reason, code: code ?? null, signal: signal ?? null });
-      console.log('[Process Tracker] Stream ' + streamId + ' stopped. Remaining active: ' + activeStreams.size + '/' + MAX_CONCURRENT_STREAMS);
       finish(true);
     });
 
@@ -573,6 +576,9 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       } catch {}
     };
     const handleAbort = () => {
+      if (streamController.isIntentionalStop) return;
+      // Cancel any source preparation/probing in flight as well as the
+      // controller, so an aborted start cannot reach FFmpeg spawn later.
       streamStartController.abort();
       void streamController.stop('Start cancelled before broadcast');
     };
@@ -690,10 +696,12 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       get reconnectAttempts() { return reconnectAttempts; },
       isIntentionalStop: false,
       get isFreeQuotaStop() { return freeQuotaStopRequested; },
-      stop: async (reason = 'User requested stop', { startupReconciliation = false } = {}) => {
+      stop: (reason = 'User requested stop', options = {}) => stopControllerOnce(streamController, async () => {
+        const { startupReconciliation = false } = options;
         isTerminated = true;
         streamController.stopReason = reason;
         streamController.isIntentionalStop = true;
+        abortSignal?.removeEventListener('abort', handleAbort);
         streamStartController.abort();
         if (freeQuotaTimer) {
           clearInterval(freeQuotaTimer);
@@ -757,7 +765,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           || (currentChild && currentChild.exitCode == null && currentChild.signalCode == null))) return false;
         if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
         if (progressWatchdogTimer) { clearInterval(progressWatchdogTimer); progressWatchdogTimer = null; }
-        if (activeStreams.get(streamId) === streamController) activeStreams.delete(streamId);
+        removeTrackedStream(activeStreams, streamId, streamController);
 
         const released = startupReconciliation ? true : await updateOwnedStream({
           status: reason === 'Free quota accounting unavailable' ? 'failed' : 'stopped',
@@ -770,7 +778,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         }, true).catch(() => false);
         if (!released && !leaseLostError && !startupReconciliation) {
           console.warn('[Process Tracker] Ownership changed while stopping stream ' + streamId + '; not overwriting the current owner.');
-          if (childStopped) return false;
+          return false;
         }
 
         // The API marks a requested stop as `stopping` until a worker confirms
@@ -788,10 +796,10 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           });
         }
 
-        console.log("[Process Tracker] Stream " + streamId + " cleanly stopped ( " + reason + " ). Active: " + activeStreams.size + " / " + MAX_CONCURRENT_STREAMS);
+        console.log("[Process Tracker] Stream " + streamId + " cleanly stopped ( " + reason + " ). Active: " + formatActiveProcessCount(activeStreams, MAX_CONCURRENT_STREAMS));
         if (leaseLostError) reject(new Error('Distributed stream lock was lost; FFmpeg was stopped.'));
         else resolve(true);
-      },
+      }),
       cancelRestart: () => {
         if (reconnectTimeout) {
           clearTimeout(reconnectTimeout);
@@ -846,7 +854,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
               console.error('[Free Quota] Usage flush after lease-loss child exit failed:', quotaError?.message || quotaError);
             }
           }
-          activeStreams.delete(streamId);
+          removeTrackedStream(activeStreams, streamId, streamController);
           abortSignal?.removeEventListener('abort', handleAbort);
           try {
             await updateOwnedStream({
@@ -866,7 +874,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         return;
       }
       if (progressWatchdogTimer) { clearInterval(progressWatchdogTimer); progressWatchdogTimer = null; }
-      activeStreams.delete(streamId);
+      removeTrackedStream(activeStreams, streamId, streamController);
       const safeError = 'Distributed stream lock was lost; FFmpeg was stopped to avoid split ownership.';
       try {
         await updateOwnedStream({
@@ -903,7 +911,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         await streamController.stop(reason);
         return;
       }
-      activeStreams.delete(streamId);
+      removeTrackedStream(activeStreams, streamId, streamController);
       abortSignal?.removeEventListener('abort', handleAbort);
       await releaseCachedR2Source();
       const timestamp = new Date().toISOString();
@@ -1153,7 +1161,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       if (!planCheck.allowed) {
         isTerminated = true;
         streamController.isIntentionalStop = true;
-        activeStreams.delete(streamId);
+        removeTrackedStream(activeStreams, streamId, streamController);
         abortSignal?.removeEventListener('abort', handleAbort);
         try {
           const recorded = await updateOwnedStream({
@@ -1531,7 +1539,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
       if (progressWatchdogTimer) { clearInterval(progressWatchdogTimer); progressWatchdogTimer = null; }
       if (isTerminated || streamController.isIntentionalStop) {
-        activeStreams.delete(streamId);
+        removeTrackedStream(activeStreams, streamId, streamController);
         abortSignal?.removeEventListener('abort', handleAbort);
         await releaseCachedR2Source();
         resolve();
@@ -1545,7 +1553,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
 
       if (error?.name === 'UnrecoverableError' || isR2ObjectNotFound(error)) {
         isTerminated = true;
-        activeStreams.delete(streamId);
+        removeTrackedStream(activeStreams, streamId, streamController);
         abortSignal?.removeEventListener('abort', handleAbort);
         const message = error?.name === 'UnrecoverableError'
           ? error.message
@@ -1578,7 +1586,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         if (manualStop) await markFreeStreamManuallyStopped(redisClient, streamId);
         if (manualStop || quotaStop) {
           isTerminated = true;
-          activeStreams.delete(streamId);
+          removeTrackedStream(activeStreams, streamId, streamController);
           abortSignal?.removeEventListener('abort', handleAbort);
           await releaseCachedR2Source();
           await updateOwnedStream({
@@ -1599,7 +1607,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
         });
         if (!latestQuota.free || latestQuota.exhausted) {
           isTerminated = true;
-          activeStreams.delete(streamId);
+          removeTrackedStream(activeStreams, streamId, streamController);
           abortSignal?.removeEventListener('abort', handleAbort);
           await releaseCachedR2Source();
           await updateOwnedStream({
@@ -1647,7 +1655,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           return;
         }
         isTerminated = true;
-        activeStreams.delete(streamId);
+        removeTrackedStream(activeStreams, streamId, streamController);
         abortSignal?.removeEventListener('abort', handleAbort);
         await releaseCachedR2Source();
         await updateOwnedStream({ status: 'failed', ffmpeg_pid: null, last_error: stopMessage, updated_at: timestamp }, true).catch(() => false);
@@ -1719,7 +1727,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
       } else {
         // Permanent failure: All 5 restart retries exhausted
         isTerminated = true;
-        activeStreams.delete(streamId);
+        removeTrackedStream(activeStreams, streamId, streamController);
         abortSignal?.removeEventListener('abort', handleAbort);
 
         // Cleanly terminate any orphaned child process to free all system resources
