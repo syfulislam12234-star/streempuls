@@ -15,9 +15,10 @@ export async function discardFreeStreamStartJobs(queue, streamId, logger = conso
   let discarded = 0;
   for (const job of matching) {
     try {
-      if (await job.getState() === 'active') {
-        await job.discard();
-        logger.warn(`[Free Stream Recovery] Active start job ${job.id} for ${streamId} marked unrecoverable.`);
+      const state = typeof job.getState === 'function' ? await job.getState() : job.state;
+      if (state === 'active') {
+        // An active job is owned by a Worker and may already have spawned FFmpeg.
+        // Discarding it from reconciliation corrupts normal BullMQ startup/recovery.
         continue;
       }
       await job.remove();
@@ -64,7 +65,19 @@ export async function stopFreeStreamRow({ database, row, redis, now = new Date()
 export async function reconcileFreeStreamRows({ database, queue, redis, activeStreams = new Map(), pendingStreamStarts = new Map(), stopLocalStream, workerBootedAtMs = Date.now(), now = new Date().toISOString(), logger = console }) {
   const queuedJobs = queue ? await queue.getJobs(['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized', 'failed'], 0, -1) : [];
   for (const job of queuedJobs) {
+    if (typeof job.getState === 'function') {
+      try {
+        job.state = await job.getState();
+      } catch {
+        // Keep an unknown/transitional state out of stale-start cleanup.
+        job.state = 'unknown';
+      }
+    }
+  }
+  for (const job of queuedJobs) {
     if (job.name !== 'start-stream' || !job.data?.streamId || !job.data?.userId) continue;
+    const state = job.state || 'unknown';
+    if (state === 'active') continue;
     if (redis) {
       try {
         if (await isStreamManuallyStopped(redis, job.data.streamId)) {
@@ -122,11 +135,13 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
       && ['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized'].includes(job.state));
     const hasValidOwnerHeartbeat = Boolean(row.worker_node_id)
       && Number.isFinite(heartbeat) && heartbeat >= cutoff;
+    const locallyOwnedProcess = row.ffmpeg_pid != null && activeStreams.has(row.id);
     const startupInProgress = rowStatus === 'starting'
-      && (pendingStreamStarts.has(row.id) || hasPendingStartJob || hasValidOwnerHeartbeat);
+      && (pendingStreamStarts.has(row.id) || locallyOwnedProcess || hasPendingStartJob || hasValidOwnerHeartbeat);
     const reconnectInProgress = rowStatus === 'reconnecting'
       && (pendingStreamStarts.has(row.id) || activeStreams.has(row.id) || hasPendingStartJob || hasValidOwnerHeartbeat);
-    const stale = !startupInProgress && !reconnectInProgress && !freshStartup
+    const liveProcessInProgress = ['live', 'active', 'running'].includes(rowStatus) && locallyOwnedProcess;
+    const stale = !startupInProgress && !reconnectInProgress && !freshStartup && !liveProcessInProgress
       && (!Number.isFinite(heartbeat) || heartbeat < cutoff);
     if (rowStatus === 'idle') continue;
     const isStopped = rowStatus === 'stopped';
@@ -169,7 +184,7 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
       }
     }
     if (!stale && !isStopped && !isFailed && !isStopping) continue;
-    if (freshExplicitStart && !explicitlyTerminal) continue;
+    if (freshExplicitStart && !explicitlyTerminal && !isStopping) continue;
     let profile;
     try {
       const { data, error: profileError } = await database.from('profiles')

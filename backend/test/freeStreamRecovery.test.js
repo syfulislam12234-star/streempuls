@@ -27,7 +27,7 @@ function setup({ status = 'live', tier = 'free', heartbeatAgeMs = 60_000 } = {})
     streams: [stream], profiles: [profile],
     from(table) { return { select: () => new Query(this, table, 'select'), update: (patch) => new Query(this, table, 'update', patch) }; },
   };
-  const job = { id: 'stream-start-s1', name: 'start-stream', data: { streamId: 's1' }, state: 'waiting', removed: false, async getState() { return this.state; }, async remove() { this.removed = true; }, async discard() { this.discarded = true; } };
+  const job = { id: 'stream-start-s1', name: 'start-stream', data: { streamId: 's1', userId: 'u1', manualStartRequestedAt: new Date().toISOString() }, state: 'waiting', removed: false, async getState() { return this.state; }, async remove() { this.removed = true; }, async discard() { this.discarded = true; } };
   const queue = { jobs: [job], async getJobs(states) { return this.jobs.filter((item) => states.includes(item.state) && !item.removed); } };
   return { stream, database, queue, job };
 }
@@ -156,12 +156,36 @@ test('confirmed Free stop finalization publishes status to both Redis telemetry 
     && event.status === 'stopped' && event.timestamp === now));
 });
 
-test('active Free start jobs are marked unrecoverable, not removed while active', async () => {
+test('active Free start jobs remain owned and are never marked unrecoverable', async () => {
   const { queue, job } = setup();
   job.state = 'active';
-  await discardFreeStreamStartJobs(queue, 's1', { warn() {} });
-  assert.equal(job.discarded, true);
+  const warnings = [];
+  await discardFreeStreamStartJobs(queue, 's1', { warn(...args) { warnings.push(args); } });
+  assert.equal(job.discarded, undefined);
   assert.equal(job.removed, false);
+  assert.equal(warnings.length, 0);
+});
+
+test('active spawned Free start is preserved while status is starting and FFmpeg PID is present', async () => {
+  const { stream, database, queue, job } = setup({ status: 'starting', heartbeatAgeMs: 60_000 });
+  stream.ffmpeg_pid = 4321;
+  stream.updated_at = new Date(Date.now() - 60_000).toISOString();
+  job.state = 'active';
+  const activeStreams = new Map([['s1', { pid: 4321, cancelRestart() {} }]]);
+  const warnings = [];
+  await reconcileFreeStreamRows({
+    database,
+    queue,
+    activeStreams,
+    pendingStreamStarts: new Map([['s1', { abortController: { abort() {} } }]]),
+    redis: { async get() { return null; } },
+    logger: { warn(...args) { warnings.push(args); } },
+  });
+  assert.equal(stream.status, 'starting');
+  assert.equal(stream.ffmpeg_pid, 4321);
+  assert.equal(job.discarded, undefined);
+  assert.equal(job.removed, false);
+  assert.equal(warnings.some((args) => String(args[0]).includes('marked unrecoverable')), false);
 });
 
 test('STOP reconciliation stops Free rows even when the local worker has no controller', async () => {
@@ -271,4 +295,21 @@ test('Free crash recovery checks manual stop intent and quota before retry', asy
   assert.match(crash, /inspectFreeQuotaAtWorkerEntry/);
   assert.match(crash, /restart: async \(\) =>/);
   assert.match(crash, /if \(!retryQuota\.free \|\| retryQuota\.exhausted\)/);
+});
+
+test('live Free row with active local FFmpeg controller is not reclaimed by stale heartbeat', async () => {
+  const { stream, database, queue, job } = setup({ status: 'live', heartbeatAgeMs: 60_000 });
+  job.state = 'active';
+  const activeStreams = new Map([['s1', { pid: 123, cancelRestart() {} }]]);
+  await reconcileFreeStreamRows({
+    database,
+    queue,
+    activeStreams,
+    redis: { async get() { return null; } },
+    logger: { warn() {} },
+  });
+  assert.equal(stream.status, 'live');
+  assert.equal(stream.ffmpeg_pid, 123);
+  assert.equal(job.removed, false);
+  assert.equal(job.discarded, undefined);
 });
