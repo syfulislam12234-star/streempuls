@@ -98,8 +98,18 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
     }
     const heartbeat = Date.parse(row.last_heartbeat || '');
     const updatedAt = Date.parse(row.updated_at || '');
-    const stale = !Number.isFinite(heartbeat) || heartbeat < cutoff
-      || (row.status === 'starting' && !Number.isFinite(heartbeat) && updatedAt < cutoff);
+    // During startup, the worker claims the row before it downloads/probes media;
+    // its periodic heartbeat is not installed until FFmpeg spawns. Treat a
+    // recent updated_at as the startup heartbeat during that window so a slow
+    // cache download is not stopped by the 5-second Free-row reconciler.
+    const freshStartup = rowStatus === 'starting' && Number.isFinite(updatedAt) && updatedAt >= cutoff;
+    const hasPendingStartJob = queuedJobs.some((job) => job.name === 'start-stream'
+      && job.data?.streamId === row.id
+      && ['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized'].includes(job.state));
+    const startupInProgress = rowStatus === 'starting'
+      && (pendingStreamStarts.has(row.id) || hasPendingStartJob);
+    const stale = !startupInProgress && !freshStartup
+      && (!Number.isFinite(heartbeat) || heartbeat < cutoff);
     if (rowStatus === 'idle') continue;
     const isStopped = rowStatus === 'stopped';
     const isFailed = rowStatus === 'failed';

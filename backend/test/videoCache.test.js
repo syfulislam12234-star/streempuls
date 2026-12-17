@@ -112,6 +112,42 @@ test('cache is reused for a source/version and verified before reuse', async (t)
   await updatedVersion.release();
 });
 
+test('unchanged verified cache hits do not reread the full media file for SHA-256', async (t) => {
+  const cacheDir = await temporaryCache(t, 'video-cache-hit-hash');
+  const redis = new FakeRedis();
+  const body = Buffer.alloc(identity.expectedBytes, 6);
+  const first = await acquireVideoCache({
+    redis, cacheDir, identity, expectedBytes: body.length, minFreeBytes: 0,
+    download: downloader(body),
+  });
+  await first.release();
+
+  const originalCreateReadStream = fs.createReadStream;
+  let mediaReads = 0;
+  fs.createReadStream = function (filePath, ...args) {
+    if (String(filePath).endsWith('.media')) mediaReads++;
+    return originalCreateReadStream.call(this, filePath, ...args);
+  };
+  t.after(() => { fs.createReadStream = originalCreateReadStream; });
+
+  const second = await acquireVideoCache({
+    redis, cacheDir, identity, expectedBytes: body.length, minFreeBytes: 0,
+    download: downloader(body),
+  });
+  assert.equal(second.cacheHit, true);
+  assert.equal(mediaReads, 0);
+  await second.release();
+
+  await fs.writeFile(first.path, Buffer.alloc(body.length, 8));
+  const repaired = await acquireVideoCache({
+    redis, cacheDir, identity, expectedBytes: body.length, minFreeBytes: 0,
+    download: downloader(body),
+  });
+  assert.equal(repaired.cacheHit, false);
+  assert.deepEqual(await fs.readFile(repaired.path), body);
+  await repaired.release();
+});
+
 test('concurrent requests for the same video perform one download and share one cache file', async (t) => {
   const cacheDir = await temporaryCache(t, 'video-cache-race');
   const redis = new FakeRedis();

@@ -52,6 +52,35 @@ test('paid and fresh rows are not modified or have jobs discarded', async () => 
   }
 });
 
+test('starting Free rows with a live start job are not reclaimed during media preparation', async () => {
+  const { stream, database, queue, job } = setup({ status: 'starting', heartbeatAgeMs: 60_000 });
+  stream.ffmpeg_pid = null;
+  stream.worker_node_id = 'startup-token';
+  await reconcileFreeStreamRows({ database, queue, logger: { warn() {} } });
+  assert.equal(stream.status, 'starting');
+  assert.equal(stream.worker_node_id, 'startup-token');
+  assert.equal(job.removed, false);
+});
+
+test('pending local Free start is protected from stale-heartbeat cleanup during long R2 preparation', async () => {
+  const { stream, database, queue, job } = setup({ status: 'starting', heartbeatAgeMs: 60_000 });
+  stream.ffmpeg_pid = null;
+  queue.jobs[0].removed = true;
+  const pendingStreamStarts = new Map([['s1', { abortController: { abort() {} } }]]);
+  await reconcileFreeStreamRows({ database, queue, pendingStreamStarts, logger: { warn() {} } });
+  assert.equal(stream.status, 'starting');
+  assert.equal(job.removed, true);
+});
+
+test('starting Free rows with old updated_at and missing heartbeat are still reclaimed', async () => {
+  const { stream, database, queue, job } = setup({ status: 'starting', heartbeatAgeMs: 60_000 });
+  stream.last_heartbeat = null;
+  stream.ffmpeg_pid = null;
+  job.removed = true;
+  await reconcileFreeStreamRows({ database, queue, logger: { warn() {} } });
+  assert.equal(stream.status, 'stopped');
+});
+
 test('idle Free row without a process, pending start or quota breach stays idle', async () => {
   const { stream, database, queue } = setup({ status: 'idle', heartbeatAgeMs: 60_000 });
   stream.ffmpeg_pid = null;

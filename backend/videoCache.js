@@ -149,7 +149,14 @@ async function readVerifiedCache(filePath, manifestPath, cacheId, expectedBytes,
       || typeof manifest.sha256 !== 'string') {
       return null;
     }
-    if (await hashFile(filePath) !== manifest.sha256) return null;
+    // The manifest records the file identity immediately after publishing the
+    // verified download. Avoid rereading multi-GB media on every cache hit;
+    // rehash if the filesystem reports any change to that cached file.
+    if (manifest.verifiedFileSize !== stat.size
+      || manifest.verifiedFileMtimeMs !== stat.mtimeMs
+      || manifest.verifiedFileIno !== stat.ino) {
+      if (await hashFile(filePath) !== manifest.sha256) return null;
+    }
     return { ...manifest, sizeBytes: stat.size };
   } catch {
     return null;
@@ -522,11 +529,15 @@ export async function acquireVideoCache({
           await fs.promises.rm(mediaPath, { force: true });
           await fs.promises.rm(manifestPath, { force: true });
           await fs.promises.rename(stagingPath, mediaPath);
+          const publishedStat = await fs.promises.stat(mediaPath);
           manifest = {
             version: CACHE_MANIFEST_VERSION,
             cacheId,
             sizeBytes: stat.size,
             sha256,
+            verifiedFileSize: publishedStat.size,
+            verifiedFileMtimeMs: publishedStat.mtimeMs,
+            verifiedFileIno: publishedStat.ino,
             sourceEtag: identity.etag || null,
             sourceLastModified: identity.lastModified || null,
             mediaMetadata,
