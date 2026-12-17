@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createFreeStreamQuota, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, isFreeQuotaExhausted, loadFreeQuotaProfile, loadFreeQuotaUsageEvents } from '../freeStreamQuota.js';
-import { createFreeQuotaStartAuthorizer } from '../freeQuotaEnforcer.js';
+import { createFreeQuotaStartAuthorizer, createFreeQuotaUsageLoader } from '../freeQuotaEnforcer.js';
 
 test('start authorizer blocks an exhausted Free lifetime ledger while retaining event history', async () => {
   const events = [{ seconds_used: 1800, recorded_at: new Date().toISOString() }, { seconds_used: 1800, recorded_at: new Date().toISOString() }];
@@ -18,6 +18,38 @@ test('start authorizer permits paid entitlement despite exhausted Free usage his
     loadUsage: async () => [{ seconds_used: 3600, recorded_at: new Date().toISOString() }],
   });
   assert.deepEqual(await authorize(), { allowed: true });
+});
+
+test('start quota lookup reuses the already-loaded owner profile and skips ledger reads for paid users', async () => {
+  const calls = [];
+  const database = {
+    from(table) {
+      calls.push(table);
+      return {
+        select() { return this; },
+        eq() { return this; },
+        order() { return this; },
+        range() { return this; },
+        then(resolve) { resolve({ data: [{ seconds_used: 120, recorded_at: new Date().toISOString() }], error: null }); },
+      };
+    },
+  };
+  const loadUsage = createFreeQuotaUsageLoader(database);
+  const paidProfile = { id: 'paid', plan_tier: 'pro', subscription_status: 'active', expires_at: new Date(Date.now() + 86_400_000).toISOString() };
+  assert.deepEqual(await loadUsage(paidProfile), { paid: true });
+  assert.deepEqual(calls, [], 'paid starts do not read Free usage events');
+
+  const freeProfile = { id: 'free', plan_tier: 'free' };
+  const events = await loadUsage(freeProfile);
+  assert.equal(events[0].seconds_used, 120);
+  assert.deepEqual(calls, ['free_stream_usage_events'], 'the already-verified profile is not fetched again');
+
+  const authorize = createFreeQuotaStartAuthorizer({
+    getProfile: async () => freeProfile,
+    loadUsage: async (profile) => loadUsage(profile),
+  });
+  assert.equal((await authorize()).usedSeconds, 120);
+  assert.equal(calls.length, 2, 'the start authorizer passes its fetched profile to the usage loader');
 });
 
 test('clamps a single Free stream reservation to the shared 3600 second lifetime cap', async () => {

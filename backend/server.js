@@ -1762,10 +1762,15 @@ app.get('/api/auth/me', requireStreamAuthentication, async (req, res) => {
     if (!user) return res.status(401).json({ success: false, error: 'Authentication required.' });
     const profile = await restorePaidPlanLock(user);
     const safe = safeUser(profile);
-    if (isStreamAdmin(profile)) safe.free_rolling_seconds_used = 0;
+    if (isStreamAdmin(profile)) {
+      safe.free_lifetime_seconds_used = 0;
+      safe.free_rolling_seconds_used = 0;
+    }
     else {
       const events = await createFreeQuotaUsageLoader(supabase)(profile.id).catch(() => []);
-      safe.free_rolling_seconds_used = Array.isArray(events) ? getRollingFreeUsageSeconds(events) : 0;
+      const usedSeconds = Array.isArray(events) ? getRollingFreeUsageSeconds(events) : 0;
+      safe.free_lifetime_seconds_used = usedSeconds;
+      safe.free_rolling_seconds_used = usedSeconds;
     }
     return res.json({ success: true, user: safe });
   } catch (error) {

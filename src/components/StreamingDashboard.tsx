@@ -27,6 +27,7 @@ import {
 import { CreateLiveStreamModal } from './CreateLiveStreamModal';
 import { VideoPreviewModal } from './VideoPreviewModal';
 import { apiClient, getSubscriptionTier, hasActiveSubscription, parseSubscriptionDate, refreshCurrentUserProfile, SUBSCRIPTION_TIER_LIMITS, StreamRecord, UserProfile } from '../services/apiClient';
+import { countConfirmedLiveStreams, isConfirmedLiveStatus } from './liveStreamStatus';
 
 interface StreamingDashboardProps {
   currentUser?: UserProfile | null;
@@ -221,7 +222,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
     || (hasActiveSubscription(currentUser) && subscriptionTier !== null);
   const quotaProfileTier = getSubscriptionTier(quotaProfile);
   const isPaidPlanActive = hasValidPaidPlan(quotaProfile);
-  const freeQuotaUsedSeconds = Math.min(3600, Number(quotaProfile?.free_rolling_seconds_used ?? getRollingFreeUsage(quotaProfile)) || 0);
+  const freeQuotaUsedSeconds = Math.min(3600, Number(quotaProfile?.free_lifetime_seconds_used ?? quotaProfile?.free_rolling_seconds_used ?? getRollingFreeUsage(quotaProfile)) || 0);
+  const freeQuotaRemainingSeconds = Math.max(0, 3600 - freeQuotaUsedSeconds);
   const isFreeQuotaExhausted = !isPaidPlanActive && quotaProfileTier === 'free' && freeQuotaUsedSeconds >= 3600;
   const [streams, setStreams] = useState<StreamRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -332,7 +334,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
         const pendingStops = new Set(stopPendingIdsRef.current);
         setStopPendingIds(pendingStops);
         setStreams(reconciledData);
-        const liveCount = reconciledData.filter((s) => ['starting', 'active', 'live', 'reconnecting', 'stopping'].includes(s.status)).length;
+        const liveCount = countConfirmedLiveStreams(reconciledData);
         if (onActiveStreamsChange) {
           onActiveStreamsChange(liveCount);
         }
@@ -376,15 +378,6 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   const handleStartLive = async (stream: StreamRecord) => {
     if (transitionRequestsRef.current.has(stream.id) || stream.status === 'stopping' || stopPendingIdsRef.current.has(stream.id)) return;
     transitionRequestsRef.current.add(stream.id);
-    const latestProfile = await refreshCurrentUserProfile();
-    if (!latestProfile || latestProfile.id !== currentUser?.id) {
-      setActionError('Unable to verify your current plan and Free streaming quota. Please retry shortly.');
-      transitionRequestsRef.current.delete(stream.id);
-      return;
-    }
-    setQuotaProfile(latestProfile);
-    const latestTier = getSubscriptionTier(latestProfile);
-    const latestPaidPlanActive = hasValidPaidPlan(latestProfile);
     setActionLoadingId(stream.id);
     setActionError(null);
     try {
@@ -528,10 +521,6 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
           <span>Your Free streaming limit of 60 minutes has been reached. Upgrade to a paid plan to start streaming again.</span>
           {onOpenPlanModal && <button type="button" onClick={onOpenPlanModal} className="shrink-0 rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950 hover:bg-amber-400">Upgrade plan</button>}
         </section>
-      )}
-
-      {quotaProfileTier === 'free' && !isFreeQuotaExhausted && (
-        <div className="text-xs text-slate-400">Free streaming used: {Math.floor(freeQuotaUsedSeconds / 60)} of 60 minutes (total).</div>
       )}
 
       {/* ==================================================================== */}
@@ -774,7 +763,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
           /* ==================================================================== */
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {streams.map((stream) => {
-              const isLive = ['active', 'live', 'reconnecting'].includes(stream.status);
+              const isLive = isConfirmedLiveStatus(stream.status);
               const isTransitioning = ['starting', 'stopping'].includes(stream.status);
               const isConfigurationLocked = isLive || isTransitioning;
               const streamMedia = stream as StreamRecord & {

@@ -205,8 +205,10 @@ export interface UserProfile {
   subscription_status: SubscriptionStatus;
   storage_limit_gb?: number;
   max_storage_gb?: number;
-  /** Free-plan usage events recorded within the rolling 72-hour window. */
+  /** Lifetime Free-plan usage events; this ledger does not expire. */
   free_stream_usage_events?: Array<{ seconds_used: number; recorded_at: string | number }>;
+  free_lifetime_seconds_used?: number;
+  /** Legacy property name retained while cached profiles migrate. */
   free_rolling_seconds_used?: number;
   /** Legacy lifetime counter; retained for compatibility only, not quota enforcement. */
   free_seconds_used?: number;
@@ -810,19 +812,20 @@ async function getSupabaseUserProfile(user: any): Promise<UserProfile> {
       usageEvents.push(...(page || []));
       if (!page || page.length < 1000) break;
     }
-    let queriedRollingSeconds: number | null = null;
+    let queriedLifetimeSeconds: number | null = null;
     if (!usageError) {
       profileWithFallback.free_stream_usage_events = usageEvents;
-      queriedRollingSeconds = Math.min(3600, usageEvents.reduce(
+      queriedLifetimeSeconds = Math.min(3600, usageEvents.reduce(
         (sum: number, event: { seconds_used: number; recorded_at?: string | number }) => {
           const recordedAt = typeof event.recorded_at === 'number' ? event.recorded_at : Date.parse(String(event.recorded_at || ''));
           return Number.isFinite(recordedAt) && recordedAt <= Date.now()
             ? sum + Math.max(0, Math.floor(Number(event.seconds_used) || 0)) : sum;
         }, 0,
       ));
-      profileWithFallback.free_rolling_seconds_used = queriedRollingSeconds;
+      profileWithFallback.free_lifetime_seconds_used = queriedLifetimeSeconds;
+      profileWithFallback.free_rolling_seconds_used = queriedLifetimeSeconds;
     }
-    if (usageError || !usageEvents || queriedRollingSeconds === 0) {
+    if (usageError || !usageEvents || queriedLifetimeSeconds === 0) {
       // Usage rows may be readable only by the backend service role. Ask the
       // authenticated API when the direct read fails or reports no usage.
       try {
@@ -833,8 +836,10 @@ async function getSupabaseUserProfile(user: any): Promise<UserProfile> {
         if (response.ok) {
           const payload = await response.json();
           if (payload?.success && payload.user?.id === user.id
-            && Number.isFinite(Number(payload.user.free_rolling_seconds_used))) {
-            profileWithFallback.free_rolling_seconds_used = Number(payload.user.free_rolling_seconds_used);
+            && Number.isFinite(Number(payload.user.free_lifetime_seconds_used ?? payload.user.free_rolling_seconds_used))) {
+            const usedSeconds = Number(payload.user.free_lifetime_seconds_used ?? payload.user.free_rolling_seconds_used);
+            profileWithFallback.free_lifetime_seconds_used = usedSeconds;
+            profileWithFallback.free_rolling_seconds_used = usedSeconds;
           }
         }
       } catch {

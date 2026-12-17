@@ -7,6 +7,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Navbar } from './components/Navbar';
 import { Sidebar } from './components/Sidebar';
 import { StreamingDashboard } from './components/StreamingDashboard';
+import { countConfirmedLiveStreams } from './components/liveStreamStatus';
 import { VideoStore } from './components/VideoStore';
 import { GameStore } from './components/GameStore';
 import { PlanSelectionScreen } from './components/PlanSelectionScreen';
@@ -105,6 +106,7 @@ function MainApp() {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
   const [activeStreamsCount, setActiveStreamsCount] = useState<number>(0);
+  const liveCountRequestRef = useRef(0);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState<boolean>(false);
   const [isPlanModalOpen, setIsPlanModalOpen] = useState<boolean>(false);
@@ -251,13 +253,15 @@ function MainApp() {
 
   // 2. Sync live streams count from real backend
   useEffect(() => {
+    liveCountRequestRef.current++;
     const fetchStreamCount = async () => {
+      const requestId = ++liveCountRequestRef.current;
       if (!currentUser?.id) return;
       try {
         const streams = await apiClient.getStreams();
-        if (Array.isArray(streams)) {
-          const liveCount = streams.filter((s) => s.status === 'live').length;
-          setActiveStreamsCount(liveCount);
+        if (requestId === liveCountRequestRef.current && Array.isArray(streams)) {
+          const liveCount = countConfirmedLiveStreams(streams);
+          setActiveStreamsCount((current) => current === liveCount ? current : liveCount);
         }
       } catch (e) {
         // Graceful handling

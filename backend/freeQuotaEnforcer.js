@@ -32,6 +32,12 @@ export function inspectFreeQuotaAtWorkerEntry(profile, nowMs = Date.now()) {
 
 export function createFreeQuotaUsageLoader(database) {
   return async (profileOrUserId, nowMs = Date.now()) => {
+    if (profileOrUserId && typeof profileOrUserId === 'object') {
+      if (profileOrUserId.role === 'admin' || profileOrUserId.role === 'super_admin'
+        || getQuotaTier(profileOrUserId, nowMs) !== 'free') return { paid: true };
+      if (!profileOrUserId.id) throw new Error('Could not verify Free quota owner before starting.');
+      return loadFreeQuotaUsageEvents(database, profileOrUserId.id, nowMs);
+    }
     const userId = typeof profileOrUserId === 'string' ? profileOrUserId : profileOrUserId?.id;
     const profile = await loadQuotaProfile(database, userId);
     if (profile?.role === 'admin' || profile?.role === 'super_admin' || getQuotaTier(profile, nowMs) !== 'free') return { paid: true };
@@ -61,7 +67,9 @@ export function createFreeQuotaStartAuthorizer({ getProfile, loadUsage, isAdmin 
     if (profile.role === 'admin' || profile.role === 'super_admin') return { allowed: true };
     if (getQuotaTier(profile, now()) !== 'free') return { allowed: true };
     if (loadUsage) {
-      profile = { ...profile, free_stream_usage_events: await loadUsage(profile, now()) };
+      const usage = await loadUsage(profile, now());
+      if (usage?.paid === true) return { allowed: true };
+      profile = { ...profile, free_stream_usage_events: usage };
     }
     const quota = inspectFreeQuotaAtWorkerEntry(profile, now());
     if (quota.tier !== 'free') return { allowed: true };

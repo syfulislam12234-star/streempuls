@@ -91,6 +91,8 @@ export async function loadFreeQuotaUsageEvents(database, userId, nowMs = Date.no
   }
 }
 
+
+
 export async function loadFreeQuotaProfile(database, userId) {
   const { data, error } = await database.from('profiles')
     .select('role, plan_tier, subscription_tier, expires_at, subscription_status, paid_plan_tier, paid_plan_expires_at')
@@ -131,7 +133,7 @@ export async function recordFreeQuotaUsageWithLimit(database, { userId, streamId
   return (Array.isArray(data) ? data[0] : data) || { tracked: false, exhausted: false };
 }
 
-/** Kept for callers that need a serial accumulator; `consumeSeconds` is backed by the rolling-event RPC. */
+/** Kept for callers that need a serial accumulator; `consumeSeconds` is backed by the lifetime-event RPC. */
 export function createFreeStreamQuota({ consumeSeconds, stop }) {
   let pendingSeconds = 0;
   let flushPromise = null;
