@@ -815,10 +815,11 @@ async function getSupabaseUserProfile(user: any): Promise<UserProfile> {
     let queriedLifetimeSeconds: number | null = null;
     if (!usageError) {
       profileWithFallback.free_stream_usage_events = usageEvents;
+      const rollingCutoff = Date.now() - 72 * 60 * 60 * 1000;
       queriedLifetimeSeconds = Math.min(3600, usageEvents.reduce(
         (sum: number, event: { seconds_used: number; recorded_at?: string | number }) => {
           const recordedAt = typeof event.recorded_at === 'number' ? event.recorded_at : Date.parse(String(event.recorded_at || ''));
-          return Number.isFinite(recordedAt) && recordedAt <= Date.now()
+          return Number.isFinite(recordedAt) && recordedAt >= rollingCutoff && recordedAt <= Date.now()
             ? sum + Math.max(0, Math.floor(Number(event.seconds_used) || 0)) : sum;
         }, 0,
       ));

@@ -97,9 +97,10 @@ const hasValidPaidPlan = (profile: UserProfile | null | undefined): boolean => {
 };
 
 const getRollingFreeUsage = (profile: UserProfile | null | undefined): number => {
+  const cutoff = Date.now() - 72 * 60 * 60 * 1000;
   return Math.min(3600, (profile?.free_stream_usage_events || []).reduce((sum, event) => {
     const recordedAt = parseSubscriptionDate(event.recorded_at);
-    return recordedAt !== null && recordedAt <= Date.now()
+    return recordedAt !== null && recordedAt >= cutoff && recordedAt <= Date.now()
       ? sum + Math.max(0, Math.floor(Number(event.seconds_used) || 0)) : sum;
   }, 0));
 };
@@ -521,6 +522,12 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
           <span>Your Free streaming limit of 60 minutes has been reached. Upgrade to a paid plan to start streaming again.</span>
           {onOpenPlanModal && <button type="button" onClick={onOpenPlanModal} className="shrink-0 rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950 hover:bg-amber-400">Upgrade plan</button>}
         </section>
+      )}
+
+      {quotaProfileTier === 'free' && (
+        <div className="text-xs text-slate-400">
+          Free streaming in the rolling 72-hour window: {Math.floor(freeQuotaUsedSeconds / 60)} of 60 minutes used · {Math.floor(freeQuotaRemainingSeconds / 60)} minutes remaining
+        </div>
       )}
 
       {/* ==================================================================== */}
