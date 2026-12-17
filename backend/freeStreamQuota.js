@@ -1,6 +1,8 @@
 export const FREE_STREAM_LIMIT_SECONDS = 3600;
+export const FREE_STREAM_WINDOW_MS = 72 * 60 * 60 * 1000;
 export const FREE_QUOTA_EXHAUSTED_REASON = 'Free lifetime streaming quota exhausted';
-export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'The Free lifetime streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.';
+export const FREE_TRIAL_EXPIRED_REASON = 'Free trial expired';
+export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'The Free streaming limit of 1 hour (3,600 seconds) in the rolling 72-hour (3-day) window has been reached. Upgrade to a paid plan to continue streaming.';
 
 const PAID_TIERS = new Set(['weekly', 'basic', 'pro', 'business']);
 
@@ -45,15 +47,30 @@ export function getActivePaidEntitlement(profile, nowMs = Date.now()) {
 }
 
 export function getRollingFreeUsageSeconds(events, nowMs = Date.now()) {
+  const windowStart = nowMs - FREE_STREAM_WINDOW_MS;
   return Math.min(FREE_STREAM_LIMIT_SECONDS, (events || []).reduce((sum, event) => {
     const recordedAt = parsePlanExpiry(event?.recorded_at);
-    return recordedAt !== null && recordedAt <= nowMs
+    return recordedAt !== null && recordedAt > windowStart && recordedAt <= nowMs
       ? sum + Math.max(0, Math.floor(Number(event?.seconds_used) || 0)) : sum;
   }, 0));
 }
 
+export function getRollingFreeQuotaSnapshot(events, nowMs = Date.now()) {
+  const usedSeconds = getRollingFreeUsageSeconds(events, nowMs);
+  return {
+    usedSeconds,
+    remainingSeconds: Math.max(0, FREE_STREAM_LIMIT_SECONDS - usedSeconds),
+    maxSeconds: FREE_STREAM_LIMIT_SECONDS,
+  };
+}
+
 export function isFreeQuotaExhausted(profile, nowMs = Date.now()) {
   return getRollingFreeUsageSeconds(profile?.free_stream_usage_events, nowMs) >= FREE_STREAM_LIMIT_SECONDS;
+}
+
+export function isFreeTrialExpired(profile, nowMs = Date.now()) {
+  const expiry = parsePlanExpiry(profile?.expires_at);
+  return expiry !== null && expiry <= nowMs;
 }
 
 export function getEffectiveQuotaTier(profile, nowMs = Date.now()) {
@@ -65,15 +82,17 @@ export function getEffectiveQuotaTier(profile, nowMs = Date.now()) {
   return tier;
 }
 
-export async function inspectFreeQuotaAtWorkerEntry({ userId, loadProfile, markExhausted }) {
+export async function inspectFreeQuotaAtWorkerEntry({ userId, loadProfile, markExhausted, now = Date.now }) {
+  const nowMs = typeof now === 'function' ? now() : now;
   const profile = await loadProfile(userId);
-  const tier = profile?.role === 'admin' || profile?.role === 'super_admin' ? 'admin' : getEffectiveQuotaTier(profile);
-  const free = tier === 'free';
+  const tier = profile?.role === 'admin' || profile?.role === 'super_admin' ? 'admin' : getEffectiveQuotaTier(profile, nowMs);
+  const trialExpired = tier === 'free' && Boolean(profile?.free_plan_claimed) && isFreeTrialExpired(profile, nowMs);
+  const free = tier === 'free' && !trialExpired;
   const events = free ? (profile?.free_stream_usage_events || []) : [];
-  const usedSeconds = getRollingFreeUsageSeconds(events);
+  const usedSeconds = getRollingFreeUsageSeconds(events, nowMs);
   const exhausted = free && usedSeconds >= FREE_STREAM_LIMIT_SECONDS;
   if (exhausted) await markExhausted(profile);
-  return { free, exhausted, profile, usedSeconds, maxSeconds: FREE_STREAM_LIMIT_SECONDS };
+  return { free, exhausted, trialExpired, profile, usedSeconds, maxSeconds: FREE_STREAM_LIMIT_SECONDS };
 }
 
 export async function loadFreeQuotaUsageEvents(database, userId, nowMs = Date.now()) {
@@ -118,13 +137,14 @@ export async function recordFreeQuotaUsageWithLimit(database, { userId, streamId
   if (profile.role === 'admin' || profile.role === 'super_admin' || getEffectiveQuotaTier(profile, nowMs) !== 'free') {
     return { paid: true, tracked: false, exhausted: false };
   }
+  if (profile?.free_plan_claimed && isFreeTrialExpired(profile, nowMs)) {
+    return { tracked: false, exhausted: true, expired: true, used_seconds: 0, remaining_seconds: 0 };
+  }
   const { data, error } = await database.rpc('record_free_stream_usage_event', {
     p_user_id: userId,
     p_stream_id: streamId || null,
     p_seconds: Math.max(0, Math.floor(Number(seconds) || 0)),
-    // Kept in the RPC signature for deployed-client compatibility; the RPC
-    // intentionally ignores it and sums every retained lifetime event.
-    p_window_start: new Date(0).toISOString(),
+    p_window_start: new Date(nowMs - FREE_STREAM_WINDOW_MS).toISOString(),
     p_max_seconds: FREE_STREAM_LIMIT_SECONDS,
   });
   if (error) throw error;
@@ -145,6 +165,13 @@ export function createFreeStreamQuota({ consumeSeconds, stop }) {
         pendingSeconds = 0;
         let result;
         try { result = await consumeSeconds(seconds); } catch (error) { pendingSeconds += seconds; throw error; }
+        if (result?.expired) {
+          stopped = true;
+          exhausted = true;
+          pendingSeconds = 0;
+          await stop(FREE_TRIAL_EXPIRED_REASON);
+          break;
+        }
         if (result?.paid || (result?.tracked === false && result?.exhausted !== true)) {
           stopped = true;
           pendingSeconds = 0;

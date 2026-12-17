@@ -63,6 +63,17 @@ test('starting Free rows with a live start job are not reclaimed during media pr
   assert.equal(job.removed, false);
 });
 
+test('fresh active Free startup is preserved despite stale heartbeat and an older stop marker', async () => {
+  const { stream, database, queue, job } = setup({ status: 'starting', heartbeatAgeMs: 60_000 });
+  stream.ffmpeg_pid = null;
+  job.state = 'active';
+  job.data.manualStartRequestedAt = new Date().toISOString();
+  const redis = { async get(key) { return key.endsWith(':at') ? new Date(Date.now() - 60_000).toISOString() : '1'; } };
+  await reconcileFreeStreamRows({ database, queue, redis, logger: { warn() {} } });
+  assert.equal(stream.status, 'starting');
+  assert.equal(job.removed, false);
+});
+
 test('pending local Free start is protected from stale-heartbeat cleanup during long R2 preparation', async () => {
   const { stream, database, queue, job } = setup({ status: 'starting', heartbeatAgeMs: 60_000 });
   stream.ffmpeg_pid = null;
@@ -362,7 +373,7 @@ test('Free crash recovery checks manual stop intent and quota before retry', asy
   assert.match(crash, /isStreamManuallyStopped\(redisClient, streamId, job\.data\.manualStartRequestedAt\)/);
   assert.match(crash, /inspectFreeQuotaAtWorkerEntry/);
   assert.match(crash, /restart: async \(\) =>/);
-  assert.match(crash, /if \(!retryQuota\.free \|\| retryQuota\.exhausted\)/);
+  assert.match(crash, /if \(!retryQuota\.free \|\| retryQuota\.exhausted \|\| retryQuota\.trialExpired\)/);
 });
 
 test('live Free row with active local FFmpeg controller is not reclaimed by stale heartbeat', async () => {

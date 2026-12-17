@@ -1,4 +1,4 @@
-import { FREE_QUOTA_EXHAUSTED_REASON, FREE_STREAM_LIMIT_SECONDS, getEffectiveQuotaTier, getRollingFreeUsageSeconds } from './freeStreamQuota.js';
+import { FREE_QUOTA_EXHAUSTED_REASON, FREE_STREAM_LIMIT_SECONDS, FREE_TRIAL_EXPIRED_REASON, getEffectiveQuotaTier, getRollingFreeUsageSeconds, isFreeTrialExpired } from './freeStreamQuota.js';
 import { isStreamManuallyStopped, markStreamManuallyStopped } from './freeStreamStopIntent.js';
 import { getStreamLeaseKey } from './streamLeaseRunner.js';
 
@@ -118,9 +118,11 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
   for (const row of rows || []) {
     const rowStatus = String(row.status).toLowerCase();
     const isStopping = rowStatus === 'stopping';
+    const activeStartJob = queuedJobs.some((job) => job.name === 'start-stream'
+      && job.data?.streamId === row.id && job.state === 'active');
     if (redis) {
       try {
-        if (await isStreamManuallyStopped(redis, row.id)) {
+        if (!activeStartJob && await isStreamManuallyStopped(redis, row.id)) {
           await discardFreeStreamStartJobs(queue, row.id, logger);
           // A stop marker suppresses ordinary recovery, not finalization of a
           // row already committed to stopping.
@@ -137,7 +139,8 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
     // its periodic heartbeat is not installed until FFmpeg spawns. Treat a
     // recent updated_at as the startup heartbeat during that window so a slow
     // cache download is not stopped by the 5-second Free-row reconciler.
-    const freshStartup = rowStatus === 'starting' && Number.isFinite(updatedAt) && updatedAt >= cutoff;
+    const freshStartup = rowStatus === 'starting' && (activeStartJob
+      || (Number.isFinite(updatedAt) && updatedAt >= cutoff));
     const hasPendingStartJob = queuedJobs.some((job) => job.name === 'start-stream'
       && job.data?.streamId === row.id
       && ['active', 'wait', 'waiting', 'delayed', 'paused', 'waiting-children', 'prioritized'].includes(job.state));
@@ -161,7 +164,8 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
             .select('seconds_used, recorded_at').eq('user_id', row.user_id);
           if (usageError) throw usageError;
           const usedSeconds = getRollingFreeUsageSeconds(events || [], nowMs);
-          if (usedSeconds >= FREE_STREAM_LIMIT_SECONDS) {
+          const trialExpired = Boolean(profile?.free_plan_claimed) && isFreeTrialExpired(profile, nowMs);
+          if (usedSeconds >= FREE_STREAM_LIMIT_SECONDS || trialExpired) {
             await discardFreeStreamStartJobs(queue, row.id, logger);
             const controller = activeStreams.get(row.id);
             if (controller) {
@@ -169,7 +173,7 @@ export async function reconcileFreeStreamRows({ database, queue, redis, activeSt
               controller.cancelRestart?.();
               const stopped = stopLocalStream
                 ? await stopLocalStream(controller, row)
-                : await controller.stop(FREE_QUOTA_EXHAUSTED_REASON);
+                : await controller.stop(trialExpired ? FREE_TRIAL_EXPIRED_REASON : FREE_QUOTA_EXHAUSTED_REASON);
               if (!stopped) {
                 logger.warn(`[Free Stream Recovery] Could not confirm quota process stop for live stream ${row.id}.`);
               }

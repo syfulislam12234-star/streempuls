@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createFreeStreamQuota, getRollingFreeQuotaSnapshot, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, isFreeQuotaExhausted, loadFreeQuotaProfile, loadFreeQuotaUsageEvents } from '../freeStreamQuota.js';
+import { createFreeStreamQuota, getRollingFreeQuotaSnapshot, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, isFreeQuotaExhausted, isFreeTrialExpired, loadFreeQuotaProfile, loadFreeQuotaUsageEvents } from '../freeStreamQuota.js';
 import { createFreeQuotaStartAuthorizer } from '../freeQuotaEnforcer.js';
 
 test('start authorizer blocks an exhausted Free lifetime ledger while retaining event history', async () => {
@@ -47,6 +47,40 @@ test('Free usage counts only events in the rolling 72-hour window', () => {
   assert.deepEqual(getRollingFreeQuotaSnapshot([usage(73, 3600), usage(1, 900)], now), {
     usedSeconds: 900, remainingSeconds: 2700, maxSeconds: 3600,
   });
+});
+
+test('cumulative live usage carries across sessions until 3600 seconds in the 72-hour window', () => {
+  const now = Date.now();
+  const events = [
+    { seconds_used: 1200, recorded_at: new Date(now - 60_000).toISOString() },
+    { seconds_used: 1800, recorded_at: new Date(now - 30_000).toISOString() },
+  ];
+  const quota = getRollingFreeQuotaSnapshot(events, now);
+  assert.deepEqual(quota, { usedSeconds: 3000, remainingSeconds: 600, maxSeconds: 3600 });
+  const nextSession = createFreeStreamQuota({
+    consumeSeconds: async (seconds) => {
+      const added = Math.min(seconds, quota.remainingSeconds);
+      quota.usedSeconds += added;
+      quota.remainingSeconds -= added;
+      return { tracked: true, used_seconds: quota.usedSeconds, remaining_seconds: quota.remainingSeconds, exhausted: quota.remainingSeconds === 0 };
+    },
+    stop: async () => assert.fail('must not stop before cumulative limit'),
+  });
+  return nextSession.addSeconds(599).then(() => assert.equal(quota.usedSeconds, 3599));
+});
+
+test('Free trial expiration is enforced independently from cumulative live seconds', async () => {
+  const now = Date.now();
+  const profile = { plan_tier: 'free', free_plan_claimed: true, expires_at: new Date(now - 1).toISOString() };
+  assert.equal(isFreeTrialExpired(profile, now), true);
+  assert.equal(isFreeTrialExpired({ ...profile, expires_at: new Date(now + 1).toISOString() }, now), false);
+  const result = await inspectFreeQuotaAtWorkerEntry({
+    userId: 'expired-trial', now,
+    loadProfile: async () => ({ ...profile, free_stream_usage_events: [] }),
+    markExhausted: async () => {},
+  });
+  assert.equal(result.exhausted, false);
+  assert.equal(result.trialExpired, true);
 });
 
 test('active paid entitlements bypass even an exhausted lifetime usage ledger', async () => {
@@ -179,6 +213,7 @@ test('expired or inactive paid tenure does not bypass Free quota', async () => {
   ]) {
     const result = await inspectFreeQuotaAtWorkerEntry({
       userId: 'formerly-paid-user',
+      now: Date.now(),
       loadProfile: async () => ({ plan_tier: 'pro', free_stream_usage_events: [{ seconds_used: 3600, recorded_at: new Date().toISOString() }], ...tenure }),
       markExhausted: async () => {},
     });

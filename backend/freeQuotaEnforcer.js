@@ -1,7 +1,7 @@
 export const FREE_LIFETIME_LIMIT_SECONDS = 3600;
-export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'The Free lifetime streaming limit of 1 hour (3,600 seconds) has been reached. Upgrade to a paid plan to continue streaming.';
+export const FREE_QUOTA_EXHAUSTED_MESSAGE = 'The Free streaming limit of 1 hour (3,600 seconds) in the rolling 72-hour (3-day) window has been reached. Upgrade to a paid plan to continue streaming.';
 
-import { FREE_STREAM_LIMIT_SECONDS, FREE_QUOTA_EXHAUSTED_REASON, getEffectiveQuotaTier as getQuotaTier, getRollingFreeUsageSeconds, loadFreeQuotaUsageEvents, loadQuotaProfile, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
+import { FREE_STREAM_LIMIT_SECONDS, FREE_QUOTA_EXHAUSTED_REASON, FREE_TRIAL_EXPIRED_REASON, getEffectiveQuotaTier as getQuotaTier, getRollingFreeUsageSeconds, isFreeTrialExpired, loadFreeQuotaUsageEvents, loadQuotaProfile, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
 
 export function createQuotaFlushStopCallback({ stop, setStopPending, logger = console }) {
   return (reason) => {
@@ -97,14 +97,14 @@ export function createFreeQuotaEnforcer({
   let inactive = false;
   let tickPromise = Promise.resolve();
   let usedSecondsAtStart = Math.max(0, Math.floor(Number(usedAtStart) || 0));
-  const stopOnce = async () => {
+  const stopOnce = async (reason = FREE_QUOTA_EXHAUSTED_REASON) => {
     if (fired || stopping || cleared) return;
     stopping = true;
     if (timer !== null) cancel(timer);
     timer = null;
-    logger.error(`[Free Quota] Hard limit reached for stream ${streamId}; stopping FFmpeg.`);
+    logger.error(`[Free Quota] ${reason} for stream ${streamId}; stopping FFmpeg.`);
     try {
-      await stop(FREE_QUOTA_EXHAUSTED_REASON);
+      await stop(reason);
     } catch (error) {
       logger.error(`[Free Quota] Stop failed for stream ${streamId}: ${error?.message || error}`);
     } finally {
@@ -125,6 +125,7 @@ export function createFreeQuotaEnforcer({
       const latestProfile = await getProfile(userId);
       if ((latestProfile?.role === 'admin' || latestProfile?.role === 'super_admin')
         || getQuotaTier(latestProfile, clock()) !== 'free') { cleared = true; if (timer !== null) cancel(timer); timer = null; return; }
+      if (latestProfile?.free_plan_claimed && isFreeTrialExpired(latestProfile, clock())) return stopOnce(FREE_TRIAL_EXPIRED_REASON);
       const currentEvents = await getUsage(userId, clock());
       if (currentEvents?.paid === true) { cleared = true; if (timer !== null) cancel(timer); timer = null; return; }
       const currentUsed = getRollingFreeUsageSeconds(currentEvents, clock());
@@ -132,6 +133,7 @@ export function createFreeQuotaEnforcer({
       if (currentUsed >= limitSeconds) return stopOnce();
       const result = await recordUsage({ userId, streamId, seconds: 1, nowMs: clock() });
       if (result?.paid) { cleared = true; if (timer !== null) cancel(timer); timer = null; return; }
+      if (result?.expired) return stopOnce(FREE_TRIAL_EXPIRED_REASON);
       usedSecondsAtStart = Number(result?.used_seconds ?? result?.usedSeconds) || currentUsed + 1;
       if (result?.exhausted || usedSecondsAtStart >= limitSeconds) {
         const finalProfile = await getProfile(userId);
@@ -181,11 +183,12 @@ export async function reconcileExhaustedFreeStreams({
     const usageEvents = loadUsage ? await loadUsage(row.user_id, nowMs) : profile?.free_stream_usage_events || [];
     if (usageEvents?.paid === true) continue;
     quota.usedSeconds = getRollingFreeUsageSeconds(usageEvents, nowMs);
-    if (quota.tier !== 'free' || quota.usedSeconds < limitSeconds) continue;
+    if (quota.tier !== 'free' || (quota.usedSeconds < limitSeconds && !(profile?.free_plan_claimed && isFreeTrialExpired(profile, nowMs)))) continue;
     const controller = activeStreams.get(row.id);
     if (!controller || stoppedIds.has(row.id)) continue;
     stoppedIds.add(row.id);
-    pending.push(Promise.resolve().then(() => stop(row.id, controller, FREE_QUOTA_EXHAUSTED_REASON)));
+    pending.push(Promise.resolve().then(() => stop(row.id, controller,
+      profile?.free_plan_claimed && isFreeTrialExpired(profile, nowMs) ? FREE_TRIAL_EXPIRED_REASON : FREE_QUOTA_EXHAUSTED_REASON)));
   }
   await Promise.all(pending);
   return pending.length;

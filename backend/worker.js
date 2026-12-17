@@ -43,7 +43,7 @@ import { retryCachePreparation } from './cacheFallback.js';
 import { downloadVideoToLocalFile, resolveLocalUpload } from './localVideoSource.js';
 import { parseFfmpegProgressRecord, probeFfmpegVideoMetadata, readProcessMemoryMb, sampleProcessCpuPercent } from './ffmpegProgress.js';
 import { buildStrictLiveVideoEncodingArgs, inspectVideoPlanLimits } from './planVideoLimits.js';
-import { FREE_QUOTA_EXHAUSTED_MESSAGE, FREE_QUOTA_EXHAUSTED_REASON, createFreeStreamQuota, getEffectiveQuotaTier, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, loadFreeQuotaProfile, loadFreeQuotaUsageEvents, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
+import { FREE_QUOTA_EXHAUSTED_MESSAGE, FREE_QUOTA_EXHAUSTED_REASON, FREE_TRIAL_EXPIRED_REASON, createFreeStreamQuota, getEffectiveQuotaTier, getRollingFreeUsageSeconds, inspectFreeQuotaAtWorkerEntry, loadFreeQuotaProfile, loadFreeQuotaUsageEvents, recordFreeQuotaUsageWithLimit } from './freeStreamQuota.js';
 import { discardFreeStreamStartJobs, isFreeTierProfile, reconcileFreeStreamRows, stopFreeStreamRow } from './freeStreamRecovery.js';
 import { isStreamManuallyStopped, markStreamManuallyStopped } from './freeStreamStopIntent.js';
 import { finalizeFreeQuotaStop } from './freeQuotaStopFinalizer.js';
@@ -583,8 +583,8 @@ async function launchFfmpegStream(job, lease, abortSignal) {
     }).catch(() => false);
     throw new UnrecoverableError(message);
   }
-  if (entry.exhausted) {
-    const message = FREE_QUOTA_EXHAUSTED_MESSAGE;
+  if (entry.exhausted || entry.trialExpired) {
+    const message = entry.trialExpired ? 'The Free trial has expired.' : FREE_QUOTA_EXHAUSTED_MESSAGE;
     const timestamp = new Date().toISOString();
     console.warn(`[Free Quota] ${timestamp} Blocked FFmpeg start for exhausted Free user ${job.data.userId} on stream ${streamId} (${entry.usedSeconds}/${entry.maxSeconds}s lifetime).`);
     await updateStreamWhenOwned(supabase, {
@@ -675,13 +675,14 @@ async function launchFfmpegStream(job, lease, abortSignal) {
           result = { tracked: true, used_seconds: used + added, remaining_seconds: 3600 - used - added, exhausted: used + added >= 3600 };
         }
         if (result.paid) return { ...result, paid: true };
+        if (result.expired) return { ...result, exhausted: true, expired: true };
         if (result.tracked === false && result.exhausted === true) return { ...result, exhausted: true };
         const usedSeconds = Number(result.used_seconds) || 0;
         if (usedSeconds >= 3600) streamController.stopReason = FREE_QUOTA_EXHAUSTED_REASON;
         return { ...result, used_seconds: usedSeconds, remaining_seconds: Math.max(0, 3600 - usedSeconds), exhausted: result.exhausted === true || usedSeconds >= 3600 };
       },
       stop: async (reason) => {
-        freeQuotaStopRequested = reason === FREE_QUOTA_EXHAUSTED_REASON;
+        freeQuotaStopRequested = reason === FREE_QUOTA_EXHAUSTED_REASON || reason === FREE_TRIAL_EXPIRED_REASON;
         if (freeQuotaTimer) clearInterval(freeQuotaTimer);
         freeQuotaTimer = null;
         streamController.stopReason = reason;
@@ -1674,7 +1675,7 @@ async function launchFfmpegStream(job, lease, abortSignal) {
             restart: async () => {
               if (await isStreamManuallyStopped(redisClient, streamId, job.data.manualStartRequestedAt)) { await finishAsManualStop(); return; }
               const retryQuota = await inspectFreeQuotaAtWorkerEntry({ userId: job.data.userId, loadProfile: (userId) => loadFreeQuotaProfile(supabase, userId), markExhausted: async () => {} });
-              if (!retryQuota.free || retryQuota.exhausted) { streamController.isIntentionalStop = true; await streamController.stop('Free quota exhausted before retry'); return; }
+              if (!retryQuota.free || retryQuota.exhausted || retryQuota.trialExpired) { streamController.isIntentionalStop = true; await streamController.stop(retryQuota.trialExpired ? FREE_TRIAL_EXPIRED_REASON : 'Free quota exhausted before retry'); return; }
               await startFfmpegProcess();
             },
           });
