@@ -526,7 +526,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
       {quotaProfileTier === 'free' && (
         <div className="text-xs text-slate-400">
-          Free streaming in the rolling 72-hour window: {Math.floor(freeQuotaUsedSeconds / 60)} of 60 minutes used · {Math.floor(freeQuotaRemainingSeconds / 60)} minutes remaining
+          Free streaming: {Math.floor(freeQuotaUsedSeconds / 60)} of 60 minutes used · {Math.floor(freeQuotaRemainingSeconds / 60)} minutes remaining
         </div>
       )}
 
