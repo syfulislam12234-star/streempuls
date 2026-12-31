@@ -1,10 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   X,
-  User,
-  Mail,
   Lock,
-  ArrowRight,
   ShieldCheck,
   UserPlus,
   LogIn,
@@ -13,8 +10,6 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
-  Database,
-  Zap,
 } from 'lucide-react';
 import { apiClient, UserProfile } from '../services/apiClient';
 import { validateAllowedEmailDomain } from '../utils/emailAllowlist';
@@ -271,41 +266,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4">
-      <div className="w-full max-w-md rounded-3xl bg-slate-900 border border-slate-800 p-6 sm:p-7 space-y-5 shadow-2xl animate-in fade-in zoom-in-95 duration-150">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-          <div className="flex items-center space-x-2.5">
-            <div className="w-8 h-8 rounded-xl bg-red-600/10 border border-red-500/20 text-red-500 flex items-center justify-center">
-              {mode === 'register' ? <UserPlus className="w-4 h-4" /> : <LogIn className="w-4 h-4" />}
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-white tracking-tight">
-                {mode === 'register' ? 'Register New Account' : 'Sign In to StreamPulse'}
-              </h3>
-              <p className="text-[11px] text-slate-400">
-                {mode === 'register'
-                  ? 'New accounts default to unpaid/pending subscription status'
-                  : 'Access your 24/7 live streaming dashboard'}
-              </p>
-            </div>
+    <div className="auth-glass-backdrop fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#08080d]/80 p-4 backdrop-blur-xl">
+      <div key={`${mode}-${resetStep}`} className="auth-glass-card relative my-auto w-full max-w-md overflow-hidden rounded-[2rem] border border-white/[0.16] p-6 shadow-[0_32px_100px_rgba(0,0,0,0.68)] sm:p-8">
+        <div className="relative z-10 flex items-start justify-between pb-5">
+          <div className="min-w-0 pr-3">
+            <h3 className="text-2xl font-semibold tracking-tight text-white sm:text-[1.75rem]">
+              {mode === 'register' ? 'Create your account' : 'Welcome back'}
+            </h3>
+            <p className="mt-1.5 text-sm text-white/50">
+              {mode === 'register' ? 'Start your StreamPulse free trial' : 'Sign in to your account'}
+            </p>
           </div>
           <button
             onClick={handleClose}
-            className="text-slate-400 hover:text-white text-sm cursor-pointer"
+            aria-label="Close authentication dialog"
+            className="rounded-full border border-white/10 bg-white/[0.04] p-2 text-white/55 transition-colors hover:bg-white/10 hover:text-white"
           >
-            ×
+            <X className="h-4 w-4" />
           </button>
         </div>
 
         {errorMsg && (
-          <div className="p-3 rounded-xl bg-red-950/80 border border-red-800 text-red-200 text-xs flex items-center justify-between">
+          <div className="relative z-10 flex items-center justify-between rounded-2xl border border-red-400/20 bg-red-950/55 p-3 text-xs text-red-100">
             <span>{errorMsg}</span>
             <button onClick={() => setErrorMsg(null)} className="text-red-400 font-bold ml-2">×</button>
           </div>
         )}
 
         {noticeMsg && (
-          <div className="p-3 rounded-xl bg-emerald-950/70 border border-emerald-800 text-emerald-100 text-xs flex items-start space-x-2">
+          <div className="relative z-10 flex items-start space-x-2 rounded-2xl border border-emerald-400/20 bg-emerald-950/40 p-3 text-xs text-emerald-100">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>{noticeMsg}</span>
           </div>
@@ -317,7 +306,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <p className="text-xs text-slate-300">Enter your account email. We’ll send a 6-digit reset code if an account exists. / আপনার ইমেইল দিন। অ্যাকাউন্ট থাকলে ৬ সংখ্যার রিসেট কোড পাঠানো হবে।</p>
             <label className="text-xs font-semibold text-slate-300 block">Email Address / ইমেইল ঠিকানা</label>
             <input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="user@example.com" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
-            <button type="button" disabled={isLoading} onClick={() => { void handleSendResetCode(); }} className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center">
+            <button type="button" disabled={isLoading} onClick={() => { void handleSendResetCode(); }} className="auth-glossy-submit relative w-full overflow-hidden rounded-2xl border border-rose-200/30 py-3 text-sm font-semibold text-white disabled:cursor-wait disabled:opacity-70 flex items-center justify-center">
               {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Send code / কোড পাঠান'}
             </button>
             <button type="button" onClick={() => { clearResetFlow(); setErrorMsg(null); setNoticeMsg(null); }} className="w-full text-xs text-slate-400 hover:text-white">Back to sign in / সাইন ইন-এ ফিরুন</button>
@@ -325,7 +314,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         ) : mode === 'login' && resetStep === 2 ? (
           <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/60 p-4">
             <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={resetCode} onChange={(event) => setResetCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
-            <button type="button" disabled={isLoading} onClick={() => { void handleVerifyResetCode(); }} className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold">Verify</button>
+            <button type="button" disabled={isLoading} onClick={() => { void handleVerifyResetCode(); }} className="auth-glossy-submit relative w-full overflow-hidden rounded-2xl border border-rose-200/30 py-3 text-sm font-semibold text-white disabled:cursor-wait disabled:opacity-70">{isLoading ? <Loader2 className="mx-auto h-4 w-4 animate-spin" /> : 'Verify'}</button>
           </div>
         ) : mode === 'login' && resetStep === 3 ? (
           <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/60 p-4">
@@ -343,10 +332,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 {isResetConfirmPasswordVisible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
-            <button type="button" disabled={isLoading || !resetToken} onClick={() => { void handleCompletePasswordReset(); }} className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-bold">Reset password / পাসওয়ার্ড পরিবর্তন করুন</button>
+            <button type="button" disabled={isLoading || !resetToken} onClick={() => { void handleCompletePasswordReset(); }} className="auth-glossy-submit relative w-full overflow-hidden rounded-2xl border border-rose-200/30 py-3 text-sm font-semibold text-white disabled:cursor-wait disabled:opacity-70">{isLoading ? <Loader2 className="mx-auto h-4 w-4 animate-spin" /> : 'Reset password / পাসওয়ার্ড পরিবর্তন করুন'}</button>
             <button type="button" disabled={isLoading} onClick={() => { setResetStep(2); setResetToken(''); setResetPassword(''); setResetConfirmPassword(''); setIsResetPasswordVisible(false); setIsResetConfirmPasswordVisible(false); setErrorMsg(null); setNoticeMsg(null); }} className="w-full text-left text-xs text-slate-400 hover:text-white">Back to code / কোডে ফিরে যান</button>
           </div>
-        ) : <form onSubmit={handleSubmit} className="space-y-4">
+        ) : <form onSubmit={handleSubmit} className="relative z-10 space-y-4">
           {mode === 'register' && (
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-300 block">Full Name</label>
@@ -357,7 +346,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="e.g. Alex Johnson"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs focus:border-red-500 focus:outline-none"
+                className="auth-glass-input w-full rounded-2xl border px-4 py-3 text-sm text-white placeholder:text-white/30 focus:outline-none focus:ring-2 focus:ring-rose-400/35"
               />
             </div>
           )}
@@ -370,7 +359,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="user@example.com"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs focus:border-red-500 focus:outline-none"
+              className="auth-glass-input w-full rounded-2xl border px-4 py-3 text-sm text-white placeholder:text-white/30 focus:outline-none focus:ring-2 focus:ring-rose-400/35"
             />
           </div>
 
@@ -387,7 +376,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={mode === 'register' ? 'At least 8 characters' : 'Enter your password'}
-                className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs focus:border-red-500 focus:outline-none"
+                className="auth-glass-input w-full rounded-2xl border py-3 pl-4 pr-11 text-sm text-white placeholder:text-white/30 focus:outline-none focus:ring-2 focus:ring-rose-400/35"
               />
               <button type="button" aria-label={isPasswordVisible ? 'Hide password' : 'Show password'} onClick={() => setIsPasswordVisible((visible) => !visible)} className="absolute inset-y-0 right-2 flex items-center px-1 text-slate-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 rounded">
                 {isPasswordVisible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -441,7 +430,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <button
             type="submit"
             disabled={isLoading}
-            className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md hover:shadow-lg hover:shadow-red-500/20 cursor-pointer flex items-center justify-center space-x-2"
+            className="auth-glossy-submit group relative w-full overflow-hidden rounded-2xl border border-rose-200/30 py-3.5 text-sm font-semibold text-white shadow-[0_12px_28px_rgba(244,63,94,0.24)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_16px_34px_rgba(244,63,94,0.34)] active:translate-y-0 active:scale-[0.99] disabled:cursor-wait disabled:opacity-70 flex items-center justify-center space-x-2"
           >
             {isLoading ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -459,11 +448,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </form>}
 
-        {mode === 'login' && resetStep === 0 && <button type="button" onClick={() => { clearResetFlow(); setErrorMsg(null); setNoticeMsg(null); setResetStep(1); }} className="w-full text-right text-xs text-red-300 hover:text-red-200">Forgot password? / পাসওয়ার্ড ভুলে গেছেন?</button>}
+        {mode === 'login' && resetStep === 0 && <button type="button" onClick={() => { clearResetFlow(); setErrorMsg(null); setNoticeMsg(null); setResetStep(1); }} className="relative z-10 w-full text-right text-xs text-rose-200/75 transition-colors hover:text-rose-100">Forgot Password?</button>}
 
         {/* Toggle between Register & Login */}
-        {!(mode === 'login' && resetStep === 2) && <>
-          <div className="text-center pt-2">
+        {resetStep !== 2 && <>
+          <div className="relative z-10 space-y-5 pt-1">
+            {resetStep === 0 && <>
+            <div className="flex items-center gap-3" aria-label="Or">
+              <span className="h-px flex-1 bg-gradient-to-r from-transparent via-white/20 to-white/20" />
+              <span className="text-[10px] font-medium uppercase tracking-[0.24em] text-white/40">OR</span>
+              <span className="h-px flex-1 bg-gradient-to-l from-transparent via-white/20 to-white/20" />
+            </div>
+            </>}
+            <p className="text-center text-sm text-white/55">
+              {mode === 'register' ? 'Already have an account?' : "Don't have an account yet?"}{' '}
             <button
               type="button"
               onClick={() => {
@@ -476,12 +474,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 setErrorMsg(null);
                 setNoticeMsg(null);
               }}
-              className="text-xs text-slate-400 hover:text-white underline transition-all duration-300 ease-in-out cursor-pointer"
+              className="font-semibold text-rose-200 underline decoration-rose-300/40 underline-offset-4 transition-colors hover:text-white"
             >
               {mode === 'register'
-                ? 'Already have an account? Sign In'
-                : resetStep > 0 ? 'Back to Sign In / সাইন ইন-এ ফিরুন' : 'New to StreamPulse? Create Account / Sign Up'}
+                ? 'Sign in'
+                : resetStep > 0 ? 'Back to sign in' : 'Sign up'}
             </button>
+            </p>
           </div>
         </>}
       </div>
