@@ -14,7 +14,6 @@ export interface NavbarProps {
   onNavigateStudio: () => void;
   onNavigateVideoStore: () => void;
   onNavigateGameStore: () => void;
-  isPlanModalOpen?: boolean;
   onOpenCreateModal: () => void;
   onOpenPlanModal: () => void;
   onOpenAuthModal: () => void;

@@ -191,7 +191,6 @@ function MainApp() {
   };
 
   const openPlansAndBilling = () => {
-    handleNavigateToStudio();
     setIsCommunityOpen(false);
     setIsNotificationsModalOpen(false);
     setIsGmailModalOpen(false);
