@@ -71,6 +71,127 @@
   z-index: 1;
 }
 
+.authenticated-shell {
+  background:
+    radial-gradient(ellipse at 78% 5%, rgba(91, 42, 145, 0.13), transparent 31rem),
+    radial-gradient(ellipse at 20% 70%, rgba(79, 38, 125, 0.09), transparent 36rem),
+    #07040c;
+}
+
+.authenticated-shell aside,
+.authenticated-shell header,
+.authenticated-shell footer {
+  background-color: rgba(15, 10, 26, 0.82) !important;
+  border-color: rgba(196, 181, 253, 0.12) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  backdrop-filter: blur(18px);
+}
+
+.authenticated-shell aside {
+  border-right: 1px solid rgba(196, 181, 253, 0.1);
+}
+
+.authenticated-shell aside > div:last-child {
+  background-color: rgba(15, 10, 26, 0.9) !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.authenticated-shell main > * :is(section, article, [class*="rounded-xl"][class*="bg-slate-900"], [class*="rounded-2xl"][class*="bg-slate-900"], [class*="rounded-3xl"][class*="bg-slate-900"]),
+.authenticated-shell main > * section > div[class*="rounded-2xl"][class*="bg-slate-900"],
+.authenticated-shell main > * section > div[class*="rounded-3xl"][class*="bg-slate-900"] {
+  background-color: rgba(15, 10, 26, 0.68);
+  border-color: rgba(196, 181, 253, 0.13);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  backdrop-filter: blur(18px);
+}
+
+.authenticated-shell aside nav button[class*="bg-slate-900"] {
+  background-color: rgba(139, 92, 246, 0.12) !important;
+  border-color: rgba(196, 181, 253, 0.2) !important;
+}
+
+.authenticated-shell aside nav button[class*="text-red-400"],
+.authenticated-shell aside nav button[class*="text-slate-400"] svg {
+  color: #c4b5fd !important;
+}
+
+.authenticated-shell :is(button, [role="button"])[class*="bg-red-600"],
+.authenticated-shell :is(button, [role="button"])[class*="bg-red-500"],
+.authenticated-shell :is(button, [role="button"])[class*="bg-red-700"] {
+  background-image: linear-gradient(115deg, #8b5cf6, #a855f7) !important;
+  background-color: #9256eb !important;
+  box-shadow: 0 5px 22px rgba(139, 92, 246, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+.authenticated-shell :is(button, [role="button"])[class*="bg-red-600"]:hover,
+.authenticated-shell :is(button, [role="button"])[class*="bg-red-500"]:hover {
+  filter: brightness(1.12);
+}
+
+.authenticated-shell :is(button, [role="button"])[class*="bg-red-700"]:hover {
+  filter: brightness(1.12);
+}
+
+.authenticated-shell button[class*="border-red-"]:not([class*="bg-red-"]):hover,
+.authenticated-shell button[class*="hover:bg-red-"]:hover {
+  border-color: rgba(251, 113, 133, 0.4) !important;
+  background-color: rgba(127, 29, 50, 0.2) !important;
+}
+
+.authenticated-shell :is(button, [role="button"])[class*="bg-slate-800"] {
+  background-color: rgba(255, 255, 255, 0.045);
+  border-color: rgba(196, 181, 253, 0.13);
+}
+
+.authenticated-shell :is(button, [role="button"])[class*="bg-slate-800"]:hover {
+  background-color: rgba(139, 92, 246, 0.12);
+  border-color: rgba(196, 181, 253, 0.24);
+}
+
+.authenticated-shell [class*="bg-emerald-950"],
+.authenticated-shell [class*="bg-amber-950"],
+.authenticated-shell [class*="bg-sky-950"] {
+  background-color: rgba(139, 92, 246, 0.09) !important;
+  border-color: rgba(196, 181, 253, 0.17) !important;
+}
+
+.authenticated-shell [class*="text-emerald-400"],
+.authenticated-shell [class*="text-emerald-300"],
+.authenticated-shell [class*="text-amber-400"],
+.authenticated-shell [class*="text-amber-300"],
+.authenticated-shell [class*="text-sky-400"],
+.authenticated-shell [class*="text-purple-400"],
+.authenticated-shell [class*="text-blue-400"] {
+  color: #c4b5fd !important;
+}
+
+.authenticated-shell [class*="bg-emerald-400"],
+.authenticated-shell [class*="bg-emerald-500"],
+.authenticated-shell [class*="bg-amber-400"],
+.authenticated-shell [class*="bg-sky-400"] {
+  background-color: #a78bfa !important;
+}
+
+.authenticated-shell [class*="bg-emerald-950"] [class*="bg-emerald-"],
+.authenticated-shell [class*="bg-amber-950"] [class*="bg-amber-"] {
+  background-color: #a78bfa !important;
+}
+
+.authenticated-shell [class*="bg-red-950"] {
+  background-color: rgba(69, 20, 40, 0.55) !important;
+  border-color: rgba(251, 113, 133, 0.28) !important;
+}
+
+.authenticated-shell button[class*="text-red-"],
+.authenticated-shell button[class*="hover:text-red-"] {
+  color: #fb7185;
+}
+
+.authenticated-shell button[class*="text-red-"]:hover,
+.authenticated-shell button[class*="hover:text-red-"]:hover {
+  color: #fecdd3;
+}
+
 @media (max-width: 640px) {
   .landing-beam {
     width: 70vw;

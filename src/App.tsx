@@ -311,7 +311,7 @@ function MainApp() {
   };
 
   return (
-    <div className={`min-h-screen text-slate-100 font-sans selection:bg-violet-500/40 selection:text-white ${!currentUser && currentView === 'studio' ? 'bg-[#07040c]' : 'bg-slate-950 flex'}`}>
+    <div className={`min-h-screen text-slate-100 font-sans selection:bg-violet-500/40 selection:text-white ${!currentUser && currentView === 'studio' ? 'bg-[#07040c]' : 'authenticated-shell bg-slate-950 flex'}`}>
       {!currentUser && currentView === 'studio' ? (
         <div className="landing-shell relative min-h-screen overflow-hidden bg-[#07040c] text-white">
           <div aria-hidden="true" className="landing-beam landing-beam-left" />
