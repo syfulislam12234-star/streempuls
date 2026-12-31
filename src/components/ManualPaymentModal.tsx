@@ -339,8 +339,8 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
     : null;
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-4 overflow-y-auto">
-      <div className="relative w-full max-w-xl rounded-3xl border border-x-white/10 border-t-white/25 border-b-white/5 bg-[rgba(16,18,24,0.82)] p-5 sm:p-7 space-y-6 text-slate-100 shadow-[0_24px_80px_rgba(0,0,0,0.65),0_0_36px_rgba(255,255,255,0.035),inset_0_1px_0_rgba(255,255,255,0.16)] backdrop-blur-[18px] [-webkit-backdrop-filter:blur(18px)] my-8 max-h-[92vh] overflow-y-auto">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.055)_0%,rgba(5,6,8,0.96)_38%,#050608_100%)] backdrop-blur-md p-4 overflow-y-auto">
+      <div className="checkout-glass-scrollbar relative w-full max-w-xl rounded-3xl border border-x-white/12 border-t-white/25 border-b-white/5 bg-[rgba(16,18,24,0.82)] p-5 sm:p-7 space-y-6 text-slate-100 shadow-[0_24px_80px_rgba(0,0,0,0.7),0_0_36px_rgba(255,255,255,0.04),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-[20px] [-webkit-backdrop-filter:blur(20px)] my-8 max-h-[92vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-800">
           <div className="flex items-center space-x-3">
@@ -502,7 +502,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
           /* ==================================================================== */
           <form noValidate onSubmit={handleSubmit} className="space-y-5">
             {/* 1. Price Summary & Promo Code Application */}
-            <div className="rounded-2xl border border-x-white/10 border-t-white/20 border-b-white/5 bg-white/[0.035] p-4 space-y-3 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_8px_24px_rgba(0,0,0,0.22)] backdrop-blur-[18px] [-webkit-backdrop-filter:blur(18px)]">
+            <div className="rounded-2xl border border-x-white/12 border-t-white/25 border-b-white/5 bg-[rgba(16,18,24,0.72)] p-4 space-y-3 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_28px_rgba(0,0,0,0.28)] backdrop-blur-[20px] [-webkit-backdrop-filter:blur(20px)]">
               <div className="flex justify-between items-center">
                 <span className="text-slate-400">Plan Selected:</span>
                 <span className="text-white font-extrabold uppercase">{planTier} Plan (30 Days)</span>
@@ -686,7 +686,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
             </div>
 
             {/* 3. Account Type (Personal vs Merchant) & Official Numbers */}
-            <div className="rounded-2xl border border-x-white/10 border-t-white/20 border-b-white/5 bg-white/[0.035] p-4 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_8px_24px_rgba(0,0,0,0.22)] backdrop-blur-[18px] [-webkit-backdrop-filter:blur(18px)]">
+            <div className="rounded-2xl border border-x-white/12 border-t-white/25 border-b-white/5 bg-[rgba(16,18,24,0.72)] p-4 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_28px_rgba(0,0,0,0.28)] backdrop-blur-[20px] [-webkit-backdrop-filter:blur(20px)]">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-bold text-slate-300">
                   2. StreamPulse Official Account Details:
@@ -859,7 +859,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={handleDrop}
                     onClick={() => fileInputRef.current?.click()}
-                    className="p-5 rounded-2xl border-2 border-dashed border-white/25 hover:border-white/45 bg-[rgba(16,18,24,0.72)] hover:bg-white/[0.05] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_10px_28px_rgba(0,0,0,0.24)] backdrop-blur-[18px] [-webkit-backdrop-filter:blur(18px)] flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-200 space-y-2 group"
+                    className="p-5 rounded-2xl border-2 border-dashed border-white/25 hover:border-white/45 bg-[rgba(16,18,24,0.72)] hover:bg-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_28px_rgba(0,0,0,0.28)] backdrop-blur-[20px] [-webkit-backdrop-filter:blur(20px)] flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-200 space-y-2 group"
                   >
                     <div className="w-12 h-12 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-center text-slate-200 group-hover:scale-105 transition-transform shadow-inner">
                       <Upload className="w-6 h-6" />
