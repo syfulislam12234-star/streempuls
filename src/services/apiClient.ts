@@ -1092,6 +1092,28 @@ function putR2Part(
 }
 
 export const apiClient = {
+  async sendPasswordResetCode(email: string): Promise<string> {
+    const response = await fetch('/api/auth/forgot-password/send-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || !payload.success) throw new Error(payload.error || 'Could not send the reset code.');
+    return payload.message || 'If an account exists for this email, a reset code has been sent.';
+  },
+
+  async verifyPasswordReset(email: string, code: string, password: string): Promise<string> {
+    const response = await fetch('/api/auth/forgot-password/verify-reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ email, code, password }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || !payload.success) throw new Error(payload.error || 'Could not reset the password.');
+    return payload.message || 'Password reset successfully.';
+  },
+
   async uploadVideoPaymentScreenshot(file: File): Promise<string> {
     const accessToken = await getCurrentSupabaseAccessToken();
     if (!accessToken) throw new Error(AUTH_REQUIRED_MESSAGE);

@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
+import { createPasswordResetService, createResetMailer } from './passwordReset.js';
 import { getR2Configuration } from './r2Config.js';
 import { validateStreamConfiguration } from './streamDestinations.js';
 import {
@@ -20,8 +21,9 @@ import { createStreamAuthMiddleware, getAccessibleStreams, getAuthorizedStream, 
 import { DATA_STORE } from './dataStore.js';
 import { createUploadedAssetStore } from './uploadedAssetStore.js';
 import { enqueueStreamStart } from './streamStart.js';
+import { dispatchStreamStop as dispatchDurableStreamStop } from './streamStopDispatch.js';
 import { getSupabaseStreamChannelUsage, StreamChannelLimitError, RUNNING_STREAM_STATUSES } from './streamChannelLimit.js';
-import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
+import { redisClient, streamQueue, streamStopQueue, videoPreprocessQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getDiscountedPrice, getPlanStorageLimitGb, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
 import { createFreeQuotaStartAuthorizer, createFreeQuotaUsageLoader } from './freeQuotaEnforcer.js';
@@ -73,6 +75,20 @@ const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const STREAMS_FILE = path.join(DATA_DIR, 'streams.json');
 const UPLOADED_ASSETS_FILE = path.join(DATA_DIR, 'uploaded_assets.json');
 const uploadedAssetStore = createUploadedAssetStore({ database: supabase, dataDir: DATA_DIR, filePath: UPLOADED_ASSETS_FILE });
+function createResetMailerIfConfigured() {
+  if (!['SES_SMTP_HOST', 'SES_SMTP_PORT', 'SES_SMTP_USER', 'SES_SMTP_PASS', 'SES_FROM_EMAIL'].every((name) => process.env[name]?.trim())) return null;
+  try {
+    return createResetMailer();
+  } catch (error) {
+    console.error('[Password Reset] Invalid SES SMTP configuration:', error?.message || error);
+    return null;
+  }
+}
+const passwordResetService = createPasswordResetService({
+  database: supabase,
+  mailer: createResetMailerIfConfigured(),
+  fromEmail: process.env.SES_FROM_EMAIL,
+});
 console.info(`[Upload Storage] DATA_STORE=${DATA_STORE}; asset catalog=${DATA_STORE === 'supabase' ? 'Supabase uploaded_assets' : UPLOADED_ASSETS_FILE}`);
 const DIST_DIR = path.resolve(__dirname, '../dist');
 const UPLOADS_DIR = process.env.UPLOADS_DIR || path.resolve(__dirname, '../uploads');
@@ -119,6 +135,10 @@ async function recordManualStop(streamId) {
   } catch (error) {
     console.error(`[Manual Stop] Could not discard queued starts for ${streamId}:`, error?.message || error);
   }
+}
+
+async function dispatchStreamStop(streamId, routeName) {
+  return dispatchDurableStreamStop({ streamId, redis: redisClient, queue: streamStopQueue, routeName });
 }
 
 const screenshotUpload = multer({
@@ -579,6 +599,25 @@ const authRateLimit = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   handler: (_req, res) => res.status(429).json({ success: false, error: 'Too many attempts. Please try again later.' }),
+});
+const passwordResetIpStore = createRedisRateLimitStore(redisClient, 'rl:password-reset:ip:');
+const passwordResetEmailStore = createRedisRateLimitStore(redisClient, 'rl:password-reset:email:');
+const passwordResetIpLimit = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, error: 'Too many reset requests. Try again later.' },
+  ...(passwordResetIpStore ? { store: passwordResetIpStore } : {}),
+});
+const passwordResetEmailLimit = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => String(req.body?.email || '').trim().toLowerCase() || 'invalid-email',
+  message: { success: false, error: 'Too many reset requests. Try again later.' },
+  ...(passwordResetEmailStore ? { store: passwordResetEmailStore } : {}),
 });
 const telemetrySubscribers = new Map();
 
@@ -1951,6 +1990,33 @@ app.post('/api/auth/login', authRateLimit, async (req, res) => {
   }
 });
 
+app.post('/api/auth/forgot-password/send-code', passwordResetIpLimit, passwordResetEmailLimit, async (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ success: false, error: 'Enter a valid email address.' });
+  }
+  try {
+    await passwordResetService.sendCode(email);
+    return res.status(200).json({ success: true, message: 'If an account exists for this email, a reset code has been sent.' });
+  } catch (error) {
+    console.error('[Password Reset] Could not issue/send code:', error?.message || error);
+    // Keep the response identical for known and unknown addresses. Operational
+    // failures are observable in server logs without becoming an enumeration oracle.
+    return res.status(200).json({ success: true, message: 'If an account exists for this email, a reset code has been sent.' });
+  }
+});
+
+app.post('/api/auth/forgot-password/verify-reset', async (req, res) => {
+  try {
+    const result = await passwordResetService.verifyAndReset(req.body || {});
+    if (!result.ok) return res.status(result.status).json({ success: false, error: result.error });
+    return res.status(200).json({ success: true, message: 'Password reset successfully. You can now sign in.' });
+  } catch (error) {
+    console.error('[Password Reset] Verification/update failed:', error?.message || error);
+    return res.status(503).json({ success: false, error: 'Password reset is temporarily unavailable. Please try again later.' });
+  }
+});
+
 app.post('/api/subscription/select-plan', requireStreamAuthentication, async (req, res, next) => {
   try {
     const { planTier: requestedPlanTier } = req.body || {};
@@ -2623,15 +2689,16 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
   streamStopRequestsInFlight.add(streamId);
   try {
     const streams = readStreams();
-    const authorized = getAuthorizedStream(req.streamUser, streams, req.params.id);
-    const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
+    const authorized = getAuthorizedStream(req.streamUser, streams, streamId);
+    const index = authorized ? streams.findIndex((stream) => stream.id === streamId) : -1;
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
 
     const currentStatus = String(streams[index].status || '').toLowerCase();
     if (SUPABASE_ADMIN_CONFIGURED) {
-      const { data: persisted, error } = await supabase.from('streams').select('status').eq('id', req.params.id).eq('user_id', req.streamUser.id).maybeSingle();
+      const { data: persisted, error } = await supabase.from('streams').select('status,worker_node_id,ffmpeg_pid,updated_at')
+        .eq('id', streamId).eq('user_id', req.streamUser.id).maybeSingle();
       if (error) throw error;
-      if (persisted) streams[index].status = persisted.status;
+      if (persisted) Object.assign(streams[index], persisted);
     }
     const authoritativeStatus = String(streams[index].status || currentStatus).toLowerCase();
     const profile = SUPABASE_ADMIN_CONFIGURED
@@ -2641,32 +2708,27 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
       return res.status(200).json({ success: true, status: authoritativeStatus, alreadyStopped: true });
     }
     if (profile && isFreeTierProfile(profile) && authoritativeStatus === 'stopping') {
+      await recordManualStop(streamId);
+      await dispatchStreamStop(streamId, 'Stream Stop');
       return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
     }
 
-    await recordManualStop(req.params.id);
-
-    streams[index] = {
-      ...streams[index],
-      // The worker owns the process and confirms the final stopped state. Keeping
-      // this transitional value prevents a start/sync request from racing the
-      // still-running FFmpeg process.
-      status: 'stopping',
-      updated_at: new Date().toISOString(),
-    };
-    writeStreams(streams);
-    try {
-      const { redisClient } = await import('./queue.js');
-      await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId: req.params.id }));
-    } catch (error) {
-      console.error(`[Stream Stop] Could not publish stop request for ${req.params.id}:`, error?.message || error);
-    }
+    const now = new Date().toISOString();
     if (SUPABASE_ADMIN_CONFIGURED) {
-      const { error } = await supabase.from('streams').update({
-        status: 'stopping', updated_at: streams[index].updated_at,
-      }).eq('id', req.params.id).eq('user_id', req.streamUser.id);
-      if (error) return next(error);
+      let update = supabase.from('streams').update({ status: 'stopping', updated_at: now })
+        .eq('id', streamId).eq('user_id', req.streamUser.id).eq('status', streams[index].status);
+      update = streams[index].worker_node_id
+        ? update.eq('worker_node_id', streams[index].worker_node_id)
+        : update.is('worker_node_id', null);
+      update = streams[index].ffmpeg_pid == null ? update.is('ffmpeg_pid', null) : update.eq('ffmpeg_pid', streams[index].ffmpeg_pid);
+      const { data: claimed, error } = await update.select('id').maybeSingle();
+      if (error) throw error;
+      if (!claimed) return res.status(409).json({ success: false, error: 'Stream state changed; retry the stop request.' });
     }
+    streams[index] = { ...streams[index], status: 'stopping', updated_at: now };
+    writeStreams(streams);
+    await recordManualStop(streamId);
+    await dispatchStreamStop(streamId, 'Stream Stop');
     return res.status(202).json({
       success: true,
       status: 'stopping',
@@ -2680,24 +2742,25 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
 });
 
 app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req, res, next) => {
+  const streamId = req.params.id;
+  if (streamStopRequestsInFlight.has(streamId)) {
+    return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
+  }
+  streamStopRequestsInFlight.add(streamId);
   try {
     const streams = readStreams();
-    const authorized = getAuthorizedStream(req.streamUser, streams, req.params.id);
-    const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
+    const authorized = getAuthorizedStream(req.streamUser, streams, streamId);
+    const index = authorized ? streams.findIndex((stream) => stream.id === streamId) : -1;
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
 
-    const streamId = req.params.id;
     let freeProfile = null;
     if (SUPABASE_ADMIN_CONFIGURED) {
       const { data: persisted, error: lookupError } = await supabase.from('streams')
-        .select('id,user_id,worker_node_id,status')
-        .eq('id', streamId)
-        .eq('user_id', req.streamUser.id)
-        .maybeSingle();
+        .select('id,user_id,worker_node_id,status,ffmpeg_pid,updated_at')
+        .eq('id', streamId).eq('user_id', req.streamUser.id).maybeSingle();
       if (lookupError) throw lookupError;
       if (!persisted) return res.status(404).json({ success: false, error: 'Stream not found' });
-      streams[index].worker_node_id = persisted.worker_node_id;
-      streams[index].status = persisted.status;
+      Object.assign(streams[index], persisted);
       const { data: profile, error: profileError } = await supabase.from('profiles')
         .select('role,plan_tier,subscription_tier,expires_at,subscription_status,paid_plan_tier,paid_plan_expires_at')
         .eq('id', req.streamUser.id).maybeSingle();
@@ -2709,45 +2772,42 @@ app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req,
       return res.status(200).json({ success: true, status: currentStatus, alreadyStopped: true });
     }
     if (freeProfile && isFreeTierProfile(freeProfile) && currentStatus === 'stopping') {
+      await recordManualStop(streamId);
+      await dispatchStreamStop(streamId, 'Force Stop');
       return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
     }
+
     const now = new Date().toISOString();
     if (SUPABASE_ADMIN_CONFIGURED) {
-      let update = supabase.from('streams').update({
-        status: 'stopping', updated_at: now,
-      }).eq('id', streamId).eq('user_id', req.streamUser.id);
+      let update = supabase.from('streams').update({ status: 'stopping', updated_at: now })
+        .eq('id', streamId).eq('user_id', req.streamUser.id).eq('status', streams[index].status);
       update = streams[index].worker_node_id
         ? update.eq('worker_node_id', streams[index].worker_node_id)
         : update.is('worker_node_id', null);
+      update = streams[index].ffmpeg_pid == null ? update.is('ffmpeg_pid', null) : update.eq('ffmpeg_pid', streams[index].ffmpeg_pid);
       update = update.in('status', ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping', ...(freeProfile && isFreeTierProfile(freeProfile) ? [] : ['stopped', 'idle', 'failed', 'ERROR'])]);
       const { data: claimed, error } = await update.select('id').maybeSingle();
       if (error) throw error;
-      if (freeProfile && isFreeTierProfile(freeProfile) && !claimed) {
-        return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
+      if (!claimed && !(freeProfile && isFreeTierProfile(freeProfile) && currentStatus === 'stopping')) {
+        return res.status(409).json({ success: false, error: 'Stream state changed; retry the stop request.' });
       }
     }
-    await recordManualStop(streamId);
-    streams[index] = {
-      ...streams[index], status: 'stopping', updated_at: now,
-    };
+    streams[index] = { ...streams[index], status: 'stopping', updated_at: now };
     writeStreams(streams);
-    try {
-      const { redisClient } = await import('./queue.js');
-      await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId }));
-    } catch (error) {
-      console.error(`[Force Stop] Could not signal worker for ${streamId}:`, error?.message || error);
-    }
+    await recordManualStop(streamId);
+    await dispatchStreamStop(streamId, 'Force Stop');
     return res.status(202).json({
       success: true,
       status: 'stopping',
       message: 'Force-stop requested. The stream remains stopping until a worker confirms FFmpeg exit.',
     });
   } catch (error) {
-    console.error(`[Force Stop] Failed for ${req.params.id}:`, error?.message || error);
+    console.error(`[Force Stop] Failed for ${streamId}:`, error?.message || error);
     return next(error);
+  } finally {
+    streamStopRequestsInFlight.delete(streamId);
   }
 });
-
 app.get('/api/streams/:id/logs', (req, res) => {
   const stream = getAuthorizedStream(req.streamUser, readStreams(), req.params.id);
   if (!stream) return res.status(404).json({ success: false, error: 'Stream not found' });
