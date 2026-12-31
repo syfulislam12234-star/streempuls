@@ -199,6 +199,20 @@
   backdrop-filter: blur(18px);
 }
 
+.authenticated-shell header.authenticated-topbar .authenticated-nav-items > button {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.authenticated-shell header.authenticated-topbar > div > button {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .authenticated-shell aside > div:last-child {
   background-color: rgba(15, 10, 26, 0.9) !important;
   border-top: 1px solid rgba(255, 255, 255, 0.06);
