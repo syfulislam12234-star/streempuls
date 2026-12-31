@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Navbar } from './components/Navbar';
 import { StreamingDashboard } from './components/StreamingDashboard';
 import { countConfirmedLiveStreams } from './components/liveStreamStatus';
@@ -652,7 +653,7 @@ function MainApp() {
       )}
 
       {/* Plans & Billing Management Modal (Pop-up overlay with zero dead clicks) */}
-      {isPlanModalOpen && (
+      {isPlanModalOpen && createPortal(
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-3 sm:p-6 overflow-y-auto animate-in fade-in duration-200" onClick={() => setIsPlanModalOpen(false)}>
           <div role="dialog" aria-modal="true" aria-labelledby="plans-modal-title" className="relative w-full max-w-6xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl p-5 sm:p-7 my-auto max-h-[92vh] flex flex-col overflow-hidden" onClick={(event) => event.stopPropagation()}>
             {/* Modal Header */}
@@ -712,7 +713,8 @@ function MainApp() {
               />
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
       {/* Gmail Integration Modal */}
