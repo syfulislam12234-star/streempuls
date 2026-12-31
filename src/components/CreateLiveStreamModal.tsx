@@ -133,6 +133,7 @@ interface CreateLiveStreamModalProps {
   onSuccess: (stream: StreamRecord, autoStart: boolean) => void;
   editingStream?: StreamRecord | null;
   currentUser?: UserProfile | null;
+  initialVideoSourceMode?: 'upload' | 'library';
 }
 
 export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
@@ -141,6 +142,7 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
   onSuccess,
   editingStream,
   currentUser,
+  initialVideoSourceMode = 'library',
 }) => {
   const [step, setStep] = useState<1 | 2 | 3>(1);
 
@@ -184,6 +186,11 @@ export const CreateLiveStreamModal: React.FC<CreateLiveStreamModalProps> = ({
   }, []);
 
   // Initialize or prefill state
+  useEffect(() => {
+    if (!isOpen) return;
+    setVideoSourceMode(editingStream ? 'library' : initialVideoSourceMode);
+  }, [editingStream, initialVideoSourceMode, isOpen]);
+
   useEffect(() => {
     if (editingStream) {
       setSelectedVideoUrl(editingStream.video_url);

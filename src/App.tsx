@@ -447,6 +447,8 @@ function MainApp() {
           onToggleSidebarCollapse={() => setIsSidebarCollapsed((prev: boolean) => !prev)}
           onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
           onNavigateStudio={handleNavigateToStudio}
+          onNavigateVideoStore={handleNavigateToVideoStore}
+          onNavigateGameStore={handleNavigateToGameStore}
           isPlanModalOpen={isPlanModalOpen}
           onOpenCreateModal={() => setIsCreateModalOpen(true)}
           onOpenPlanModal={openPlansAndBilling}
@@ -456,7 +458,9 @@ function MainApp() {
           onOpenNotificationsModal={() => setIsNotificationsModalOpen(true)}
           onOpenFeatures={() => openDashboardInfo('features')}
           onOpenCompany={() => openDashboardInfo('company')}
-          onOpenCommunity={() => openDashboardInfo('community')}
+          onOpenCommunity={() => setIsCommunityOpen(true)}
+          onOpenSettings={() => openAuthModal('login')}
+          currentView={currentView}
           showDashboardNav={!isLoadingUser && Boolean(currentUser) && currentView === 'studio'}
           onLogout={handleLogout}
         />
@@ -516,6 +520,7 @@ function MainApp() {
                 setIsPlanModalOpen(false);
               }}
               onLogout={handleLogout}
+              onClose={() => setIsPlanModalOpen(false)}
               onOpenLegal={handleOpenLegal}
             />
           ) : (
@@ -530,6 +535,7 @@ function MainApp() {
               onOpenPlanModal={openPlansAndBilling}
               onOpenTutorials={() => setIsTutorialsModalOpen(true)}
               onOpenNotificationsModal={() => setIsNotificationsModalOpen(true)}
+              onUploadVideo={() => setIsCreateModalOpen(true)}
             />
           )}
         </main>

@@ -37,6 +37,7 @@ interface StreamingDashboardProps {
   onOpenPlanModal?: () => void;
   onOpenTutorials?: () => void;
   onOpenNotificationsModal?: () => void;
+  onUploadVideo?: () => void;
 }
 
 const LiveElapsedTimer: React.FC<{ startedAt: string | null }> = ({ startedAt }) => {
@@ -215,6 +216,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   onOpenPlanModal,
   onOpenTutorials,
   onOpenNotificationsModal,
+  onUploadVideo,
 }) => {
   const subscriptionTier = getSubscriptionTier(currentUser);
   const [quotaProfile, setQuotaProfile] = useState<UserProfile | null>(currentUser || null);
@@ -241,6 +243,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
   // Modal States
   const [editingStream, setEditingStream] = useState<StreamRecord | null>(null);
+  const [createVideoSourceMode, setCreateVideoSourceMode] = useState<'upload' | 'library'>('library');
   const [previewingStream, setPreviewingStream] = useState<{ title: string; videoUrl: string } | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
@@ -502,10 +505,11 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
             </p>
           </div>
 
-          <div className="shrink-0">
+          <div className="flex shrink-0 flex-wrap gap-3">
             <button
               onClick={() => {
                 setEditingStream(null);
+                setCreateVideoSourceMode('library');
                 setIsCreateModalOpen(true);
               }}
               className="w-full sm:w-auto flex items-center justify-center space-x-2 px-5 py-3 rounded-xl bg-red-600 hover:bg-red-500 text-white font-semibold text-xs sm:text-sm transition-colors cursor-pointer shadow-sm"
@@ -513,6 +517,20 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
               <Plus className="w-4 h-4 stroke-[2.5]" />
               <span>Create Stream</span>
             </button>
+            {onUploadVideo && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingStream(null);
+                  setCreateVideoSourceMode('upload');
+                  onUploadVideo();
+                }}
+                className="w-full sm:w-auto flex items-center justify-center space-x-2 px-5 py-3 rounded-xl border border-violet-300/20 bg-white/[0.04] text-slate-100 font-semibold text-xs sm:text-sm transition-colors hover:bg-violet-400/10"
+              >
+                <Video className="w-4 h-4" />
+                <span>Upload Video</span>
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -1040,6 +1058,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       {/* ==================================================================== */}
       <CreateLiveStreamModal
         isOpen={isCreateModalOpen}
+        initialVideoSourceMode={createVideoSourceMode}
         onClose={() => {
           setIsCreateModalOpen(false);
           setEditingStream(null);

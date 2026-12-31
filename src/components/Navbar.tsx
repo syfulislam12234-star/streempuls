@@ -1,16 +1,19 @@
 import React from 'react';
-import { Menu, Plus } from 'lucide-react';
+import { Bell, CreditCard, Gamepad2, Menu, Plus, Radio, Settings, ShoppingBag } from 'lucide-react';
 import { hasActiveSubscription, UserProfile } from '../services/apiClient';
 
 export interface NavbarProps {
   currentUser: UserProfile | null;
   activeStreamsCount: number;
   unreadNotificationsCount?: number;
-  currentView?: 'studio';
+  currentView: 'studio' | 'video-store' | 'game-store';
+  isPlanModalOpen?: boolean;
   isSidebarCollapsed?: boolean;
   onToggleSidebarCollapse?: () => void;
   onOpenMobileSidebar?: () => void;
-  onNavigateStudio?: () => void;
+  onNavigateStudio: () => void;
+  onNavigateVideoStore: () => void;
+  onNavigateGameStore: () => void;
   isPlanModalOpen?: boolean;
   onOpenCreateModal: () => void;
   onOpenPlanModal: () => void;
@@ -21,6 +24,7 @@ export interface NavbarProps {
   onOpenFeatures?: () => void;
   onOpenCompany?: () => void;
   onOpenCommunity?: () => void;
+  onOpenSettings: () => void;
   showDashboardNav: boolean;
   onLogout: () => void;
 }
@@ -33,6 +37,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleSidebarCollapse,
   onOpenMobileSidebar,
   onNavigateStudio,
+  currentView,
+  onNavigateVideoStore,
+  onNavigateGameStore,
   isPlanModalOpen = false,
   onOpenCreateModal,
   onOpenPlanModal,
@@ -43,6 +50,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenFeatures,
   onOpenCompany,
   onOpenCommunity,
+  onOpenSettings,
   showDashboardNav,
   onLogout,
 }) => {
@@ -100,11 +108,13 @@ export const Navbar: React.FC<NavbarProps> = ({
       </div>
       {showDashboardNav && (
         <nav aria-label="Dashboard navigation" className="dashboard-nav-pill mx-auto flex w-fit max-w-[calc(100%-1.5rem)] items-center justify-center gap-0.5 overflow-x-auto rounded-full border border-violet-200/15 bg-[#100b19]/90 px-1.5 py-1 shadow-[0_12px_36px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-xl sm:px-2">
-          <button type="button" onClick={onOpenFeatures} className="shrink-0 rounded-full px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-violet-400/10 hover:text-white sm:px-3">Features</button>
-          <button type="button" onClick={onOpenTutorials} className="shrink-0 rounded-full px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-violet-400/10 hover:text-white sm:px-3">Resources</button>
-          <button type="button" onClick={onOpenCompany} className="shrink-0 rounded-full px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-violet-400/10 hover:text-white sm:px-3">Company</button>
-          <button type="button" onClick={onOpenPlanModal} aria-current={isPlanModalOpen ? 'page' : undefined} className={`shrink-0 rounded-full px-2.5 py-2 text-xs font-semibold transition hover:bg-violet-400/10 hover:text-white sm:px-3 ${isPlanModalOpen ? 'bg-violet-400/15 text-white' : 'text-slate-200'}`}>Pricing</button>
-          <button type="button" onClick={onOpenCommunity} className="ml-0.5 shrink-0 rounded-full border border-violet-200/20 bg-white/[0.06] px-3 py-2 text-xs font-semibold text-white transition hover:border-violet-200/40 hover:bg-violet-400/10 sm:px-3.5">Community</button>
+          <button type="button" onClick={onNavigateStudio} aria-current={currentView === 'studio' && !isPlanModalOpen ? 'page' : undefined} className={`shrink-0 rounded-full px-2.5 py-2 text-xs font-medium transition hover:bg-violet-400/10 hover:text-white sm:px-3 ${currentView === 'studio' && !isPlanModalOpen ? 'bg-violet-400/15 text-white' : 'text-slate-200'}`}><Radio className="mr-1 inline h-3.5 w-3.5" />Studio</button>
+          <button type="button" onClick={onNavigateVideoStore} aria-current={currentView === 'video-store' ? 'page' : undefined} className={`shrink-0 rounded-full px-2.5 py-2 text-xs font-medium transition hover:bg-violet-400/10 hover:text-white sm:px-3 ${currentView === 'video-store' ? 'bg-violet-400/15 text-white' : 'text-slate-200'}`}><ShoppingBag className="mr-1 inline h-3.5 w-3.5" />Videos</button>
+          <button type="button" onClick={onNavigateGameStore} aria-current={currentView === 'game-store' ? 'page' : undefined} className={`shrink-0 rounded-full px-2.5 py-2 text-xs font-medium transition hover:bg-violet-400/10 hover:text-white sm:px-3 ${currentView === 'game-store' ? 'bg-violet-400/15 text-white' : 'text-slate-200'}`}><Gamepad2 className="mr-1 inline h-3.5 w-3.5" />Games</button>
+          <button type="button" onClick={onOpenPlanModal} aria-current={isPlanModalOpen ? 'page' : undefined} className={`shrink-0 rounded-full px-2.5 py-2 text-xs font-semibold transition hover:bg-violet-400/10 hover:text-white sm:px-3 ${isPlanModalOpen ? 'bg-violet-400/15 text-white' : 'text-slate-200'}`}><CreditCard className="mr-1 inline h-3.5 w-3.5" />Pricing</button>
+          <button type="button" onClick={onOpenReferralModal} className="shrink-0 rounded-full px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-violet-400/10 hover:text-white sm:px-3">Refer</button>
+          <button type="button" onClick={onOpenNotificationsModal} className="shrink-0 rounded-full px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-violet-400/10 hover:text-white sm:px-3"><Bell className="mr-1 inline h-3.5 w-3.5" />Alerts{unreadNotificationsCount > 0 ? ` (${unreadNotificationsCount})` : ''}</button>
+          <button type="button" onClick={onOpenSettings} className="shrink-0 rounded-full px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-violet-400/10 hover:text-white sm:px-3"><Settings className="mr-1 inline h-3.5 w-3.5" />Settings</button>
         </nav>
       )}
     </header>
