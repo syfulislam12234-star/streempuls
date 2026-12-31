@@ -1,12 +1,8 @@
 import React, { useState } from 'react';
 import {
   Check,
-  Zap,
   Lock,
   ArrowRight,
-  Radio,
-  Clock,
-  CheckCircle2,
   Loader2,
   LogOut,
   MessageCircle,
@@ -28,20 +24,15 @@ interface PlanSelectionScreenProps {
 }
 
 const PLAN_STYLES: Record<string, { label: string; card: string; badge: string; button: string }> = {
-  free: { label: 'text-emerald-400', card: 'bg-slate-900/80 border-emerald-800 hover:border-emerald-700', badge: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20', button: 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-emerald-950/60' },
-  weekly: { label: 'text-amber-400', card: 'bg-slate-900/80 border-amber-700 hover:border-amber-600', badge: 'bg-amber-500/10 text-amber-300 border-amber-500/20', button: 'bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white shadow-amber-950/60' },
-  basic: { label: 'text-blue-400', card: 'bg-slate-900/80 border-slate-800 hover:border-slate-700', badge: 'bg-blue-500/10 text-blue-300 border-blue-500/20', button: 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-blue-950/60' },
-  pro: { label: 'text-red-400', card: 'bg-slate-900 border-red-500 border-2 shadow-red-950/40 ring-4 ring-red-500/10', badge: 'bg-red-500/10 text-red-300 border-red-500/20', button: 'bg-gradient-to-r from-red-600 via-rose-600 to-red-600 hover:from-red-500 hover:to-rose-500 text-white shadow-red-950/80' },
-  business: { label: 'text-purple-400', card: 'bg-slate-900/80 border-slate-800 hover:border-slate-700', badge: 'bg-purple-500/10 text-purple-300 border-purple-500/20', button: 'bg-gradient-to-r from-purple-600 to-violet-600 hover:from-purple-500 hover:to-violet-500 text-white shadow-purple-950/60' },
+  free: { label: 'text-slate-100', card: 'border-white/10 bg-[#080a0f]/90 shadow-black/40 hover:border-white/20', badge: 'border-white/10 bg-white/5 text-slate-300', button: 'border border-white/15 bg-white/[0.04] text-slate-100 hover:bg-white/[0.09]' },
+  weekly: { label: 'text-slate-100', card: 'border-white/10 bg-[#080a0f]/90 shadow-black/40 hover:border-white/20', badge: 'border-white/10 bg-white/5 text-slate-300', button: 'border border-white/15 bg-white/[0.04] text-slate-100 hover:bg-white/[0.09]' },
+  basic: { label: 'text-slate-100', card: 'border-white/10 bg-[#080a0f]/90 shadow-black/40 hover:border-white/20', badge: 'border-white/10 bg-white/5 text-slate-300', button: 'border border-white/15 bg-white/[0.04] text-slate-100 hover:bg-white/[0.09]' },
+  pro: { label: 'text-slate-100', card: 'border-white/20 bg-[#0b0d12]/95 shadow-black/50 ring-1 ring-white/10', badge: 'border-white/15 bg-white/10 text-white', button: 'bg-white text-slate-950 hover:bg-slate-200 shadow-white/10' },
+  business: { label: 'text-slate-100', card: 'border-white/10 bg-[#080a0f]/90 shadow-black/40 hover:border-white/20', badge: 'border-white/10 bg-white/5 text-slate-300', button: 'border border-white/15 bg-white/[0.04] text-slate-100 hover:bg-white/[0.09]' },
 };
 
 function FeatureIcon({ feature }: { feature: string }) {
-  if (feature.toLowerCase().includes('watermark') && !feature.includes('Brand-Free')) return <Radio className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />;
-  if (feature.includes('Non-stop')) return <Zap className="w-4 h-4 text-amber-400 shrink-0" />;
-  if (feature.includes('Brand-Free')) return <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />;
-  if (feature.startsWith('No ')) return <span className="w-4 h-4 text-slate-500 shrink-0 text-center">✕</span>;
-  if (feature.toLowerCase().includes('free trial') || feature.toLowerCase().includes('hours total')) return <Clock className="w-4 h-4 text-amber-400 shrink-0" />;
-  return <Check className="w-4 h-4 text-emerald-400 shrink-0" />;
+  return <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.06]"><Check className="h-3 w-3 text-slate-200" /></span>;
 }
 
 function FeatureText({ feature }: { feature: string }) {
@@ -392,17 +383,17 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
 
       {/* Plans Header */}
       <div className="text-center max-w-3xl mx-auto space-y-2 mb-10">
-        <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
-          Subscription Plans &amp; Quotas
+        <h2 className="text-4xl sm:text-5xl font-extrabold text-white tracking-tight">
+          Pricing
         </h2>
         <p className="text-sm text-slate-400">
           Choose a plan for your stream slots, video storage, and streaming time.
         </p>
       </div>
 
-      {/* 4 Required Subscription Plan Cards */}
+      {/* Subscription Plan Cards */}
       <div className="relative mx-auto mb-12 w-full">
-        <div className="flex w-full flex-nowrap gap-6 overflow-x-auto overscroll-x-contain pt-5 pb-4 [mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)] [-webkit-mask-image:linear-gradient(to_right,transparent,black_2rem,black_calc(100%-2rem),transparent)]">
+        <div className="grid w-full grid-cols-1 gap-5 pt-4 pb-4 md:grid-cols-2 xl:grid-cols-3">
         {plans.filter((plan) => plan.is_active).map((plan) => {
           const planStorageGb = getPlanStorageLimitGb(plan.tier);
           const planWithEnforcedStorage = {
@@ -417,29 +408,24 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
           const displayedOriginalPriceBdt = plan.tier === 'basic' ? 1200 : plan.tier === 'pro' ? 4000 : plan.tier === 'business' ? 8000 : plan.price_bdt;
           const displayedDiscountedPriceBdt = plan.tier === 'basic' ? 800 : plan.tier === 'pro' ? 2680 : plan.tier === 'business' ? 5360 : plan.discounted_price_bdt ?? plan.discounted_price ?? plan.price_bdt;
           return (
-            <div key={plan.tier} className={`w-full max-w-[320px] shrink-0 relative rounded-3xl border p-6 flex flex-col justify-between transition-all duration-200 shadow-xl ${style.card}`}>
-              {plan.is_popular && <div className="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full bg-gradient-to-r from-red-600 to-rose-600 text-white text-[10px] font-extrabold uppercase tracking-wider shadow-sm">Most Popular</div>}
+            <div key={plan.tier} className={`relative flex min-h-[460px] flex-col justify-between overflow-hidden rounded-[1.75rem] border p-6 shadow-2xl backdrop-blur-xl transition-all duration-200 ${style.card}`}>
+              <div className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent" />
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className={`text-xs font-extrabold tracking-wider uppercase ${style.label}`}>{plan.display_name}</span>
-                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${isCurrentPlan ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : isExpiredPlan ? 'bg-red-500/15 text-red-300 border-red-500/30' : style.badge}`}>
-                    {isCurrentPlan ? 'Active Plan' : isExpiredPlan ? 'Renewal Due' : plan.badge_text}
-                  </span>
-                </div>
                 <div>
-                  <div className="text-[11px] font-semibold text-slate-400 mb-2">
-                    {plan.tier === 'free' ? 'Lifetime plan · 60 streamed minutes total' : `${plan.duration_days} ${plan.duration_days === 1 ? 'day' : 'days'} from activation`}
-                  </div>
+                  <span className={`text-xs font-extrabold tracking-wider uppercase ${style.label}`}>{plan.display_name}</span>
                   {plan.price_bdt > 0 && (plan.tier === 'basic' || plan.tier === 'pro' || plan.tier === 'business') && <div className="flex items-center gap-2 mb-1">
                     <span className="text-xs font-semibold text-slate-500 line-through">{displayedOriginalPriceBdt.toLocaleString()} BDT</span>
                     <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-extrabold tracking-wide">33% OFF</span>
                   </div>}
-                  <div className="flex items-baseline space-x-1"><span className="text-3xl font-extrabold text-white">{displayedDiscountedPriceBdt.toLocaleString()}</span><span className="text-sm font-semibold text-slate-400">BDT</span></div>
-                  <p className="text-xs text-slate-400 mt-1">{planWithEnforcedStorage.price_note}</p>
+                  <div className="flex items-baseline space-x-1"><span className="text-4xl font-extrabold tracking-tight text-white">{plan.tier === 'free' ? 'Free' : `${displayedDiscountedPriceBdt.toLocaleString()} BDT`}</span></div>
+                  <p className="text-xs text-slate-400 mt-2">{planWithEnforcedStorage.price_note}</p>
+                  <p className="text-[11px] font-semibold text-slate-500 mt-1">
+                    {plan.tier === 'free' ? 'Lifetime plan · 60 streamed minutes total' : `${plan.duration_days} ${plan.duration_days === 1 ? 'day' : 'days'} from activation`}
+                  </p>
                 </div>
-                <div className="pt-4 border-t border-slate-800 space-y-3 text-xs text-slate-300">
+                <div className="border-t border-white/10 pt-5 space-y-3 text-xs text-slate-300">
                   {planWithEnforcedStorage.features.map((feature) => (
-                    <div key={feature} className={`flex items-start space-x-2 ${feature.toLowerCase().includes('watermark') && !feature.includes('Brand-Free') ? 'text-slate-400 text-[11px] bg-slate-950/60 p-2.5 rounded-xl border border-slate-800/80' : ''}`}>
+                    <div key={feature} className="flex items-start gap-3 text-slate-300">
                       <FeatureIcon feature={feature} />
                       <FeatureText feature={feature} />
                     </div>
@@ -447,7 +433,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
                 </div>
               </div>
               <div className="pt-6">
-                <button onClick={isCurrentPlan ? onClose : plan.tier === 'free' ? handleActivateFree : () => handleOpenPaidCheckout(plan.tier)} disabled={isProcessing} className={`w-full py-3.5 px-4 rounded-2xl text-xs font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-md cursor-pointer flex items-center justify-center space-x-2 ${isCurrentPlan ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-950/60' : style.button}`}>
+                <button onClick={isCurrentPlan ? onClose : plan.tier === 'free' ? handleActivateFree : () => handleOpenPaidCheckout(plan.tier)} disabled={isProcessing} className={`w-full py-3.5 px-4 rounded-full text-xs font-bold transition-all duration-200 disabled:opacity-50 cursor-pointer flex items-center justify-center space-x-2 ${isCurrentPlan && plan.tier !== 'pro' ? 'border border-white/15 bg-white/[0.04] text-slate-100 hover:bg-white/[0.09]' : style.button}`}>
                   {isProcessing ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                   <span>{isCurrentPlan ? 'Return to Studio' : plan.tier === 'free' ? 'Activate Free Plan' : isExpiredPlan ? `Renew ${displayedDiscountedPriceBdt.toLocaleString()} BDT` : `Pay ${displayedDiscountedPriceBdt.toLocaleString()} BDT`}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
