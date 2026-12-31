@@ -366,12 +366,20 @@ function MainApp() {
               <span className="hidden sm:inline">StreamPulse</span>
             </button>
             <div className="flex min-w-0 items-center justify-center gap-1 overflow-x-auto text-[11px] text-slate-300 sm:gap-2 sm:text-xs">
+              <button type="button" onClick={() => currentUser ? handleNavigateToStudio() : openAuthModal('login')} className="whitespace-nowrap rounded-full border border-violet-300/20 bg-violet-400/[0.07] px-2.5 py-2 font-medium text-violet-100 transition hover:border-violet-300/40 hover:bg-violet-400/15 sm:px-3">Live Studio</button>
               <button type="button" onClick={() => scrollToLandingSection('features')} className="whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Features</button>
               <button type="button" onClick={() => scrollToLandingSection('resources')} className="whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Resources</button>
               <button type="button" onClick={() => scrollToLandingSection('company')} className="whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Company</button>
               <button type="button" onClick={() => scrollToLandingSection('pricing')} className="whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Pricing</button>
             </div>
-            <button type="button" onClick={() => setIsCommunityOpen(true)} className="shrink-0 rounded-full border border-violet-300/25 bg-white/[0.04] px-3 py-2 text-[11px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition hover:border-violet-300/50 hover:bg-violet-400/10 sm:px-4 sm:text-xs">Community</button>
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              <button type="button" onClick={() => setIsCommunityOpen(true)} className="rounded-full border border-violet-300/25 bg-white/[0.04] px-3 py-2 text-[11px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition hover:border-violet-300/50 hover:bg-violet-400/10 sm:px-4 sm:text-xs">Contact</button>
+              {currentUser ? (
+                <button type="button" onClick={handleNavigateToStudio} className="rounded-full border border-violet-300/35 bg-violet-500/15 px-3 py-2 text-[11px] font-semibold text-violet-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] transition hover:bg-violet-400/25 sm:px-4 sm:text-xs">Dashboard</button>
+              ) : (
+                <button type="button" onClick={() => openAuthModal('register')} className="rounded-full border border-violet-300/35 bg-gradient-to-r from-violet-500/25 to-purple-500/20 px-3 py-2 text-[11px] font-semibold text-white shadow-[0_4px_18px_rgba(139,92,246,0.18),inset_0_1px_0_rgba(255,255,255,0.14)] transition hover:border-violet-300/55 hover:from-violet-500/35 hover:to-purple-500/30 sm:px-4 sm:text-xs">Sign Up</button>
+              )}
+            </div>
           </nav>
 
           <main>
@@ -603,11 +611,14 @@ function MainApp() {
 
       </>
       )}
-      {currentUser && isCommunityOpen && (
+      {isCommunityOpen && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#05030a]/80 p-4 backdrop-blur-md" onClick={() => setIsCommunityOpen(false)}>
           <div role="dialog" aria-modal="true" aria-labelledby="community-title" onClick={(event) => event.stopPropagation()} className="authenticated-info-dialog w-full max-w-md rounded-3xl border border-white/10 bg-[#100d18]/95 p-6 text-white shadow-[0_24px_80px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-[18px]">
-            <div className="flex items-start justify-between"><div><span className="flex h-10 w-10 items-center justify-center rounded-2xl border border-violet-300/20 bg-violet-400/10 text-violet-200"><Headphones className="h-4 w-4" /></span><h2 id="community-title" className="mt-4 text-xl font-semibold">StreamPulse Community</h2><p className="mt-2 text-sm text-slate-400">Get product updates or reach our support team.</p></div><button type="button" onClick={() => setIsCommunityOpen(false)} aria-label="Close community dialog" className="rounded-xl p-2 text-slate-400 hover:bg-white/5 hover:text-white"><X className="h-4 w-4" /></button></div>
-            <div className="mt-6 grid gap-3"><button type="button" onClick={() => { setIsCommunityOpen(false); setIsTutorialsModalOpen(true); }} className="flex items-center justify-between rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-3 text-left text-sm text-slate-200 transition hover:border-violet-300/30 hover:bg-violet-400/[0.06]"><span className="flex items-center gap-3"><BookOpen className="h-4 w-4 text-violet-300" />Open setup guides</span><ArrowRight className="h-4 w-4 text-slate-500" /></button>{platformLinks.filter((link) => ['Telegram', 'WhatsApp'].some((name) => link.label.startsWith(name))).map(({ label, url, Icon }) => <a key={label} href={url} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-3 text-sm text-slate-200 transition hover:border-violet-300/30 hover:bg-violet-400/[0.06]"><span className="flex items-center gap-3"><Icon className="h-4 w-4 text-violet-300" />{label.startsWith('WhatsApp') ? 'Contact Support on WhatsApp' : 'Join Telegram Updates'}</span><ArrowRight className="h-4 w-4 text-slate-500" /></a>)}</div>
+            <div className="flex items-start justify-between"><div><span className="flex h-10 w-10 items-center justify-center rounded-2xl border border-violet-300/20 bg-violet-400/10 text-violet-200"><Headphones className="h-4 w-4" /></span><h2 id="community-title" className="mt-4 text-xl font-semibold">Contact StreamPulse</h2><p className="mt-2 text-sm text-slate-400">Reach our team through an available support channel.</p></div><button type="button" onClick={() => setIsCommunityOpen(false)} aria-label="Close contact dialog" className="rounded-xl p-2 text-slate-400 hover:bg-white/5 hover:text-white"><X className="h-4 w-4" /></button></div>
+            <div className="mt-6 grid gap-3">
+              {platformLinks.map(({ label, url, Icon }) => <a key={label} href={url} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-3 text-sm text-slate-200 transition hover:border-violet-300/30 hover:bg-violet-400/[0.06]"><span className="flex items-center gap-3"><Icon className="h-4 w-4 text-violet-300" />{label}</span><ArrowRight className="h-4 w-4 text-slate-500" /></a>)}
+              {platformLinks.length === 0 && <p className="rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-3 text-sm text-slate-400">Support links are not currently configured. Please check back later.</p>}
+            </div>
             <div className="mt-6 flex justify-end"><button type="button" onClick={() => setIsCommunityOpen(false)} className="rounded-full border border-white/10 bg-white/[0.05] px-5 py-2.5 text-sm font-medium text-white hover:bg-white/10">Back to Studio</button></div>
           </div>
         </div>
