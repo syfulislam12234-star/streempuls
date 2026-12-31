@@ -181,11 +181,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleSendResetCode = async () => {
     const normalizedEmail = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      setErrorMsg('Please enter a valid email address. / αª╕αªáαª┐αªò αªçαª«αºçαªçαª▓ αªáαª┐αªòαª╛αª¿αª╛ αªªαª┐αª¿αÑñ');
+      setErrorMsg('Please enter a valid email address. / সঠিক ইমেইল ঠিকানা দিন।');
       return;
     }
     if (resendCooldown > 0) {
-      setErrorMsg('Please wait before requesting another code. / αªåαª¼αª╛αª░ αªòαºïαªí αªÜαª╛αªçαªñαºç αªòαª┐αª¢αºüαªòαºìαª╖αªú αªàαª¬αºçαªòαºìαª╖αª╛ αªòαª░αºüαª¿αÑñ');
+      setErrorMsg('Please wait before requesting another code. / আবার কোড চাইতে কিছুক্ষণ অপেক্ষা করুন।');
       return;
     }
     setIsLoading(true);
@@ -194,9 +194,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const message = await apiClient.sendPasswordResetCode(normalizedEmail);
       setResetStep(2);
       setResendCooldown(60);
-      setNoticeMsg(`${message} Check your inbox. / αªçαª«αºçαªçαª▓ αªçαª¿αª¼αªòαºìαª╕ αªªαºçαªûαºüαª¿αÑñ`);
+      setNoticeMsg(`${message} Check your inbox. / ইমেইল ইনবক্স দেখুন।`);
     } catch (error: any) {
-      setErrorMsg(error?.message || 'Could not send the code. / αªòαºïαªí αª¬αª╛αªáαª╛αª¿αºï αª»αª╛αª»αª╝αª¿αª┐αÑñ');
+      setErrorMsg(error?.message || 'Could not send the code. / কোড পাঠানো যায়নি।');
     } finally {
       setIsLoading(false);
     }
@@ -204,11 +204,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleVerifyReset = async () => {
     if (!/^\d{6}$/.test(resetCode)) {
-      setErrorMsg('Enter the 6-digit code. / αº¼ αª╕αªéαªûαºìαª»αª╛αª░ αªòαºïαªí αªªαª┐αª¿αÑñ');
+      setErrorMsg('Enter the 6-digit code. / ৬ সংখ্যার কোড দিন।');
       return;
     }
     if (resetPassword.length < 8 || resetPassword !== resetConfirmPassword) {
-      setErrorMsg(resetPassword.length < 8 ? 'Password must be at least 8 characters. / αª¬αª╛αª╕αªôαª»αª╝αª╛αª░αºìαªí αªòαª«αª¬αªòαºìαª╖αºç αº« αªàαªòαºìαª╖αª░αºçαª░ αª╣αªñαºç αª╣αª¼αºçαÑñ' : 'Passwords do not match. / αª¬αª╛αª╕αªôαª»αª╝αª╛αª░αºìαªí αª«αª┐αª▓αª¢αºç αª¿αª╛αÑñ');
+      setErrorMsg(resetPassword.length < 8 ? 'Password must be at least 8 characters. / পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।' : 'Passwords do not match. / পাসওয়ার্ড মিলছে না।');
       return;
     }
     setIsLoading(true);
@@ -216,9 +216,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     try {
       const message = await apiClient.verifyPasswordReset(email.trim().toLowerCase(), resetCode, resetPassword);
       setResetStep(3);
-      setNoticeMsg(`${message} / αª¬αª╛αª╕αªôαª»αª╝αª╛αª░αºìαªí αª¬αª░αª┐αª¼αª░αºìαªñαª¿ αª╣αª»αª╝αºçαª¢αºçαÑñ αªÅαªûαª¿ αª╕αª╛αªçαª¿ αªçαª¿ αªòαª░αºüαª¿αÑñ`);
+      setNoticeMsg(`${message} / পাসওয়ার্ড পরিবর্তন হয়েছে। এখন সাইন ইন করুন।`);
     } catch (error: any) {
-      setErrorMsg(error?.message || 'Could not reset your password. / αª¬αª╛αª╕αªôαª»αª╝αª╛αª░αºìαªí αª¬αª░αª┐αª¼αª░αºìαªñαª¿ αªòαª░αª╛ αª»αª╛αª»αª╝αª¿αª┐αÑñ');
+      setErrorMsg(error?.message || 'Could not reset your password. / পাসওয়ার্ড পরিবর্তন করা যায়নি।');
     } finally {
       setIsLoading(false);
     }
@@ -247,14 +247,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             onClick={handleClose}
             className="text-slate-400 hover:text-white text-sm cursor-pointer"
           >
-            Γ£ò
+            ×
           </button>
         </div>
 
         {errorMsg && (
           <div className="p-3 rounded-xl bg-red-950/80 border border-red-800 text-red-200 text-xs flex items-center justify-between">
             <span>{errorMsg}</span>
-            <button onClick={() => setErrorMsg(null)} className="text-red-400 font-bold ml-2">Γ£ò</button>
+            <button onClick={() => setErrorMsg(null)} className="text-red-400 font-bold ml-2">×</button>
           </div>
         )}
 
@@ -268,31 +268,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* Form */}
         {mode === 'login' && resetStep === 1 ? (
           <div className="space-y-4 rounded-xl border border-slate-700 bg-slate-950/60 p-4">
-            <p className="text-xs text-slate-300">Enter your account email. WeΓÇÖll send a 6-digit reset code if an account exists. / αªåαª¬αª¿αª╛αª░ αªçαª«αºçαªçαª▓ αªªαª┐αª¿αÑñ αªàαºìαª»αª╛αªòαª╛αªëαª¿αºìαªƒ αªÑαª╛αªòαª▓αºç αº¼ αª╕αªéαªûαºìαª»αª╛αª░ αªòαºïαªí αª¬αª╛αªáαª╛αª¿αºï αª╣αª¼αºçαÑñ</p>
-            <label className="text-xs font-semibold text-slate-300 block">Email Address / αªçαª«αºçαªçαª▓</label>
+            <p className="text-xs text-slate-300">Enter your account email. We’ll send a 6-digit reset code if an account exists. / আপনার ইমেইল দিন। অ্যাকাউন্ট থাকলে ৬ সংখ্যার রিসেট কোড পাঠানো হবে।</p>
+            <label className="text-xs font-semibold text-slate-300 block">Email Address / ইমেইল ঠিকানা</label>
             <input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="user@example.com" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
             <button type="button" disabled={isLoading} onClick={() => { void handleSendResetCode(); }} className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center">
-              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Send code / αªòαºïαªí αª¬αª╛αªáαª╛αª¿'}
+              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Send code / কোড পাঠান'}
             </button>
-            <button type="button" onClick={() => { clearResetFlow(); setErrorMsg(null); setNoticeMsg(null); }} className="w-full text-xs text-slate-400 hover:text-white">Back to sign in / αª╕αª╛αªçαª¿ αªçαª¿-αªÅ αª½αª┐αª░αºüαª¿</button>
+            <button type="button" onClick={() => { clearResetFlow(); setErrorMsg(null); setNoticeMsg(null); }} className="w-full text-xs text-slate-400 hover:text-white">Back to sign in / সাইন ইন-এ ফিরুন</button>
           </div>
         ) : mode === 'login' && resetStep === 2 ? (
           <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/60 p-4">
-            <p className="text-xs text-slate-300">Enter the code sent to {email}. / {email} αªáαª┐αªòαª╛αª¿αª╛αª»αª╝ αª¬αª╛αªáαª╛αª¿αºï αªòαºïαªí αªªαª┐αª¿αÑñ</p>
-            <label className="text-xs font-semibold text-slate-300 block">6-digit email code / αº¼ αª╕αªéαªûαºìαª»αª╛αª░ αªòαºïαªí</label>
+            <p className="text-xs text-slate-300">Enter the code sent to {email}. / {email} ঠিকানায় পাঠানো কোড দিন।</p>
+            <label className="text-xs font-semibold text-slate-300 block">6-digit email code / ৬ সংখ্যার ইমেইল কোড</label>
             <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={resetCode} onChange={(event) => setResetCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
-            <label className="text-xs font-semibold text-slate-300 block">New password / αª¿αªñαºüαª¿ αª¬αª╛αª╕αªôαª»αª╝αª╛αª░αºìαªí</label>
+            <label className="text-xs font-semibold text-slate-300 block">New password / নতুন পাসওয়ার্ড</label>
             <input type="password" autoComplete="new-password" value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
-            <label className="text-xs font-semibold text-slate-300 block">Confirm password / αª¬αª╛αª╕αªôαª»αª╝αª╛αª░αºìαªí αª¿αª┐αª╢αºìαªÜαª┐αªñ αªòαª░αºüαª¿</label>
+            <label className="text-xs font-semibold text-slate-300 block">Confirm password / পাসওয়ার্ড নিশ্চিত করুন</label>
             <input type="password" autoComplete="new-password" value={resetConfirmPassword} onChange={(event) => setResetConfirmPassword(event.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
             <div className="flex items-center justify-between">
-              <button type="button" disabled={isLoading} onClick={handleVerifyReset} className="text-xs font-semibold text-emerald-300 hover:text-emerald-200">Verify & reset / αª¬αª░αª┐αª¼αª░αºìαªñαª¿ αªòαª░αºüαª¿</button>
-              <button type="button" disabled={isLoading || resendCooldown > 0} onClick={() => { void handleSendResetCode(); }} className="text-xs text-slate-400 hover:text-white disabled:opacity-50">{resendCooldown > 0 ? `Resend in ${resendCooldown}s / ${resendCooldown} αª╕αºçαªòαºçαª¿αºìαªí αª¬αª░` : 'Resend code / αªåαª¼αª╛αª░ αª¬αª╛αªáαª╛αª¿'}</button>
+              <button type="button" disabled={isLoading} onClick={handleVerifyReset} className="text-xs font-semibold text-emerald-300 hover:text-emerald-200">Verify & reset / যাচাই করে পরিবর্তন করুন</button>
+              <button type="button" disabled={isLoading || resendCooldown > 0} onClick={() => { void handleSendResetCode(); }} className="text-xs text-slate-400 hover:text-white disabled:opacity-50">{resendCooldown > 0 ? `Resend in ${resendCooldown}s / ${resendCooldown} সেকেন্ড পর` : 'Resend code / আবার কোড পাঠান'}</button>
             </div>
-            <button type="button" disabled={isLoading} onClick={() => { setResetStep(1); setResetCode(''); setResetPassword(''); setResetConfirmPassword(''); setResendCooldown(0); setErrorMsg(null); setNoticeMsg(null); }} className="w-full text-left text-xs text-slate-400 hover:text-white">Back / Change email ┬╖ αªçαª«αºçαªçαª▓ αª¬αª░αª┐αª¼αª░αºìαªñαª¿</button>
+            <button type="button" disabled={isLoading} onClick={() => { setResetStep(1); setResetCode(''); setResetPassword(''); setResetConfirmPassword(''); setResendCooldown(0); setErrorMsg(null); setNoticeMsg(null); }} className="w-full text-left text-xs text-slate-400 hover:text-white">Back / Change email · ইমেইল পরিবর্তন</button>
           </div>
         ) : mode === 'login' && resetStep === 3 ? (
-          <button type="button" onClick={() => { clearResetFlow(); setNoticeMsg(null); setErrorMsg(null); }} className="w-full text-xs font-semibold text-emerald-300">Back to sign in / αª╕αª╛αªçαª¿ αªçαª¿ αªòαª░αºüαª¿</button>
+          <button type="button" onClick={() => { clearResetFlow(); setNoticeMsg(null); setErrorMsg(null); }} className="w-full text-xs font-semibold text-emerald-300">Back to sign in / সাইন ইন করুন</button>
         ) : <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'register' && (
             <div className="space-y-1">
@@ -401,7 +401,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </form>}
 
-        {mode === 'login' && resetStep === 0 && <button type="button" onClick={() => { clearResetFlow(); setErrorMsg(null); setNoticeMsg(null); setResetStep(1); }} className="w-full text-right text-xs text-red-300 hover:text-red-200">Forgot password? / αª¬αª╛αª╕αªôαª»αª╝αª╛αª░αºìαªí αª¡αºüαª▓αºç αªùαºçαª¢αºçαª¿?</button>}
+        {mode === 'login' && resetStep === 0 && <button type="button" onClick={() => { clearResetFlow(); setErrorMsg(null); setNoticeMsg(null); setResetStep(1); }} className="w-full text-right text-xs text-red-300 hover:text-red-200">Forgot password? / পাসওয়ার্ড ভুলে গেছেন?</button>}
 
         {/* Toggle between Register & Login */}
         <>
@@ -422,7 +422,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             >
               {mode === 'register'
                 ? 'Already have an account? Sign In'
-                : resetStep > 0 ? 'Back to Sign In / αª╕αª╛αªçαª¿ αªçαª¿-αªÅ αª½αª┐αª░αºüαª¿' : 'New to StreamPulse? Create Account / Sign Up'}
+                : resetStep > 0 ? 'Back to Sign In / সাইন ইন-এ ফিরুন' : 'New to StreamPulse? Create Account / Sign Up'}
             </button>
           </div>
         </>
