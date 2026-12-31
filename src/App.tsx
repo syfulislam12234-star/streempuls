@@ -5,7 +5,6 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Navbar } from './components/Navbar';
-import { Sidebar } from './components/Sidebar';
 import { StreamingDashboard } from './components/StreamingDashboard';
 import { countConfirmedLiveStreams } from './components/liveStreamStatus';
 import { VideoStore } from './components/VideoStore';
@@ -103,8 +102,6 @@ function MainApp() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [subscriptionCheckNow, setSubscriptionCheckNow] = useState(() => Date.now());
   const [isLoadingUser, setIsLoadingUser] = useState<boolean>(true);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
-  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState<boolean>(false);
   const [activeStreamsCount, setActiveStreamsCount] = useState<number>(0);
   const liveCountRequestRef = useRef(0);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
@@ -145,6 +142,12 @@ function MainApp() {
   const handleNavigateToGameStore = () => {
     setCurrentView('game-store');
     if (window.location.pathname !== '/game-store') window.history.pushState({}, '', '/game-store');
+    setIsPlanModalOpen(false);
+  };
+
+  const handleNavigateToStudio = () => {
+    setCurrentView('studio');
+    if (window.location.pathname !== '/') window.history.pushState({}, '', '/');
     setIsPlanModalOpen(false);
   };
 
@@ -230,12 +233,6 @@ function MainApp() {
     setIsGmailModalOpen(false);
     setIsLegalModalOpen(false);
     setIsTutorialsModalOpen(true);
-  };
-
-  const handleNavigateToStudio = () => {
-    setCurrentView('studio');
-    if (window.location.pathname !== '/') window.history.pushState({}, '', '/');
-    setIsPlanModalOpen(false);
   };
 
   const openLandingSignup = () => {
@@ -350,7 +347,6 @@ function MainApp() {
     await apiClient.logoutUser();
     setCurrentUser(null);
     setIsPlanModalOpen(false);
-    setIsMobileSidebarOpen(false);
     openAuthModal('login');
   };
 
@@ -413,63 +409,22 @@ function MainApp() {
         </div>
       ) : (
       <>
-      {/* Sleek, Collapsible Modern Side Navigation Bar (Sidebar) */}
-      <Sidebar
-        currentUser={currentUser}
-        activeStreamsCount={activeStreamsCount}
-        unreadNotificationsCount={unreadNotificationsCount}
-        isCollapsed={isSidebarCollapsed}
-        onToggleCollapse={() => setIsSidebarCollapsed((prev: boolean) => !prev)}
-        isMobileOpen={isMobileSidebarOpen}
-        onCloseMobile={() => setIsMobileSidebarOpen(false)}
-        onOpenMobile={() => setIsMobileSidebarOpen(true)}
-        onNavigateStudio={handleNavigateToStudio}
-        currentView={currentView}
-        onNavigateVideoStore={handleNavigateToVideoStore}
-        onNavigateGameStore={handleNavigateToGameStore}
-        isPlanModalOpen={isPlanModalOpen}
-        onOpenCreateModal={() => setIsCreateModalOpen(true)}
-        onOpenPlanModal={openPlansAndBilling}
-        onOpenAuthModal={() => openAuthModal('login')}
-        onOpenReferralModal={() => setIsReferralModalOpen(true)}
-        onOpenTutorials={() => setIsTutorialsModalOpen(true)}
-        onOpenNotificationsModal={() => setIsNotificationsModalOpen(true)}
-        onOpenGmail={() => setIsGmailModalOpen(true)}
-        onOpenLegal={handleOpenLegal}
-        onLogout={handleLogout}
-      />
-
-      {/* Main Content Area adjusting dynamically with left margin so it never overlaps sidebar */}
-      <div
-        className={`flex-1 flex flex-col min-w-0 transition-all duration-300 ease-in-out ${
-          isSidebarCollapsed ? 'lg:pl-[88px]' : 'lg:pl-64'
-        }`}
-      >
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col">
         {/* Unified Top Navigation Bar across both Mobile and Desktop */}
         <Navbar
           currentUser={currentUser}
           activeStreamsCount={activeStreamsCount}
           unreadNotificationsCount={unreadNotificationsCount}
-          isSidebarCollapsed={isSidebarCollapsed}
-          onToggleSidebarCollapse={() => setIsSidebarCollapsed((prev: boolean) => !prev)}
-          onOpenMobileSidebar={() => setIsMobileSidebarOpen(true)}
           onNavigateStudio={handleNavigateToStudio}
           onNavigateVideoStore={handleNavigateToVideoStore}
           onNavigateGameStore={handleNavigateToGameStore}
           isPlanModalOpen={isPlanModalOpen}
           onOpenCreateModal={() => setIsCreateModalOpen(true)}
           onOpenPlanModal={openPlansAndBilling}
-          onOpenAuthModal={() => openAuthModal('login')}
           onOpenReferralModal={() => setIsReferralModalOpen(true)}
-          onOpenTutorials={openDashboardResources}
           onOpenNotificationsModal={() => setIsNotificationsModalOpen(true)}
-          onOpenFeatures={() => openDashboardInfo('features')}
-          onOpenCompany={() => openDashboardInfo('company')}
-          onOpenCommunity={() => setIsCommunityOpen(true)}
-          onOpenSettings={() => openAuthModal('login')}
+          onOpenSettings={() => setIsGmailModalOpen(true)}
           currentView={currentView}
-          showDashboardNav={!isLoadingUser && Boolean(currentUser) && currentView === 'studio'}
-          onLogout={handleLogout}
         />
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
           {isLoadingUser ? (
