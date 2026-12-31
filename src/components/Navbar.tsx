@@ -18,6 +18,10 @@ export interface NavbarProps {
   onOpenReferralModal?: () => void;
   onOpenTutorials?: () => void;
   onOpenNotificationsModal?: () => void;
+  onOpenFeatures?: () => void;
+  onOpenCompany?: () => void;
+  onOpenCommunity?: () => void;
+  showDashboardNav: boolean;
   onLogout: () => void;
 }
 
@@ -36,13 +40,17 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenReferralModal,
   onOpenTutorials,
   onOpenNotificationsModal,
+  onOpenFeatures,
+  onOpenCompany,
+  onOpenCommunity,
+  showDashboardNav,
   onLogout,
 }) => {
   const isPlanActive = hasActiveSubscription(currentUser);
 
   return (
-    <header className="bg-slate-950/90 backdrop-blur-md sticky top-0 z-40 h-16 shrink-0 transition-all">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-full flex items-center justify-between">
+    <header className="authenticated-topbar bg-slate-950/90 backdrop-blur-md sticky top-0 z-40 shrink-0 transition-all">
+      <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 min-h-16 flex items-center justify-between gap-3">
         {onOpenMobileSidebar && (
           <button
             type="button"
@@ -90,6 +98,15 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         </div>
       </div>
+      {showDashboardNav && (
+        <nav aria-label="Dashboard navigation" className="dashboard-nav-pill mx-auto flex w-fit max-w-[calc(100%-1.5rem)] items-center justify-center gap-0.5 overflow-x-auto rounded-full border border-violet-200/15 bg-[#100b19]/90 px-1.5 py-1 shadow-[0_12px_36px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-xl sm:px-2">
+          <button type="button" onClick={onOpenFeatures} className="shrink-0 rounded-full px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-violet-400/10 hover:text-white sm:px-3">Features</button>
+          <button type="button" onClick={onOpenTutorials} className="shrink-0 rounded-full px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-violet-400/10 hover:text-white sm:px-3">Resources</button>
+          <button type="button" onClick={onOpenCompany} className="shrink-0 rounded-full px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-violet-400/10 hover:text-white sm:px-3">Company</button>
+          <button type="button" onClick={onOpenPlanModal} aria-current={isPlanModalOpen ? 'page' : undefined} className={`shrink-0 rounded-full px-2.5 py-2 text-xs font-semibold transition hover:bg-violet-400/10 hover:text-white sm:px-3 ${isPlanModalOpen ? 'bg-violet-400/15 text-white' : 'text-slate-200'}`}>Pricing</button>
+          <button type="button" onClick={onOpenCommunity} className="ml-0.5 shrink-0 rounded-full border border-violet-200/20 bg-white/[0.06] px-3 py-2 text-xs font-semibold text-white transition hover:border-violet-200/40 hover:bg-violet-400/10 sm:px-3.5">Community</button>
+        </nav>
+      )}
     </header>
   );
 };

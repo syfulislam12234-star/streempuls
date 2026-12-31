@@ -486,7 +486,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
   const maxActiveStreams = subscriptionTier === 'business' ? 5 : subscriptionTier === 'pro' ? 3 : 1;
 
   const renderDashboard = () => (
-    <div className="space-y-8">
+    <div className="space-y-8 text-[15px] sm:text-base">
       {/* ==================================================================== */}
       {/* ==================================================================== */}
       {/* Cloud Studio Workspace Header                                         */}
@@ -494,10 +494,10 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       <section className="rounded-2xl bg-slate-900 border border-slate-700 p-6 sm:p-8">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
-            <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
+            <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
               Live Broadcasting Studio
             </h1>
-            <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+            <p className="text-sm sm:text-base text-slate-400 leading-relaxed">
               Create and manage your broadcasts.
             </p>
           </div>
@@ -534,49 +534,49 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       {/* Studio Metrics & Infrastructure Health Overview                       */}
       {/* ==================================================================== */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
-          <div className="text-[11px] font-medium text-slate-400">Active Broadcasts</div>
-          <div className="text-lg font-bold text-white font-mono flex items-center space-x-2">
+        <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-1.5">
+          <div className="text-sm font-medium text-slate-400">Active Broadcasts</div>
+          <div className="text-2xl font-bold text-white font-mono flex items-center space-x-2">
             <span>{liveStreams.length}</span>
-            <span className="text-xs font-normal text-slate-500">
+            <span className="text-sm font-normal text-slate-500">
               / {maxActiveStreams} Slots
             </span>
           </div>
-          <div className="text-[11px] text-emerald-400 flex items-center space-x-1">
+          <div className="text-sm text-emerald-400 flex items-center space-x-1">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
             <span>Broadcast Engine Active</span>
           </div>
         </div>
 
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
-          <div className="text-[11px] font-medium text-slate-400">Total Configured</div>
-          <div className="text-lg font-bold text-white font-mono">
+        <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-1.5">
+          <div className="text-sm font-medium text-slate-400">Total Configured</div>
+          <div className="text-2xl font-bold text-white font-mono">
             {streams.length}
           </div>
-          <div className="text-[11px] text-slate-400">
+          <div className="text-sm text-slate-400">
             {readyStreams.length} Standby / Scheduled
           </div>
         </div>
 
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
-          <div className="text-[11px] font-medium text-slate-400">Subscription Tier</div>
-          <div className="text-lg font-bold text-white capitalize">
+        <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-1.5">
+          <div className="text-sm font-medium text-slate-400">Subscription Tier</div>
+          <div className="text-2xl font-bold text-white capitalize">
             {subscriptionTier}
           </div>
-          <div className="text-[11px] text-slate-400">
+          <div className="text-sm text-slate-400">
             {tierLimits.hour_limit && tierLimits.hour_limit > 0
               ? `${tierLimits.hour_limit} Hours Quota`
               : 'Continuous Unmetered'}
           </div>
         </div>
 
-        <div className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
-          <div className="text-[11px] font-medium text-slate-400">Platform Health</div>
-          <div className="text-lg font-bold text-emerald-400 flex items-center space-x-1.5">
+        <div className="p-5 sm:p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-1.5">
+          <div className="text-sm font-medium text-slate-400">Platform Health</div>
+          <div className="text-xl sm:text-2xl font-bold text-emerald-400 flex items-center space-x-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-400" />
             <span>Operational</span>
           </div>
-          <div className="text-[11px] text-slate-400">
+          <div className="text-sm text-slate-400">
             Adaptive FFmpeg Output
           </div>
         </div>
@@ -607,7 +607,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
       {/* Active Subscription & Purchased Limits Status Banner */}
       {/* ==================================================================== */}
       {currentUser && (
-        <div className="p-4 sm:p-5 rounded-3xl bg-slate-900/90 border border-slate-800 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="p-5 sm:p-6 rounded-3xl bg-slate-900/90 border border-slate-800 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-5">
           <div className="flex items-start sm:items-center space-x-3.5">
             <div
               className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border ${
@@ -625,24 +625,24 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
 
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-extrabold text-white tracking-tight">
+                <span className="text-base sm:text-lg font-extrabold text-white tracking-tight">
                   {subscriptionTier?.toUpperCase() ?? 'BASIC'} PLAN
                 </span>
-                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-800/60 font-bold">
+                <span className="text-xs font-mono uppercase px-2.5 py-1 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-800/60 font-bold">
                   Status: Active (Unlocked)
                 </span>
                 {isBrandFree ? (
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                  <span className="text-xs px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
                     Brand-Free
                   </span>
                 ) : (
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-950/80 text-amber-300 border border-amber-800/60">
+                  <span className="text-xs px-2.5 py-1 rounded-full bg-amber-950/80 text-amber-300 border border-amber-800/60">
                     Watermarked (Trial)
                   </span>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-slate-400">
                 <span className="flex items-center space-x-1">
                   <span className="text-slate-200 font-semibold">Active: {liveStreams.length} / {maxActiveStreams}</span>
                   <span>Streams</span>
@@ -653,8 +653,8 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
                   <span>Videos</span>
                 </span>
                 <span>&middot;</span>
-                <span className="flex items-center space-x-1.5 text-sky-400 font-mono text-[11px] bg-sky-950/40 px-2 py-0.5 rounded-md border border-sky-800/40">
-                  <Cloud className="w-3 h-3 text-sky-400" />
+                <span className="flex items-center space-x-1.5 text-sky-400 font-mono text-xs bg-sky-950/40 px-2.5 py-1 rounded-md border border-sky-800/40">
+                  <Cloud className="w-3.5 h-3.5 text-sky-400" />
                   <span>R2 Direct Upload: Active</span>
                 </span>
               </div>
@@ -665,7 +665,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
             {onOpenTutorials && (
               <button
                 onClick={onOpenTutorials}
-                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 hover:text-white border border-slate-700 transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-md cursor-pointer flex items-center space-x-1.5"
+                className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-slate-200 hover:text-white border border-slate-700 transition-colors cursor-pointer flex items-center space-x-2"
                 title="Watch Video Guides & 24/7 Setup Tutorials"
               >
                 <BookOpen className="w-3.5 h-3.5 text-red-400" />
@@ -675,7 +675,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
             {onOpenNotificationsModal && (
               <button
                 onClick={onOpenNotificationsModal}
-                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 hover:text-white border border-slate-700 transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-md cursor-pointer flex items-center space-x-1.5"
+                className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-slate-200 hover:text-white border border-slate-700 transition-colors cursor-pointer flex items-center space-x-2"
                 title="Automated Expiry & 1-Click Renewal Alerts"
               >
                 <Bell className="w-3.5 h-3.5 text-red-400" />
@@ -685,7 +685,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
             {onOpenPlanModal && (
               <button
                 onClick={onOpenPlanModal}
-                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 hover:text-white border border-slate-700 transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-md cursor-pointer flex items-center space-x-1.5"
+                className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-slate-200 hover:text-white border border-slate-700 transition-colors cursor-pointer flex items-center space-x-2"
               >
                 <Zap className="w-3.5 h-3.5 text-amber-400" />
                 <span>Change Plan</span>
@@ -702,7 +702,7 @@ export const StreamingDashboard: React.FC<StreamingDashboardProps> = ({
         {/* Section Header */}
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-3">
-            <h2 className="text-xl font-bold text-white tracking-tight">Your Broadcasts</h2>
+            <h2 className="text-2xl font-bold text-white tracking-tight">Your Broadcasts</h2>
             <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
               {streams.length} total
             </span>

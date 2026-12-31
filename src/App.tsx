@@ -116,6 +116,8 @@ function MainApp() {
   const [authModalMode, setAuthModalMode] = useState<AuthMode>('login');
   const [landingEmail, setLandingEmail] = useState('');
   const [isCommunityOpen, setIsCommunityOpen] = useState(false);
+  const [isFeaturesOpen, setIsFeaturesOpen] = useState(false);
+  const [isCompanyOpen, setIsCompanyOpen] = useState(false);
   const [isNotificationsModalOpen, setIsNotificationsModalOpen] = useState<boolean>(false);
   const [isTutorialsModalOpen, setIsTutorialsModalOpen] = useState<boolean>(false);
   const [isGmailModalOpen, setIsGmailModalOpen] = useState<boolean>(false);
@@ -133,12 +135,6 @@ function MainApp() {
       ? [{ label: `WhatsApp: ${platformSettings.whatsapp_number}`, url: `https://wa.me/${whatsappDigits}`, Icon: MessageCircle, iconClassName: 'text-emerald-400' }]
       : []),
   ].filter((link) => Boolean(link.url));
-
-  const handleNavigateToStudio = () => {
-    setCurrentView('studio');
-    if (window.location.pathname !== '/') window.history.pushState({}, '', '/');
-    setIsPlanModalOpen(false);
-  };
 
   const handleNavigateToVideoStore = () => {
     setCurrentView('video-store');
@@ -195,9 +191,52 @@ function MainApp() {
   };
 
   const openPlansAndBilling = () => {
-    setIsMobileSidebarOpen(false);
-    setIsReferralModalOpen(false);
+    handleNavigateToStudio();
+    setIsCommunityOpen(false);
+    setIsNotificationsModalOpen(false);
+    setIsGmailModalOpen(false);
+    setIsLegalModalOpen(false);
+    setIsFeaturesOpen(false);
+    setIsCompanyOpen(false);
+    setIsTutorialsModalOpen(false);
     setIsPlanModalOpen(true);
+  };
+
+  const closeDashboardInfoOverlays = () => {
+    setIsFeaturesOpen(false);
+    setIsCompanyOpen(false);
+    setIsCommunityOpen(false);
+  };
+
+  const openDashboardInfo = (dialog: 'features' | 'company' | 'community') => {
+    setIsPlanModalOpen(false);
+    setIsTutorialsModalOpen(false);
+    setIsReferralModalOpen(false);
+    setIsNotificationsModalOpen(false);
+    setIsGmailModalOpen(false);
+    setIsLegalModalOpen(false);
+    closeDashboardInfoOverlays();
+    if (dialog === 'features') setIsFeaturesOpen(true);
+    if (dialog === 'company') setIsCompanyOpen(true);
+    if (dialog === 'community') setIsCommunityOpen(true);
+  };
+
+  const openDashboardResources = () => {
+    setIsPlanModalOpen(false);
+    setIsFeaturesOpen(false);
+    setIsCompanyOpen(false);
+    setIsCommunityOpen(false);
+    setIsReferralModalOpen(false);
+    setIsNotificationsModalOpen(false);
+    setIsGmailModalOpen(false);
+    setIsLegalModalOpen(false);
+    setIsTutorialsModalOpen(true);
+  };
+
+  const handleNavigateToStudio = () => {
+    setCurrentView('studio');
+    if (window.location.pathname !== '/') window.history.pushState({}, '', '/');
+    setIsPlanModalOpen(false);
   };
 
   const openLandingSignup = () => {
@@ -413,8 +452,12 @@ function MainApp() {
           onOpenPlanModal={openPlansAndBilling}
           onOpenAuthModal={() => openAuthModal('login')}
           onOpenReferralModal={() => setIsReferralModalOpen(true)}
-          onOpenTutorials={() => setIsTutorialsModalOpen(true)}
+          onOpenTutorials={openDashboardResources}
           onOpenNotificationsModal={() => setIsNotificationsModalOpen(true)}
+          onOpenFeatures={() => openDashboardInfo('features')}
+          onOpenCompany={() => openDashboardInfo('company')}
+          onOpenCommunity={() => openDashboardInfo('community')}
+          showDashboardNav={!isLoadingUser && Boolean(currentUser) && currentView === 'studio'}
           onLogout={handleLogout}
         />
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
@@ -555,12 +598,31 @@ function MainApp() {
 
       </>
       )}
-      {isCommunityOpen && (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-[#05030a]/80 p-4 backdrop-blur-md" onClick={() => setIsCommunityOpen(false)}>
-          <div role="dialog" aria-modal="true" aria-labelledby="community-title" onClick={(event) => event.stopPropagation()} className="w-full max-w-md rounded-3xl border border-white/10 bg-[#100d18]/95 p-6 text-white shadow-[0_24px_80px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-[18px]">
+      {currentUser && isCommunityOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#05030a]/80 p-4 backdrop-blur-md" onClick={() => setIsCommunityOpen(false)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="community-title" onClick={(event) => event.stopPropagation()} className="authenticated-info-dialog w-full max-w-md rounded-3xl border border-white/10 bg-[#100d18]/95 p-6 text-white shadow-[0_24px_80px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-[18px]">
             <div className="flex items-start justify-between"><div><span className="flex h-10 w-10 items-center justify-center rounded-2xl border border-violet-300/20 bg-violet-400/10 text-violet-200"><Headphones className="h-4 w-4" /></span><h2 id="community-title" className="mt-4 text-xl font-semibold">StreamPulse Community</h2><p className="mt-2 text-sm text-slate-400">Get product updates or reach our support team.</p></div><button type="button" onClick={() => setIsCommunityOpen(false)} aria-label="Close community dialog" className="rounded-xl p-2 text-slate-400 hover:bg-white/5 hover:text-white"><X className="h-4 w-4" /></button></div>
             <div className="mt-6 grid gap-3"><button type="button" onClick={() => { setIsCommunityOpen(false); setIsTutorialsModalOpen(true); }} className="flex items-center justify-between rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-3 text-left text-sm text-slate-200 transition hover:border-violet-300/30 hover:bg-violet-400/[0.06]"><span className="flex items-center gap-3"><BookOpen className="h-4 w-4 text-violet-300" />Open setup guides</span><ArrowRight className="h-4 w-4 text-slate-500" /></button>{platformLinks.filter((link) => ['Telegram', 'WhatsApp'].some((name) => link.label.startsWith(name))).map(({ label, url, Icon }) => <a key={label} href={url} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-3 text-sm text-slate-200 transition hover:border-violet-300/30 hover:bg-violet-400/[0.06]"><span className="flex items-center gap-3"><Icon className="h-4 w-4 text-violet-300" />{label.startsWith('WhatsApp') ? 'Contact Support on WhatsApp' : 'Join Telegram Updates'}</span><ArrowRight className="h-4 w-4 text-slate-500" /></a>)}</div>
+            <div className="mt-6 flex justify-end"><button type="button" onClick={() => setIsCommunityOpen(false)} className="rounded-full border border-white/10 bg-white/[0.05] px-5 py-2.5 text-sm font-medium text-white hover:bg-white/10">Back to Studio</button></div>
           </div>
+        </div>
+      )}
+      {currentUser && isFeaturesOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#05030a]/80 p-4 backdrop-blur-md" onClick={closeDashboardInfoOverlays}>
+          <section role="dialog" aria-modal="true" aria-labelledby="dashboard-features-title" onClick={(event) => event.stopPropagation()} className="authenticated-info-dialog w-full max-w-2xl rounded-3xl border border-white/10 bg-[#100d18]/95 p-6 text-white shadow-2xl sm:p-8">
+            <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-300">StreamPulse Studio</p><h2 id="dashboard-features-title" className="mt-2 text-2xl font-semibold">Built for reliable, always-on streams.</h2><p className="mt-2 text-sm text-slate-400">A focused cloud workflow from stream key to continuous broadcast.</p></div><button type="button" onClick={closeDashboardInfoOverlays} aria-label="Close features" className="rounded-xl p-2 text-slate-400 hover:bg-white/5 hover:text-white"><X className="h-5 w-5" /></button></div>
+            <div className="mt-6 grid gap-3 sm:grid-cols-2">{[{ icon: Radio, title: 'Direct RTMP Keys', text: 'Connect directly to your YouTube destination.' }, { icon: Cloud, title: '24/7 Cloud Uptime', text: 'Keep broadcasts running without a dedicated PC or GPU.' }, { icon: Video, title: 'R2 Direct Upload', text: 'Upload and manage broadcast media in your studio.' }, { icon: Wallet, title: 'Local Billing', text: 'Plans support bKash, Nagad, and Rocket checkout.' }].map(({ icon: Icon, title, text }) => <article key={title} className="rounded-2xl border border-white/10 bg-white/[0.035] p-4"><Icon className="h-5 w-5 text-violet-300" /><h3 className="mt-3 text-sm font-semibold">{title}</h3><p className="mt-1 text-sm leading-6 text-slate-400">{text}</p></article>)}</div>
+            <div className="mt-6 flex justify-end"><button type="button" onClick={closeDashboardInfoOverlays} className="rounded-full border border-white/10 bg-white/[0.05] px-5 py-2.5 text-sm font-medium text-white hover:bg-white/10">Back to Studio</button></div>
+          </section>
+        </div>
+      )}
+      {currentUser && isCompanyOpen && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#05030a]/80 p-4 backdrop-blur-md" onClick={closeDashboardInfoOverlays}>
+          <section role="dialog" aria-modal="true" aria-labelledby="dashboard-company-title" onClick={(event) => event.stopPropagation()} className="authenticated-info-dialog w-full max-w-lg rounded-3xl border border-white/10 bg-[#100d18]/95 p-6 text-white shadow-2xl sm:p-8">
+            <div className="flex items-start justify-between gap-4"><div><p className="text-xs font-semibold uppercase tracking-[0.2em] text-violet-300">About</p><h2 id="dashboard-company-title" className="mt-2 text-2xl font-semibold">StreamPulse</h2><p className="mt-3 text-sm leading-6 text-slate-400">Cloud tools for creators running dependable 24/7 YouTube and custom RTMP broadcasts.</p></div><button type="button" onClick={closeDashboardInfoOverlays} aria-label="Close company information" className="rounded-xl p-2 text-slate-400 hover:bg-white/5 hover:text-white"><X className="h-5 w-5" /></button></div>
+            <div className="mt-6 flex flex-wrap gap-x-5 gap-y-3 border-t border-white/10 pt-5 text-sm"><button type="button" onClick={() => { closeDashboardInfoOverlays(); handleOpenLegal('terms'); }} className="text-slate-300 hover:text-violet-200">Terms</button><button type="button" onClick={() => { closeDashboardInfoOverlays(); handleOpenLegal('privacy'); }} className="text-slate-300 hover:text-violet-200">Privacy</button><button type="button" onClick={() => { closeDashboardInfoOverlays(); handleOpenLegal('terms', 'aup'); }} className="text-slate-300 hover:text-violet-200">Acceptable Use Policy</button></div>
+            <div className="mt-6 flex justify-end"><button type="button" onClick={closeDashboardInfoOverlays} className="rounded-full border border-white/10 bg-white/[0.05] px-5 py-2.5 text-sm font-medium text-white hover:bg-white/10">Back to Studio</button></div>
+          </section>
         </div>
       )}
 
@@ -648,7 +710,7 @@ function MainApp() {
             </div>
 
             {/* Modal Scrollable Content */}
-            <div className="flex-1 overflow-y-auto pr-1">
+      <div className="flex-1 overflow-y-auto pr-1">
               <PlanSelectionScreen
                 currentUser={
                   currentUser || {
