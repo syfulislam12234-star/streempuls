@@ -49,6 +49,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [resetStep, setResetStep] = useState<0 | 1 | 2 | 3>(0);
   const [resetCode, setResetCode] = useState('');
+  const [resetToken, setResetToken] = useState('');
   const [resetPassword, setResetPassword] = useState('');
   const [resetConfirmPassword, setResetConfirmPassword] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
@@ -60,6 +61,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     if (!isOpen) {
       setResetStep(0);
       setResetCode('');
+      setResetToken('');
       setResetPassword('');
       setResetConfirmPassword('');
       setResendCooldown(0);
@@ -88,6 +90,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const clearResetFlow = () => {
     setResetStep(0);
     setResetCode('');
+    setResetToken('');
     setResetPassword('');
     setResetConfirmPassword('');
     setResendCooldown(0);
@@ -192,6 +195,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setErrorMsg(null);
     try {
       const message = await apiClient.sendPasswordResetCode(normalizedEmail);
+      setResetCode('');
+      setResetPassword('');
+      setResetConfirmPassword('');
+      setResetToken('');
       setResetStep(2);
       setResendCooldown(60);
       setNoticeMsg(`${message} Check your inbox. / ইমেইল ইনবক্স দেখুন।`);
@@ -202,11 +209,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleVerifyReset = async () => {
+  const handleVerifyResetCode = async () => {
     if (!/^\d{6}$/.test(resetCode)) {
       setErrorMsg('Enter the 6-digit code. / ৬ সংখ্যার কোড দিন।');
       return;
     }
+    setIsLoading(true);
+    setErrorMsg(null);
+    try {
+      const token = await apiClient.verifyPasswordResetCode(email.trim().toLowerCase(), resetCode);
+      setResetToken(token);
+      setResetStep(3);
+      setNoticeMsg('Code verified. Set your new password. / কোড যাচাই হয়েছে। নতুন পাসওয়ার্ড দিন।');
+    } catch (error: any) {
+      setErrorMsg(error?.message || 'Could not verify the code. / কোড যাচাই করা যায়নি।');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleCompletePasswordReset = async () => {
     if (resetPassword.length < 8 || resetPassword !== resetConfirmPassword) {
       setErrorMsg(resetPassword.length < 8 ? 'Password must be at least 8 characters. / পাসওয়ার্ড কমপক্ষে ৮ অক্ষরের হতে হবে।' : 'Passwords do not match. / পাসওয়ার্ড মিলছে না।');
       return;
@@ -214,8 +236,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const message = await apiClient.verifyPasswordReset(email.trim().toLowerCase(), resetCode, resetPassword);
-      setResetStep(3);
+      const message = await apiClient.verifyPasswordReset(email.trim().toLowerCase(), resetCode, resetPassword, resetToken);
+      setResetStep(0);
+      setResetToken('');
+      setResetCode('');
+      setResetPassword('');
+      setResetConfirmPassword('');
       setNoticeMsg(`${message} / পাসওয়ার্ড পরিবর্তন হয়েছে। এখন সাইন ইন করুন।`);
     } catch (error: any) {
       setErrorMsg(error?.message || 'Could not reset your password. / পাসওয়ার্ড পরিবর্তন করা যায়নি।');
@@ -281,18 +307,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <p className="text-xs text-slate-300">Enter the code sent to {email}. / {email} ঠিকানায় পাঠানো কোড দিন।</p>
             <label className="text-xs font-semibold text-slate-300 block">6-digit email code / ৬ সংখ্যার ইমেইল কোড</label>
             <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={resetCode} onChange={(event) => setResetCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
-            <label className="text-xs font-semibold text-slate-300 block">New password / নতুন পাসওয়ার্ড</label>
-            <input type="password" autoComplete="new-password" value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
-            <label className="text-xs font-semibold text-slate-300 block">Confirm password / পাসওয়ার্ড নিশ্চিত করুন</label>
-            <input type="password" autoComplete="new-password" value={resetConfirmPassword} onChange={(event) => setResetConfirmPassword(event.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
             <div className="flex items-center justify-between">
-              <button type="button" disabled={isLoading} onClick={handleVerifyReset} className="text-xs font-semibold text-emerald-300 hover:text-emerald-200">Verify & reset / যাচাই করে পরিবর্তন করুন</button>
+              <button type="button" disabled={isLoading} onClick={() => { void handleVerifyResetCode(); }} className="text-xs font-semibold text-emerald-300 hover:text-emerald-200">Verify code / কোড যাচাই করুন</button>
               <button type="button" disabled={isLoading || resendCooldown > 0} onClick={() => { void handleSendResetCode(); }} className="text-xs text-slate-400 hover:text-white disabled:opacity-50">{resendCooldown > 0 ? `Resend in ${resendCooldown}s / ${resendCooldown} সেকেন্ড পর` : 'Resend code / আবার কোড পাঠান'}</button>
             </div>
-            <button type="button" disabled={isLoading} onClick={() => { setResetStep(1); setResetCode(''); setResetPassword(''); setResetConfirmPassword(''); setResendCooldown(0); setErrorMsg(null); setNoticeMsg(null); }} className="w-full text-left text-xs text-slate-400 hover:text-white">Back / Change email · ইমেইল পরিবর্তন</button>
+            <button type="button" disabled={isLoading} onClick={() => { setResetStep(1); setResetCode(''); setResetToken(''); setResetPassword(''); setResetConfirmPassword(''); setResendCooldown(0); setErrorMsg(null); setNoticeMsg(null); }} className="w-full text-left text-xs text-slate-400 hover:text-white">Back / Change email · ইমেইল পরিবর্তন</button>
           </div>
         ) : mode === 'login' && resetStep === 3 ? (
-          <button type="button" onClick={() => { clearResetFlow(); setNoticeMsg(null); setErrorMsg(null); }} className="w-full text-xs font-semibold text-emerald-300">Back to sign in / সাইন ইন করুন</button>
+          <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/60 p-4">
+            <label className="text-xs font-semibold text-slate-300 block">New password / নতুন পাসওয়ার্ড</label>
+            <input type="password" autoComplete="new-password" minLength={8} maxLength={72} value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
+            <label className="text-xs font-semibold text-slate-300 block">Confirm password / পাসওয়ার্ড নিশ্চিত করুন</label>
+            <input type="password" autoComplete="new-password" minLength={8} maxLength={72} value={resetConfirmPassword} onChange={(event) => setResetConfirmPassword(event.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
+            <button type="button" disabled={isLoading || !resetToken} onClick={() => { void handleCompletePasswordReset(); }} className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-bold">Reset password / পাসওয়ার্ড পরিবর্তন করুন</button>
+            <button type="button" disabled={isLoading} onClick={() => { setResetStep(2); setResetToken(''); setResetPassword(''); setResetConfirmPassword(''); setErrorMsg(null); setNoticeMsg(null); }} className="w-full text-left text-xs text-slate-400 hover:text-white">Back to code / কোডে ফিরে যান</button>
+          </div>
         ) : <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'register' && (
             <div className="space-y-1">

@@ -2001,6 +2001,17 @@ app.post('/api/auth/forgot-password/send-code', passwordResetIpLimit, passwordRe
   }
 });
 
+app.post('/api/auth/forgot-password/verify-code', passwordResetIpLimit, passwordResetEmailLimit, async (req, res) => {
+  try {
+    const result = await passwordResetService.verifyCode(req.body || {});
+    if (!result.ok) return res.status(result.status).json({ success: false, error: result.error });
+    return res.status(200).json({ success: true, resetToken: result.resetToken });
+  } catch (error) {
+    console.error('[Password Reset] Code verification failed:', error?.message || error);
+    return res.status(503).json({ success: false, error: 'Code verification is temporarily unavailable. Please try again later.' });
+  }
+});
+
 app.post('/api/auth/forgot-password/verify-reset', async (req, res) => {
   try {
     const result = await passwordResetService.verifyAndReset(req.body || {});

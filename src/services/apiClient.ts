@@ -1103,11 +1103,24 @@ export const apiClient = {
     return payload.message || 'If an account exists for this email, a reset code has been sent.';
   },
 
-  async verifyPasswordReset(email: string, code: string, password: string): Promise<string> {
+  async verifyPasswordResetCode(email: string, code: string): Promise<string> {
+    const response = await fetch('/api/auth/forgot-password/verify-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ email, code }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || !payload.success || typeof payload.resetToken !== 'string') {
+      throw new Error(payload.error || 'Could not verify the reset code.');
+    }
+    return payload.resetToken;
+  },
+
+  async verifyPasswordReset(email: string, code: string, password: string, resetToken: string): Promise<string> {
     const response = await fetch('/api/auth/forgot-password/verify-reset', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ email, code, password }),
+      body: JSON.stringify({ email, code, password, resetToken }),
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok || !payload.success) throw new Error(payload.error || 'Could not reset the password.');
