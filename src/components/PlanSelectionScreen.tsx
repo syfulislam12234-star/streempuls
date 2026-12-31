@@ -7,6 +7,7 @@ import {
   LogOut,
   MessageCircle,
   Gift,
+  Zap,
 } from 'lucide-react';
 import { apiClient, DEFAULT_PLAN_CATALOG, PlanCatalogEntry, getPlanStorageLimitGb, getSubscriptionPeriodEnd, getSubscriptionTier, hasActiveSubscription, isSubscriptionExpired, UserProfile, SubscriptionTier, PaymentRequest } from '../services/apiClient';
 import { LegalTermsModal } from './LegalTermsModal';

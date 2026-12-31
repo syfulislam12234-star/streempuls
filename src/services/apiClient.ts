@@ -2303,11 +2303,12 @@ export const apiClient = {
   async getPaymentSettings(): Promise<any> {
     try {
       const res = await fetch('/api/payment-settings');
-      if (res.ok) {
-        const data = await res.json();
-        return data.settings;
-      }
-    } catch (e) {}
+      if (!res.ok) throw new Error(`Payment settings request failed with HTTP ${res.status}`);
+      const data = await res.json();
+      if (data?.settings && typeof data.settings === 'object') return data.settings;
+    } catch (e) {
+      console.warn('[API] Payment settings unavailable; using safe defaults.', e);
+    }
     return {
       bkash_personal: '01712-345678',
       bkash_merchant: '01987-654321',
