@@ -55,6 +55,22 @@ test('plan catalog keeps defaults when Supabase is unavailable', async () => {
   assert.match(DEFAULT_PLAN_CATALOG[4].features[0], /^5 Stream Slots live broadcast$/);
 });
 
+test('plan catalog keeps defaults when no active visible plans are configured', async () => {
+  const emptyClient = {
+    from() {
+      return {
+        select() { return this; },
+        eq() { return this; },
+        order: async () => ({ data: [], error: null }),
+      };
+    },
+  };
+
+  const plans = await loadPlanCatalog(emptyClient);
+  assert.equal(plans.length, DEFAULT_PLAN_CATALOG.length);
+  assert.ok(plans.some((plan) => plan.is_active), 'default plans remain available');
+});
+
 test('tier config merges catalog values over defaults', async () => {
   const client = {
     from() {

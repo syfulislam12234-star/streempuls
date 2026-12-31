@@ -180,7 +180,7 @@
 }
 
 .authenticated-shell aside,
-.authenticated-shell header,
+.authenticated-shell header:not(.authenticated-topbar),
 .authenticated-shell footer {
   background-color: rgba(15, 10, 26, 0.82) !important;
   border-color: rgba(196, 181, 253, 0.12) !important;
@@ -190,6 +190,13 @@
 
 .authenticated-shell aside {
   border-right: 1px solid rgba(196, 181, 253, 0.1);
+}
+
+.authenticated-shell header.authenticated-topbar {
+  background-color: rgba(15, 10, 26, 0.82) !important;
+  border-color: rgba(196, 181, 253, 0.12) !important;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.1) !important;
+  backdrop-filter: blur(18px);
 }
 
 .authenticated-shell aside > div:last-child {

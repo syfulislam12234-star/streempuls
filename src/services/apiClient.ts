@@ -1154,7 +1154,7 @@ export const apiClient = {
     try {
       const res = await fetch('/api/plans');
       const data = await res.json();
-      if (!res.ok || !data.success || !Array.isArray(data.plans)) throw new Error('Failed to fetch plans');
+      if (!res.ok || !data.success || !Array.isArray(data.plans) || !data.plans.some((plan: PlanCatalogEntry) => plan?.is_active)) throw new Error('Failed to fetch plans');
       applyPlanCatalog(data.plans);
       return data.plans;
     } catch {
