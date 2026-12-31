@@ -21,9 +21,8 @@ import { createStreamAuthMiddleware, getAccessibleStreams, getAuthorizedStream, 
 import { DATA_STORE } from './dataStore.js';
 import { createUploadedAssetStore } from './uploadedAssetStore.js';
 import { enqueueStreamStart } from './streamStart.js';
-import { dispatchStreamStop as dispatchDurableStreamStop } from './streamStopDispatch.js';
 import { getSupabaseStreamChannelUsage, StreamChannelLimitError, RUNNING_STREAM_STATUSES } from './streamChannelLimit.js';
-import { redisClient, streamQueue, streamStopQueue, videoPreprocessQueue } from './queue.js';
+import { redisClient, streamQueue, videoPreprocessQueue } from './queue.js';
 import { supabase, SUPABASE_ADMIN_CONFIGURED } from './supabase.js';
 import { getCatalogSync, getDiscountedPrice, getPlanStorageLimitGb, getTierConfig, isPlanCatalogReady, startPlanCatalogRefresh } from './planCatalog.js';
 import { createFreeQuotaStartAuthorizer, createFreeQuotaUsageLoader } from './freeQuotaEnforcer.js';
@@ -135,10 +134,6 @@ async function recordManualStop(streamId) {
   } catch (error) {
     console.error(`[Manual Stop] Could not discard queued starts for ${streamId}:`, error?.message || error);
   }
-}
-
-async function dispatchStreamStop(streamId, routeName) {
-  return dispatchDurableStreamStop({ streamId, redis: redisClient, queue: streamStopQueue, routeName });
 }
 
 const screenshotUpload = multer({
@@ -2689,16 +2684,15 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
   streamStopRequestsInFlight.add(streamId);
   try {
     const streams = readStreams();
-    const authorized = getAuthorizedStream(req.streamUser, streams, streamId);
-    const index = authorized ? streams.findIndex((stream) => stream.id === streamId) : -1;
+    const authorized = getAuthorizedStream(req.streamUser, streams, req.params.id);
+    const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
 
     const currentStatus = String(streams[index].status || '').toLowerCase();
     if (SUPABASE_ADMIN_CONFIGURED) {
-      const { data: persisted, error } = await supabase.from('streams').select('status,worker_node_id,ffmpeg_pid,updated_at')
-        .eq('id', streamId).eq('user_id', req.streamUser.id).maybeSingle();
+      const { data: persisted, error } = await supabase.from('streams').select('status').eq('id', req.params.id).eq('user_id', req.streamUser.id).maybeSingle();
       if (error) throw error;
-      if (persisted) Object.assign(streams[index], persisted);
+      if (persisted) streams[index].status = persisted.status;
     }
     const authoritativeStatus = String(streams[index].status || currentStatus).toLowerCase();
     const profile = SUPABASE_ADMIN_CONFIGURED
@@ -2708,27 +2702,32 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
       return res.status(200).json({ success: true, status: authoritativeStatus, alreadyStopped: true });
     }
     if (profile && isFreeTierProfile(profile) && authoritativeStatus === 'stopping') {
-      await recordManualStop(streamId);
-      await dispatchStreamStop(streamId, 'Stream Stop');
       return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
     }
 
-    const now = new Date().toISOString();
-    if (SUPABASE_ADMIN_CONFIGURED) {
-      let update = supabase.from('streams').update({ status: 'stopping', updated_at: now })
-        .eq('id', streamId).eq('user_id', req.streamUser.id).eq('status', streams[index].status);
-      update = streams[index].worker_node_id
-        ? update.eq('worker_node_id', streams[index].worker_node_id)
-        : update.is('worker_node_id', null);
-      update = streams[index].ffmpeg_pid == null ? update.is('ffmpeg_pid', null) : update.eq('ffmpeg_pid', streams[index].ffmpeg_pid);
-      const { data: claimed, error } = await update.select('id').maybeSingle();
-      if (error) throw error;
-      if (!claimed) return res.status(409).json({ success: false, error: 'Stream state changed; retry the stop request.' });
-    }
-    streams[index] = { ...streams[index], status: 'stopping', updated_at: now };
+    await recordManualStop(req.params.id);
+
+    streams[index] = {
+      ...streams[index],
+      // The worker owns the process and confirms the final stopped state. Keeping
+      // this transitional value prevents a start/sync request from racing the
+      // still-running FFmpeg process.
+      status: 'stopping',
+      updated_at: new Date().toISOString(),
+    };
     writeStreams(streams);
-    await recordManualStop(streamId);
-    await dispatchStreamStop(streamId, 'Stream Stop');
+    try {
+      const { redisClient } = await import('./queue.js');
+      await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId: req.params.id }));
+    } catch (error) {
+      console.error(`[Stream Stop] Could not publish stop request for ${req.params.id}:`, error?.message || error);
+    }
+    if (SUPABASE_ADMIN_CONFIGURED) {
+      const { error } = await supabase.from('streams').update({
+        status: 'stopping', updated_at: streams[index].updated_at,
+      }).eq('id', req.params.id).eq('user_id', req.streamUser.id);
+      if (error) return next(error);
+    }
     return res.status(202).json({
       success: true,
       status: 'stopping',
@@ -2742,25 +2741,24 @@ app.post('/api/streams/:id/stop', requireStreamAuthentication, async (req, res, 
 });
 
 app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req, res, next) => {
-  const streamId = req.params.id;
-  if (streamStopRequestsInFlight.has(streamId)) {
-    return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
-  }
-  streamStopRequestsInFlight.add(streamId);
   try {
     const streams = readStreams();
-    const authorized = getAuthorizedStream(req.streamUser, streams, streamId);
-    const index = authorized ? streams.findIndex((stream) => stream.id === streamId) : -1;
+    const authorized = getAuthorizedStream(req.streamUser, streams, req.params.id);
+    const index = authorized ? streams.findIndex((stream) => stream.id === req.params.id) : -1;
     if (index === -1) return res.status(404).json({ success: false, error: 'Stream not found' });
 
+    const streamId = req.params.id;
     let freeProfile = null;
     if (SUPABASE_ADMIN_CONFIGURED) {
       const { data: persisted, error: lookupError } = await supabase.from('streams')
-        .select('id,user_id,worker_node_id,status,ffmpeg_pid,updated_at')
-        .eq('id', streamId).eq('user_id', req.streamUser.id).maybeSingle();
+        .select('id,user_id,worker_node_id,status')
+        .eq('id', streamId)
+        .eq('user_id', req.streamUser.id)
+        .maybeSingle();
       if (lookupError) throw lookupError;
       if (!persisted) return res.status(404).json({ success: false, error: 'Stream not found' });
-      Object.assign(streams[index], persisted);
+      streams[index].worker_node_id = persisted.worker_node_id;
+      streams[index].status = persisted.status;
       const { data: profile, error: profileError } = await supabase.from('profiles')
         .select('role,plan_tier,subscription_tier,expires_at,subscription_status,paid_plan_tier,paid_plan_expires_at')
         .eq('id', req.streamUser.id).maybeSingle();
@@ -2772,42 +2770,45 @@ app.post('/api/streams/:id/force-stop', requireStreamAuthentication, async (req,
       return res.status(200).json({ success: true, status: currentStatus, alreadyStopped: true });
     }
     if (freeProfile && isFreeTierProfile(freeProfile) && currentStatus === 'stopping') {
-      await recordManualStop(streamId);
-      await dispatchStreamStop(streamId, 'Force Stop');
       return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
     }
-
     const now = new Date().toISOString();
     if (SUPABASE_ADMIN_CONFIGURED) {
-      let update = supabase.from('streams').update({ status: 'stopping', updated_at: now })
-        .eq('id', streamId).eq('user_id', req.streamUser.id).eq('status', streams[index].status);
+      let update = supabase.from('streams').update({
+        status: 'stopping', updated_at: now,
+      }).eq('id', streamId).eq('user_id', req.streamUser.id);
       update = streams[index].worker_node_id
         ? update.eq('worker_node_id', streams[index].worker_node_id)
         : update.is('worker_node_id', null);
-      update = streams[index].ffmpeg_pid == null ? update.is('ffmpeg_pid', null) : update.eq('ffmpeg_pid', streams[index].ffmpeg_pid);
       update = update.in('status', ['queued', 'starting', 'active', 'live', 'running', 'reconnecting', 'stopping', ...(freeProfile && isFreeTierProfile(freeProfile) ? [] : ['stopped', 'idle', 'failed', 'ERROR'])]);
       const { data: claimed, error } = await update.select('id').maybeSingle();
       if (error) throw error;
-      if (!claimed && !(freeProfile && isFreeTierProfile(freeProfile) && currentStatus === 'stopping')) {
-        return res.status(409).json({ success: false, error: 'Stream state changed; retry the stop request.' });
+      if (freeProfile && isFreeTierProfile(freeProfile) && !claimed) {
+        return res.status(202).json({ success: true, status: 'stopping', alreadyStopping: true });
       }
     }
-    streams[index] = { ...streams[index], status: 'stopping', updated_at: now };
-    writeStreams(streams);
     await recordManualStop(streamId);
-    await dispatchStreamStop(streamId, 'Force Stop');
+    streams[index] = {
+      ...streams[index], status: 'stopping', updated_at: now,
+    };
+    writeStreams(streams);
+    try {
+      const { redisClient } = await import('./queue.js');
+      await redisClient.publish('stream-control-bus', JSON.stringify({ action: 'STOP', streamId }));
+    } catch (error) {
+      console.error(`[Force Stop] Could not signal worker for ${streamId}:`, error?.message || error);
+    }
     return res.status(202).json({
       success: true,
       status: 'stopping',
       message: 'Force-stop requested. The stream remains stopping until a worker confirms FFmpeg exit.',
     });
   } catch (error) {
-    console.error(`[Force Stop] Failed for ${streamId}:`, error?.message || error);
+    console.error(`[Force Stop] Failed for ${req.params.id}:`, error?.message || error);
     return next(error);
-  } finally {
-    streamStopRequestsInFlight.delete(streamId);
   }
 });
+
 app.get('/api/streams/:id/logs', (req, res) => {
   const stream = getAuthorizedStream(req.streamUser, readStreams(), req.params.id);
   if (!stream) return res.status(404).json({ success: false, error: 'Stream not found' });
