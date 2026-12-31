@@ -304,14 +304,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
         ) : mode === 'login' && resetStep === 2 ? (
           <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/60 p-4">
-            <p className="text-xs text-slate-300">Enter the code sent to {email}. / {email} ঠিকানায় পাঠানো কোড দিন।</p>
-            <label className="text-xs font-semibold text-slate-300 block">6-digit email code / ৬ সংখ্যার ইমেইল কোড</label>
             <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={resetCode} onChange={(event) => setResetCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="000000" className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
-            <div className="flex items-center justify-between">
-              <button type="button" disabled={isLoading} onClick={() => { void handleVerifyResetCode(); }} className="text-xs font-semibold text-emerald-300 hover:text-emerald-200">Verify code / কোড যাচাই করুন</button>
-              <button type="button" disabled={isLoading || resendCooldown > 0} onClick={() => { void handleSendResetCode(); }} className="text-xs text-slate-400 hover:text-white disabled:opacity-50">{resendCooldown > 0 ? `Resend in ${resendCooldown}s / ${resendCooldown} সেকেন্ড পর` : 'Resend code / আবার কোড পাঠান'}</button>
-            </div>
-            <button type="button" disabled={isLoading} onClick={() => { setResetStep(1); setResetCode(''); setResetToken(''); setResetPassword(''); setResetConfirmPassword(''); setResendCooldown(0); setErrorMsg(null); setNoticeMsg(null); }} className="w-full text-left text-xs text-slate-400 hover:text-white">Back / Change email · ইমেইল পরিবর্তন</button>
+            <button type="button" disabled={isLoading} onClick={() => { void handleVerifyResetCode(); }} className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold">Verify</button>
           </div>
         ) : mode === 'login' && resetStep === 3 ? (
           <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/60 p-4">
@@ -433,7 +427,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {mode === 'login' && resetStep === 0 && <button type="button" onClick={() => { clearResetFlow(); setErrorMsg(null); setNoticeMsg(null); setResetStep(1); }} className="w-full text-right text-xs text-red-300 hover:text-red-200">Forgot password? / পাসওয়ার্ড ভুলে গেছেন?</button>}
 
         {/* Toggle between Register & Login */}
-        <>
+        {!(mode === 'login' && resetStep === 2) && <>
           <div className="text-center pt-2">
             <button
               type="button"
@@ -454,7 +448,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 : resetStep > 0 ? 'Back to Sign In / সাইন ইন-এ ফিরুন' : 'New to StreamPulse? Create Account / Sign Up'}
             </button>
           </div>
-        </>
+        </>}
       </div>
 
       {/* Local Legal Terms Modal Fallback */}
