@@ -204,6 +204,10 @@
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
+  flex-shrink: 0;
+  min-width: max-content;
+  column-gap: 0.375rem;
+  padding-inline: 0.625rem;
 }
 
 .authenticated-shell header.authenticated-topbar > div > button {
@@ -211,6 +215,7 @@
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .authenticated-shell aside > div:last-child {
