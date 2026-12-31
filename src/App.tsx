@@ -18,7 +18,7 @@ import { TutorialsModal } from './components/TutorialsModal';
 import { GmailManagerModal } from './components/GmailManagerModal';
 import { UserReferralPortal } from './components/UserReferralPortal';
 import { apiClient, getSubscriptionPeriodEnd, hasActiveSubscription, subscribeToCurrentUserProfile, UserProfile } from './services/apiClient';
-import { Loader2, X, CreditCard, Volume2, Youtube, Facebook, Send, MessageCircle } from 'lucide-react';
+import { Loader2, X, CreditCard, Volume2, Youtube, Facebook, Send, MessageCircle, Radio, ArrowRight, Check, BookOpen, Building2, Headphones, Sparkles, Video, Cloud, Wallet } from 'lucide-react';
 import { RealtimeSyncProvider, useRealtimeSync } from './context/RealtimeSyncContext';
 
 type AuthMode = 'login' | 'register';
@@ -114,6 +114,8 @@ function MainApp() {
   const [isReferralModalOpen, setIsReferralModalOpen] = useState<boolean>(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [authModalMode, setAuthModalMode] = useState<AuthMode>('login');
+  const [landingEmail, setLandingEmail] = useState('');
+  const [isCommunityOpen, setIsCommunityOpen] = useState(false);
   const [isNotificationsModalOpen, setIsNotificationsModalOpen] = useState<boolean>(false);
   const [isTutorialsModalOpen, setIsTutorialsModalOpen] = useState<boolean>(false);
   const [isGmailModalOpen, setIsGmailModalOpen] = useState<boolean>(false);
@@ -187,8 +189,19 @@ function MainApp() {
   }, [currentUser?.id]);
 
   const openAuthModal = (mode: AuthMode = 'login') => {
+    setLandingEmail('');
     setAuthModalMode(mode);
     setIsAuthModalOpen(true);
+  };
+
+  const openLandingSignup = () => {
+    if (!landingEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(landingEmail.trim())) return;
+    setAuthModalMode('register');
+    setIsAuthModalOpen(true);
+  };
+
+  const scrollToLandingSection = (sectionId: string) => {
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   // Re-evaluate the guard exactly when the current billing period ends, even
@@ -298,7 +311,56 @@ function MainApp() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex font-sans selection:bg-red-600 selection:text-white">
+    <div className={`min-h-screen text-slate-100 font-sans selection:bg-violet-500/40 selection:text-white ${!currentUser && currentView === 'studio' ? 'bg-[#07040c]' : 'bg-slate-950 flex'}`}>
+      {!currentUser && currentView === 'studio' ? (
+        <div className="landing-shell relative min-h-screen overflow-hidden bg-[#07040c] text-white">
+          <div aria-hidden="true" className="landing-beam landing-beam-left" />
+          <div aria-hidden="true" className="landing-beam landing-beam-right" />
+          <nav className="landing-nav fixed left-1/2 top-5 z-40 flex w-[min(94vw,760px)] -translate-x-1/2 items-center justify-between gap-2 rounded-full border border-white/10 bg-white/[0.045] px-3 py-2 shadow-[0_12px_40px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[18px] sm:px-4">
+            <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} className="flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight text-white hover:text-violet-200">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-violet-500/15 text-violet-300 shadow-[0_0_20px_rgba(168,85,247,0.3)]"><Radio className="h-4 w-4" /></span>
+              <span className="hidden sm:inline">StreamPulse</span>
+            </button>
+            <div className="flex min-w-0 items-center justify-center gap-1 overflow-x-auto text-[11px] text-slate-300 sm:gap-2 sm:text-xs">
+              <button type="button" onClick={() => scrollToLandingSection('features')} className="whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Features</button>
+              <button type="button" onClick={() => scrollToLandingSection('resources')} className="whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Resources</button>
+              <button type="button" onClick={() => scrollToLandingSection('company')} className="whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Company</button>
+              <button type="button" onClick={() => scrollToLandingSection('pricing')} className="whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Pricing</button>
+            </div>
+            <button type="button" onClick={() => setIsCommunityOpen(true)} className="shrink-0 rounded-full border border-violet-300/25 bg-white/[0.04] px-3 py-2 text-[11px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition hover:border-violet-300/50 hover:bg-violet-400/10 sm:px-4 sm:text-xs">Community</button>
+          </nav>
+
+          <main>
+            <section className="relative z-10 mx-auto flex min-h-[760px] max-w-6xl flex-col items-center justify-center px-5 pb-24 pt-32 text-center sm:min-h-[820px] sm:pt-28">
+              <div className="relative z-10 flex items-center gap-2 rounded-full border border-violet-300/15 bg-white/[0.035] px-3.5 py-2 text-[11px] text-violet-100/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl sm:text-xs"><span className="h-2 w-2 animate-pulse rounded-full bg-violet-400 shadow-[0_0_14px_5px_rgba(168,85,247,0.5)]" />3-Day Free Trial <span className="text-violet-300/60">•</span> No Credit Card Needed</div>
+              <h1 className="relative z-10 mt-7 max-w-4xl text-5xl font-semibold leading-[0.98] tracking-[-0.055em] text-white sm:text-7xl lg:text-[5.5rem]">Your Channel. Always Live.<br /><span className="text-white">One Seamless Hub.</span></h1>
+              <p className="relative z-10 mt-6 max-w-2xl text-sm leading-7 text-slate-300 sm:text-base">StreamPulse keeps your YouTube streams running 24/7 with direct RTMP keys—no heavy PC, no complex OAuth, just upload and go live.</p>
+              <form onSubmit={(event) => { event.preventDefault(); openLandingSignup(); }} className="relative z-10 mt-8 flex w-full max-w-xl flex-col gap-2 rounded-[1.35rem] border border-white/10 bg-white/[0.045] p-2 shadow-[0_18px_50px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-[18px] sm:flex-row sm:items-center sm:rounded-full sm:pl-5">
+                <input type="email" required value={landingEmail} onChange={(event) => setLandingEmail(event.target.value)} placeholder="Enter your email to start..." className="min-w-0 flex-1 bg-transparent px-3 py-3 text-sm text-white outline-none placeholder:text-slate-500 sm:px-0" aria-label="Email address to start free trial" />
+                <button type="submit" className="flex shrink-0 items-center justify-center gap-2 rounded-full bg-gradient-to-r from-violet-500 to-purple-500 px-6 py-3 text-sm font-semibold text-white shadow-[0_6px_22px_rgba(168,85,247,0.32),inset_0_1px_0_rgba(255,255,255,0.28)] transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300">Start Free Trial<ArrowRight className="h-4 w-4" /></button>
+              </form>
+              <p className="relative z-10 mt-5 text-xs text-slate-400 sm:text-sm">Trusted by creators running non-stop 24/7 music, lofi &amp; live streams.</p>
+              <div className="relative z-10 mt-24 w-full max-w-4xl border-t border-white/[0.08] pt-6">
+                <p className="mb-5 text-xs text-slate-400">Built for creators. Powered by reliable cloud streaming.</p>
+                <div className="flex flex-wrap items-center justify-center gap-x-7 gap-y-3 text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500 sm:gap-x-10"><span className="inline-flex items-center gap-2"><Radio className="h-3.5 w-3.5 text-violet-300" />Direct RTMP</span><span className="inline-flex items-center gap-2"><Check className="h-3.5 w-3.5 text-violet-300" />24/7 Uptime</span><span className="inline-flex items-center gap-2"><Cloud className="h-3.5 w-3.5 text-violet-300" />FFmpeg Cloud</span><span className="inline-flex items-center gap-2"><Wallet className="h-3.5 w-3.5 text-violet-300" />bKash &amp; Nagad</span><span className="inline-flex items-center gap-2"><Sparkles className="h-3.5 w-3.5 text-violet-300" />Instant Setup</span></div>
+              </div>
+            </section>
+
+            <section id="features" className="landing-section mx-auto max-w-6xl scroll-mt-28 px-5 py-20 sm:px-8">
+              <div className="mb-8 text-center"><p className="text-xs font-medium uppercase tracking-[0.22em] text-violet-300">Made for always-on creators</p><h2 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">Everything your stream needs.</h2></div>
+              <div className="grid gap-4 md:grid-cols-3">{[{ icon: Radio, title: 'Direct RTMP Keys', text: 'Connect your YouTube stream key directly—no OAuth setup or extra complexity.' }, { icon: Video, title: '24/7 Automated Streaming', text: 'Upload your video once and let cloud streaming keep your channel live.' }, { icon: Wallet, title: 'Local bKash/Nagad Billing', text: 'Choose clear plans and pay through familiar local payment channels.' }].map(({ icon: Icon, title, text }) => <article key={title} className="rounded-3xl border border-white/10 bg-white/[0.035] p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.1),0_18px_38px_rgba(0,0,0,0.2)] backdrop-blur-[18px]"><span className="flex h-10 w-10 items-center justify-center rounded-2xl border border-violet-300/15 bg-violet-400/10 text-violet-200"><Icon className="h-4 w-4" /></span><h3 className="mt-5 text-base font-semibold text-white">{title}</h3><p className="mt-2 text-sm leading-6 text-slate-400">{text}</p></article>)}</div>
+            </section>
+
+            <section id="resources" className="landing-section mx-auto max-w-6xl scroll-mt-28 px-5 py-20 sm:px-8"><div className="rounded-[2rem] border border-white/10 bg-white/[0.025] p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[18px] sm:p-10"><div className="flex items-center gap-3"><BookOpen className="h-5 w-5 text-violet-300" /><p className="text-xs font-medium uppercase tracking-[0.22em] text-violet-300">Quick start</p></div><h2 className="mt-3 text-3xl font-semibold tracking-tight">From upload to always live.</h2><div className="mt-8 grid gap-6 md:grid-cols-3">{[{ n: '01', title: 'Copy YouTube Stream Key', text: 'Create a YouTube live stream and copy its RTMP stream key.' }, { n: '02', title: 'Upload Video', text: 'Add the video you want StreamPulse to broadcast.' }, { n: '03', title: 'Go Live 24/7', text: 'Add your destination and start reliable cloud streaming.' }].map((step) => <div key={step.n} className="border-t border-white/10 pt-4"><span className="font-mono text-xs text-violet-300">{step.n}</span><h3 className="mt-3 text-sm font-semibold text-white">{step.title}</h3><p className="mt-2 text-sm leading-6 text-slate-400">{step.text}</p></div>)}</div></div></section>
+
+            <section id="pricing" className="landing-section scroll-mt-24 border-y border-white/[0.06] bg-[#090612]/80 px-3 py-14 sm:px-6"><div className="mx-auto max-w-7xl"><PlanSelectionScreen currentUser={{ id: 'visitor', email: 'visitor@streampulse.io', full_name: 'Visitor', role: 'user', subscription_tier: 'basic', subscription_status: 'unpaid', channel_limit: 1, video_limit: 1, duration_days: 3, hour_limit: 3, has_watermark: true, is_brand_free: false, price_bdt: 0, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }} isVisitor onRequestSignIn={() => openAuthModal('login')} onPlanActivated={() => openAuthModal('register')} onLogout={() => openAuthModal('login')} onOpenLegal={handleOpenLegal} /></div></section>
+
+            <section id="company" className="landing-section mx-auto flex max-w-6xl scroll-mt-28 flex-col gap-6 px-5 py-20 sm:flex-row sm:items-end sm:justify-between sm:px-8"><div><span className="flex h-10 w-10 items-center justify-center rounded-2xl border border-violet-300/15 bg-violet-400/10 text-violet-200"><Building2 className="h-4 w-4" /></span><h2 className="mt-4 text-2xl font-semibold tracking-tight">Built for creators, by StreamPulse.</h2><p className="mt-2 max-w-xl text-sm leading-6 text-slate-400">A focused cloud studio for dependable 24/7 YouTube and custom RTMP broadcasting.</p></div><div className="flex flex-wrap gap-4 text-xs text-slate-400"><button type="button" onClick={() => handleOpenLegal('terms')} className="hover:text-violet-200">Terms</button><button type="button" onClick={() => handleOpenLegal('privacy')} className="hover:text-violet-200">Privacy</button><button type="button" onClick={() => handleOpenLegal('terms', 'aup')} className="hover:text-violet-200">Acceptable Use</button><button type="button" onClick={() => setIsCommunityOpen(true)} className="hover:text-violet-200">Support</button></div></section>
+          </main>
+          <footer className="border-t border-white/[0.06] px-5 py-6 text-center text-xs text-slate-500">StreamPulse <span className="px-1.5 text-slate-700">·</span> Built for creators. Powered by reliable cloud streaming.</footer>
+        </div>
+      ) : (
+      <>
       {/* Sleek, Collapsible Modern Side Navigation Bar (Sidebar) */}
       <Sidebar
         currentUser={currentUser}
@@ -485,11 +547,23 @@ function MainApp() {
         </footer>
       </div>
 
+      </>
+      )}
+      {isCommunityOpen && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-[#05030a]/80 p-4 backdrop-blur-md" onClick={() => setIsCommunityOpen(false)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="community-title" onClick={(event) => event.stopPropagation()} className="w-full max-w-md rounded-3xl border border-white/10 bg-[#100d18]/95 p-6 text-white shadow-[0_24px_80px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-[18px]">
+            <div className="flex items-start justify-between"><div><span className="flex h-10 w-10 items-center justify-center rounded-2xl border border-violet-300/20 bg-violet-400/10 text-violet-200"><Headphones className="h-4 w-4" /></span><h2 id="community-title" className="mt-4 text-xl font-semibold">StreamPulse Community</h2><p className="mt-2 text-sm text-slate-400">Get product updates or reach our support team.</p></div><button type="button" onClick={() => setIsCommunityOpen(false)} aria-label="Close community dialog" className="rounded-xl p-2 text-slate-400 hover:bg-white/5 hover:text-white"><X className="h-4 w-4" /></button></div>
+            <div className="mt-6 grid gap-3"><button type="button" onClick={() => { setIsCommunityOpen(false); setIsTutorialsModalOpen(true); }} className="flex items-center justify-between rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-3 text-left text-sm text-slate-200 transition hover:border-violet-300/30 hover:bg-violet-400/[0.06]"><span className="flex items-center gap-3"><BookOpen className="h-4 w-4 text-violet-300" />Open setup guides</span><ArrowRight className="h-4 w-4 text-slate-500" /></button>{platformLinks.filter((link) => ['Telegram', 'WhatsApp'].some((name) => link.label.startsWith(name))).map(({ label, url, Icon }) => <a key={label} href={url} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between rounded-2xl border border-white/10 bg-white/[0.035] px-4 py-3 text-sm text-slate-200 transition hover:border-violet-300/30 hover:bg-violet-400/[0.06]"><span className="flex items-center gap-3"><Icon className="h-4 w-4 text-violet-300" />{label.startsWith('WhatsApp') ? 'Contact Support on WhatsApp' : 'Join Telegram Updates'}</span><ArrowRight className="h-4 w-4 text-slate-500" /></a>)}</div>
+          </div>
+        </div>
+      )}
+
       {/* Auth Modal (Account registration, login, and 1-click verification helpers) */}
       <AuthModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
         initialMode={authModalMode}
+        initialEmail={landingEmail}
         onAuthSuccess={async (user) => {
           setCurrentUser(user);
           setIsPlanModalOpen(false);

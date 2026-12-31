@@ -23,6 +23,7 @@ import { LegalTermsModal } from './LegalTermsModal';
 interface AuthModalProps {
   isOpen: boolean;
   initialMode?: 'register' | 'login';
+  initialEmail?: string;
   onClose: () => void;
   onAuthSuccess: (user: UserProfile) => void;
   onOpenLegal?: (tab?: 'terms' | 'privacy', sectionId?: string) => void;
@@ -31,6 +32,7 @@ interface AuthModalProps {
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
   initialMode,
+  initialEmail,
   onClose,
   onAuthSuccess,
   onOpenLegal,
@@ -84,10 +86,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     } catch {}
     setHasAccountOnDevice(hasAccount);
     setMode(initialMode || (hasAccount ? 'login' : 'register'));
+    setEmail(initialEmail || '');
     setErrorMsg(null);
     setNoticeMsg(null);
     clearResetFlow();
-  }, [isOpen, initialMode]);
+  }, [isOpen, initialMode, initialEmail]);
 
   useEffect(() => {
     if (resendCooldown <= 0) return undefined;
