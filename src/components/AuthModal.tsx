@@ -8,6 +8,8 @@ import {
   ShieldCheck,
   UserPlus,
   LogIn,
+  Eye,
+  EyeOff,
   Loader2,
   CheckCircle2,
   AlertCircle,
@@ -44,6 +46,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
+  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
+  const [isResetPasswordVisible, setIsResetPasswordVisible] = useState(false);
+  const [isResetConfirmPasswordVisible, setIsResetConfirmPasswordVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
@@ -64,6 +69,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setResetToken('');
       setResetPassword('');
       setResetConfirmPassword('');
+      setIsPasswordVisible(false);
+      setIsResetPasswordVisible(false);
+      setIsResetConfirmPasswordVisible(false);
       setResendCooldown(0);
       setErrorMsg(null);
       setNoticeMsg(null);
@@ -87,12 +95,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     return () => window.clearTimeout(timeout);
   }, [resendCooldown]);
 
+  useEffect(() => {
+    setIsPasswordVisible(false);
+    setIsResetPasswordVisible(false);
+    setIsResetConfirmPasswordVisible(false);
+  }, [mode, resetStep]);
+
   const clearResetFlow = () => {
     setResetStep(0);
     setResetCode('');
     setResetToken('');
     setResetPassword('');
     setResetConfirmPassword('');
+    setIsPasswordVisible(false);
+    setIsResetPasswordVisible(false);
+    setIsResetConfirmPasswordVisible(false);
     setResendCooldown(0);
   };
 
@@ -310,11 +327,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         ) : mode === 'login' && resetStep === 3 ? (
           <div className="space-y-3 rounded-xl border border-slate-700 bg-slate-950/60 p-4">
             <label className="text-xs font-semibold text-slate-300 block">New password / নতুন পাসওয়ার্ড</label>
-            <input type="password" autoComplete="new-password" minLength={8} maxLength={72} value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
+            <div className="relative">
+              <input type={isResetPasswordVisible ? 'text' : 'password'} autoComplete="new-password" minLength={8} maxLength={72} value={resetPassword} onChange={(event) => setResetPassword(event.target.value)} className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
+              <button type="button" aria-label={isResetPasswordVisible ? 'Hide password' : 'Show password'} onClick={() => setIsResetPasswordVisible((visible) => !visible)} className="absolute inset-y-0 right-2 flex items-center px-1 text-slate-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 rounded">
+                {isResetPasswordVisible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
             <label className="text-xs font-semibold text-slate-300 block">Confirm password / পাসওয়ার্ড নিশ্চিত করুন</label>
-            <input type="password" autoComplete="new-password" minLength={8} maxLength={72} value={resetConfirmPassword} onChange={(event) => setResetConfirmPassword(event.target.value)} className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
+            <div className="relative">
+              <input type={isResetConfirmPasswordVisible ? 'text' : 'password'} autoComplete="new-password" minLength={8} maxLength={72} value={resetConfirmPassword} onChange={(event) => setResetConfirmPassword(event.target.value)} className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-slate-900 border border-slate-800 text-white text-xs" />
+              <button type="button" aria-label={isResetConfirmPasswordVisible ? 'Hide password' : 'Show password'} onClick={() => setIsResetConfirmPasswordVisible((visible) => !visible)} className="absolute inset-y-0 right-2 flex items-center px-1 text-slate-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 rounded">
+                {isResetConfirmPasswordVisible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
             <button type="button" disabled={isLoading || !resetToken} onClick={() => { void handleCompletePasswordReset(); }} className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-bold">Reset password / পাসওয়ার্ড পরিবর্তন করুন</button>
-            <button type="button" disabled={isLoading} onClick={() => { setResetStep(2); setResetToken(''); setResetPassword(''); setResetConfirmPassword(''); setErrorMsg(null); setNoticeMsg(null); }} className="w-full text-left text-xs text-slate-400 hover:text-white">Back to code / কোডে ফিরে যান</button>
+            <button type="button" disabled={isLoading} onClick={() => { setResetStep(2); setResetToken(''); setResetPassword(''); setResetConfirmPassword(''); setIsResetPasswordVisible(false); setIsResetConfirmPasswordVisible(false); setErrorMsg(null); setNoticeMsg(null); }} className="w-full text-left text-xs text-slate-400 hover:text-white">Back to code / কোডে ফিরে যান</button>
           </div>
         ) : <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'register' && (
@@ -346,18 +373,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
           <div className="space-y-1">
             <label htmlFor="auth-password" className="text-xs font-semibold text-slate-300 block">Password *</label>
-            <input
-              id="auth-password"
-              type="password"
-              required
-              minLength={mode === 'register' ? 8 : 1}
-              maxLength={72}
-              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === 'register' ? 'At least 8 characters' : 'Enter your password'}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs focus:border-red-500 focus:outline-none"
-            />
+            <div className="relative">
+              <input
+                id="auth-password"
+                type={isPasswordVisible ? 'text' : 'password'}
+                required
+                minLength={mode === 'register' ? 8 : 1}
+                maxLength={72}
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={mode === 'register' ? 'At least 8 characters' : 'Enter your password'}
+                className="w-full px-3.5 py-2.5 pr-10 rounded-xl bg-slate-950 border border-slate-800 text-white text-xs focus:border-red-500 focus:outline-none"
+              />
+              <button type="button" aria-label={isPasswordVisible ? 'Hide password' : 'Show password'} onClick={() => setIsPasswordVisible((visible) => !visible)} className="absolute inset-y-0 right-2 flex items-center px-1 text-slate-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 rounded">
+                {isPasswordVisible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
           </div>
 
           {/* Secure Token Authentication Indicator */}
