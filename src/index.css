@@ -28,37 +28,63 @@
 
 .landing-shell {
   isolation: isolate;
-  background:
-    radial-gradient(ellipse at 50% 34%, rgba(78, 38, 122, 0.14), transparent 42%),
-    #07040c;
+  background: radial-gradient(ellipse at 50% 38%, rgba(61, 29, 98, 0.12), transparent 46%), #06030b;
+}
+
+.landing-shell > main > section:first-child {
+  min-height: min(820px, 100svh);
+  padding-top: 7rem;
+  padding-bottom: 4rem;
 }
 
 .landing-beam {
   position: absolute;
-  z-index: 0;
+  z-index: 1;
   pointer-events: none;
-  width: min(34vw, 460px);
-  height: 72vh;
-  top: 9rem;
-  opacity: 0.82;
-  filter: blur(1px);
+  width: min(42vw, 550px);
+  height: min(760px, 94svh);
+  top: 3.5rem;
+  opacity: 0.9;
+  filter: blur(0.5px);
+  overflow: visible;
 }
 
 .landing-beam-left {
-  left: -18rem;
-  transform: rotate(-39deg);
-  background: linear-gradient(90deg, transparent 0%, rgba(90, 37, 151, 0.06) 31%, rgba(126, 68, 205, 0.38) 66%, rgba(220, 186, 255, 0.8) 73%, rgba(168, 85, 247, 0.18) 78%, transparent 100%);
-  clip-path: polygon(0 8%, 100% 44%, 100% 56%, 0 92%);
-  box-shadow: 0 0 70px rgba(168, 85, 247, 0.22);
+  left: -19rem;
+  transform: rotate(-43deg);
+  background:
+    linear-gradient(90deg, transparent 16%, rgba(96, 41, 163, 0.16) 53%, rgba(151, 91, 226, 0.5) 68%, rgba(237, 217, 255, 0.96) 72%, rgba(184, 130, 251, 0.64) 76%, rgba(111, 56, 190, 0.18) 87%, transparent 100%);
+  clip-path: polygon(0 5%, 100% 42%, 100% 58%, 0 95%);
+  box-shadow: 0 0 26px rgba(204, 164, 255, 0.52), 0 0 92px rgba(139, 72, 223, 0.32);
+}
+
+.landing-beam-left::after,
+.landing-beam-right::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  clip-path: inherit;
+  pointer-events: none;
+}
+
+.landing-beam-left::after {
+  background: linear-gradient(90deg, transparent 34%, rgba(178, 123, 255, 0.06) 61%, rgba(237, 217, 255, 0.28) 72%, rgba(157, 95, 235, 0.1) 78%, transparent 94%);
+  transform: translate(-1.5rem, -1.1rem);
 }
 
 .landing-beam-right {
-  right: -18rem;
-  top: 4rem;
-  transform: rotate(39deg);
-  background: linear-gradient(90deg, transparent 0%, rgba(90, 37, 151, 0.08) 27%, rgba(126, 68, 205, 0.4) 63%, rgba(230, 205, 255, 0.82) 70%, rgba(168, 85, 247, 0.18) 76%, transparent 100%);
-  clip-path: polygon(0 8%, 100% 44%, 100% 56%, 0 92%);
-  box-shadow: 0 0 76px rgba(168, 85, 247, 0.24);
+  right: -19rem;
+  top: 0.75rem;
+  transform: rotate(43deg);
+  background:
+    linear-gradient(90deg, transparent 13%, rgba(99, 43, 168, 0.16) 49%, rgba(159, 91, 235, 0.53) 66%, rgba(242, 225, 255, 0.98) 71%, rgba(183, 125, 252, 0.67) 76%, rgba(105, 51, 181, 0.16) 88%, transparent 100%);
+  clip-path: polygon(0 5%, 100% 42%, 100% 58%, 0 95%);
+  box-shadow: 0 0 28px rgba(210, 175, 255, 0.56), 0 0 100px rgba(139, 72, 223, 0.34);
+}
+
+.landing-beam-right::after {
+  background: linear-gradient(90deg, transparent 30%, rgba(178, 123, 255, 0.06) 58%, rgba(242, 225, 255, 0.28) 71%, rgba(157, 95, 235, 0.1) 78%, transparent 94%);
+  transform: translate(1.5rem, 1.1rem);
 }
 
 .landing-section {
@@ -69,6 +95,57 @@
 .landing-shell > main {
   position: relative;
   z-index: 1;
+  isolation: isolate;
+}
+
+.landing-nav {
+  isolation: isolate;
+  background-color: rgba(13, 8, 19, 0.72) !important;
+  border-color: rgba(221, 204, 255, 0.12) !important;
+  box-shadow: 0 12px 42px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.landing-shell > main > section:first-child > :is(div, h1, p, form) {
+  position: relative;
+  z-index: 2;
+}
+
+.landing-shell form {
+  background-color: rgba(20, 14, 27, 0.72);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.landing-shell form input {
+  min-height: 3rem;
+  font-size: 0.9375rem;
+}
+
+.landing-shell form button {
+  min-height: 3rem;
+  padding-inline: 1.5rem;
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.landing-shell > main > section:first-child::before,
+.landing-shell > main > section:first-child::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  width: min(32vw, 420px);
+  pointer-events: none;
+}
+
+.landing-shell > main > section:first-child::before {
+  left: 0;
+  background: radial-gradient(ellipse at 0% 60%, rgba(135, 73, 214, 0.1), transparent 68%);
+}
+
+.landing-shell > main > section:first-child::after {
+  right: 0;
+  background: radial-gradient(ellipse at 100% 42%, rgba(135, 73, 214, 0.11), transparent 68%);
 }
 
 .authenticated-shell {
@@ -223,19 +300,36 @@
 }
 
 @media (max-width: 640px) {
+  .landing-shell > main > section:first-child {
+    min-height: max(720px, 100svh);
+    padding-top: 7rem;
+  }
+
   .landing-beam {
-    width: 70vw;
-    height: 44vh;
-    opacity: 0.5;
+    width: 76vw;
+    height: 62svh;
+    opacity: 0.64;
   }
 
   .landing-beam-left {
-    left: -22rem;
-    top: 12rem;
+    left: -25rem;
+    top: 10rem;
   }
 
   .landing-beam-right {
-    right: -22rem;
-    top: 5rem;
+    right: -25rem;
+    top: 3rem;
+  }
+
+  .landing-nav {
+    width: min(96vw, 760px);
+  }
+
+  .landing-nav > div {
+    scrollbar-width: none;
+  }
+
+  .landing-nav > div::-webkit-scrollbar {
+    display: none;
   }
 }
