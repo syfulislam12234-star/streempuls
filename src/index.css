@@ -105,6 +105,36 @@
   backdrop-filter: blur(18px);
 }
 
+.authenticated-shell [role="dialog"] {
+  border-color: rgba(196, 181, 253, 0.17);
+  background-color: rgba(15, 10, 26, 0.94);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(18px);
+}
+
+.authenticated-shell main :is(h1, h2, h3) {
+  line-height: 1.2;
+}
+
+.authenticated-shell aside nav button {
+  min-height: 2.5rem;
+  font-size: 0.8125rem;
+}
+
+.authenticated-shell main button {
+  font-size: max(0.8125rem, 1em);
+}
+
+.authenticated-shell main section[class*="rounded-2xl"][class*="bg-slate-900"],
+.authenticated-shell main section[class*="rounded-3xl"][class*="bg-slate-900"] {
+  padding: clamp(1.25rem, 2vw, 2rem);
+}
+
+.authenticated-shell main [class*="grid-cols-2"] > div[class*="rounded-xl"][class*="bg-slate-900"] {
+  min-height: 7.25rem;
+  padding: 1rem 1.125rem;
+}
+
 .authenticated-shell aside nav button[class*="bg-slate-900"] {
   background-color: rgba(139, 92, 246, 0.12) !important;
   border-color: rgba(196, 181, 253, 0.2) !important;

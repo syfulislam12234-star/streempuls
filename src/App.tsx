@@ -194,6 +194,12 @@ function MainApp() {
     setIsAuthModalOpen(true);
   };
 
+  const openPlansAndBilling = () => {
+    setIsMobileSidebarOpen(false);
+    setIsReferralModalOpen(false);
+    setIsPlanModalOpen(true);
+  };
+
   const openLandingSignup = () => {
     if (!landingEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(landingEmail.trim())) return;
     setAuthModalMode('register');
@@ -377,7 +383,7 @@ function MainApp() {
         onNavigateGameStore={handleNavigateToGameStore}
         isPlanModalOpen={isPlanModalOpen}
         onOpenCreateModal={() => setIsCreateModalOpen(true)}
-        onOpenPlanModal={() => setIsPlanModalOpen(true)}
+        onOpenPlanModal={openPlansAndBilling}
         onOpenAuthModal={() => openAuthModal('login')}
         onOpenReferralModal={() => setIsReferralModalOpen(true)}
         onOpenTutorials={() => setIsTutorialsModalOpen(true)}
@@ -404,7 +410,7 @@ function MainApp() {
           onNavigateStudio={handleNavigateToStudio}
           isPlanModalOpen={isPlanModalOpen}
           onOpenCreateModal={() => setIsCreateModalOpen(true)}
-          onOpenPlanModal={() => setIsPlanModalOpen(true)}
+          onOpenPlanModal={openPlansAndBilling}
           onOpenAuthModal={() => openAuthModal('login')}
           onOpenReferralModal={() => setIsReferralModalOpen(true)}
           onOpenTutorials={() => setIsTutorialsModalOpen(true)}
@@ -478,7 +484,7 @@ function MainApp() {
               isCreateModalOpen={isCreateModalOpen}
               setIsCreateModalOpen={setIsCreateModalOpen}
               onActiveStreamsChange={setActiveStreamsCount}
-              onOpenPlanModal={() => setIsPlanModalOpen(true)}
+              onOpenPlanModal={openPlansAndBilling}
               onOpenTutorials={() => setIsTutorialsModalOpen(true)}
               onOpenNotificationsModal={() => setIsNotificationsModalOpen(true)}
             />
@@ -607,15 +613,15 @@ function MainApp() {
           onUserUpdated={(updated) => setCurrentUser(updated)}
           onOpenPlanModal={() => {
             setIsReferralModalOpen(false);
-            setIsPlanModalOpen(true);
+            openPlansAndBilling();
           }}
         />
       )}
 
       {/* Plans & Billing Management Modal (Pop-up overlay with zero dead clicks) */}
       {isPlanModalOpen && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-3 sm:p-6 overflow-y-auto animate-in fade-in duration-200">
-          <div className="relative w-full max-w-6xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl p-5 sm:p-7 my-auto max-h-[92vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-3 sm:p-6 overflow-y-auto animate-in fade-in duration-200" onClick={() => setIsPlanModalOpen(false)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="plans-modal-title" className="relative w-full max-w-6xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl p-5 sm:p-7 my-auto max-h-[92vh] flex flex-col overflow-hidden" onClick={(event) => event.stopPropagation()}>
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-4 border-b border-slate-800 shrink-0 mb-4 sm:mb-6">
               <div className="flex items-center space-x-3 min-w-0">
@@ -623,7 +629,7 @@ function MainApp() {
                   <CreditCard className="w-5 h-5" />
                 </div>
                 <div className="min-w-0 truncate">
-                  <h3 className="text-base sm:text-lg font-bold text-white tracking-tight truncate">
+                  <h3 id="plans-modal-title" className="text-base sm:text-lg font-bold text-white tracking-tight truncate">
                     Subscription Plans &amp; Billing
                   </h3>
                   <p className="text-xs text-slate-400 truncate">
