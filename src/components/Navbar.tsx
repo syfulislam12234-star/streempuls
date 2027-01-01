@@ -36,9 +36,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <header className="authenticated-topbar sticky top-5 z-40 mx-auto mb-3 w-[min(98%,1260px)] shrink-0 rounded-full border border-violet-200/15 bg-[#0d0813]/75 px-3 py-2 shadow-[0_12px_42px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.1),0_0_32px_rgba(139,92,246,0.08)] backdrop-blur-[18px] transition-all sm:px-4">
       <div className="flex min-h-10 flex-nowrap items-center justify-between gap-2 sm:gap-3">
-        <button type="button" onClick={onNavigateStudio} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-1 py-0.5 text-sm font-semibold tracking-tight text-white transition hover:bg-violet-400/10 sm:gap-2 sm:px-1.5">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-violet-300/20 bg-violet-500/15 text-violet-200 shadow-[0_0_18px_rgba(139,92,246,0.2)]"><Radio className="h-3.5 w-3.5" /></span>
-          <span className="inline">StreamPulse</span>
+        <button type="button" onClick={onNavigateStudio} aria-label="StreamPulse" className="flex shrink-0 items-center whitespace-nowrap rounded-full px-1 py-0.5 text-sm font-semibold tracking-tight text-white transition hover:bg-violet-400/10 sm:px-1.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-violet-300/20 bg-[#100b19]/90 shadow-[0_0_18px_rgba(139,92,246,0.2)]">
+            <img src="/favicon.jpg" alt="" className="h-8 w-8 shrink-0 object-cover" />
+          </span>
         </button>
         <div className="authenticated-nav-items flex min-w-0 flex-1 flex-nowrap items-center justify-center gap-2 overflow-x-auto whitespace-nowrap font-semibold leading-none sm:gap-3">
           <button type="button" onClick={onNavigateStudio} aria-current={currentView === 'studio' && !isPlanModalOpen ? 'page' : undefined} className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 font-semibold leading-none transition hover:bg-violet-400/10 hover:text-white ${currentView === 'studio' && !isPlanModalOpen ? 'bg-violet-400/15 text-white' : 'text-slate-200'}`}>Studio</button>
