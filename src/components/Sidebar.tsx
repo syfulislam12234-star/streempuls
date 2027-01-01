@@ -19,7 +19,7 @@ import {
   Gamepad2,
 } from 'lucide-react';
 import { hasActiveSubscription, UserProfile } from '../services/apiClient';
-import logoImg from '../assets/images/streampulse_logo_1791782499836.jpg';
+import logoImg from '../assets/images/streempulse-logo.png';
 
 export interface SidebarProps {
   currentUser: UserProfile | null;

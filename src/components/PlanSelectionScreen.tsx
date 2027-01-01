@@ -15,6 +15,33 @@ import { LegalTermsModal } from './LegalTermsModal';
 import { ManualPaymentModal } from './ManualPaymentModal';
 import { useConfigInvalidation } from '../context/RealtimeSyncContext';
 
+const PLAN_ACTION_GLOW_STYLES = `
+  .plan-action-glow {
+    isolation: isolate;
+    overflow: hidden;
+    border: 1px solid transparent;
+    background:
+      linear-gradient(#080711, #080711) padding-box,
+      conic-gradient(from var(--plan-glow-angle, 0deg), #6d28d9, #2563eb 22%, #f8fafc 30%, #7c3aed 42%, #080711 58%, #6d28d9 78%, #2563eb) border-box;
+    animation: plan-action-border-travel 5s linear infinite;
+    box-shadow: 0 0 16px rgb(124 58 237 / 24%), 0 0 26px rgb(37 99 235 / 14%);
+  }
+
+  @property --plan-glow-angle {
+    syntax: '<angle>';
+    inherits: false;
+    initial-value: 0deg;
+  }
+
+  @keyframes plan-action-border-travel {
+    to { --plan-glow-angle: 360deg; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .plan-action-glow { animation: none; }
+  }
+`;
+
 interface PlanSelectionScreenProps {
   currentUser: UserProfile;
   onPlanActivated: (updatedUser: UserProfile) => void;
@@ -197,6 +224,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
 
   return (
     <div className={`flex flex-col justify-between py-6 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto ${onClose ? 'min-h-full' : 'min-h-[85vh]'}`}>
+      <style>{PLAN_ACTION_GLOW_STYLES}</style>
       {/* Referral Partner Discount Banner */}
       {urlReferralCode && (
         <div className="mb-6 p-4 rounded-2xl bg-gradient-to-r from-amber-950/60 via-slate-900 to-amber-950/40 border border-amber-500/40 flex items-center justify-between shadow-lg">
@@ -429,7 +457,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
                 </div>
               </div>
               <div className="pt-6">
-                <button onClick={isCurrentPlan ? onClose : plan.tier === 'free' ? handleActivateFree : () => handleOpenPaidCheckout(plan.tier)} disabled={isProcessing} className={`w-full py-3.5 px-4 rounded-full text-xs font-bold transition-all duration-200 disabled:opacity-50 cursor-pointer flex items-center justify-center space-x-2 ${isCurrentPlan && plan.tier !== 'pro' ? 'border border-white/15 bg-white/[0.04] text-slate-100 hover:bg-white/[0.09]' : style.button}`}>
+                <button onClick={isCurrentPlan ? onClose : plan.tier === 'free' ? handleActivateFree : () => handleOpenPaidCheckout(plan.tier)} disabled={isProcessing} className="plan-action-glow w-full py-3.5 px-4 rounded-full text-xs font-bold text-white transition-all duration-200 disabled:opacity-50 cursor-pointer flex items-center justify-center space-x-2">
                   {isProcessing ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                   <span>{isCurrentPlan ? 'Return to Studio' : plan.tier === 'free' ? 'Activate Free Plan' : isExpiredPlan ? `Renew ${displayedDiscountedPriceBdt.toLocaleString()} BDT` : `Pay ${displayedDiscountedPriceBdt.toLocaleString()} BDT`}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
