@@ -39,50 +39,43 @@ export const SilkWaveBackground: React.FC = () => {
       context.clearRect(0, 0, width, height);
 
       const centerY = height * (0.52 + offsetY / height);
-      const amplitude = Math.min(height * 0.2, 170);
-      const edgePadding = 80;
+      const amplitude = Math.min(height * 0.24, 190);
+      const bandHalfWidth = Math.max(56, Math.min(100, height * 0.12));
+      const edgePadding = 140;
       const currentPhase = phase + targetPhase * 0.18;
-      const curve = (verticalOffset = 0) => {
+      const curveY = (progress: number) => centerY + amplitude * Math.sin((progress - 0.5) * Math.PI * 1.15 + currentPhase);
+      const band = () => {
         context.beginPath();
         for (let step = 0; step <= 80; step += 1) {
           const progress = step / 80;
           const x = (width + edgePadding * 2) * progress - edgePadding + offsetX;
-          const y = centerY + amplitude * Math.sin((progress - 0.5) * Math.PI * 1.15 + currentPhase) + verticalOffset;
+          const y = curveY(progress) - bandHalfWidth;
           if (step === 0) context.moveTo(x, y);
           else context.lineTo(x, y);
         }
+        for (let step = 80; step >= 0; step -= 1) {
+          const progress = step / 80;
+          const x = (width + edgePadding * 2) * progress - edgePadding + offsetX;
+          context.lineTo(x, curveY(progress) + bandHalfWidth);
+        }
+        context.closePath();
       };
-      const gradient = context.createLinearGradient(0, 0, width, height * 0.3);
-      gradient.addColorStop(0, 'rgba(105, 43, 220, 0.08)');
-      gradient.addColorStop(0.28, 'rgba(139, 48, 255, 0.48)');
-      gradient.addColorStop(0.53, 'rgba(42, 101, 255, 0.56)');
-      gradient.addColorStop(0.76, 'rgba(221, 48, 196, 0.5)');
-      gradient.addColorStop(1, 'rgba(113, 53, 230, 0.08)');
+      const gradient = context.createLinearGradient(0, centerY - bandHalfWidth, 0, centerY + bandHalfWidth);
+      gradient.addColorStop(0, 'rgba(52, 35, 106, 0)');
+      gradient.addColorStop(0.14, 'rgba(64, 44, 132, 0.07)');
+      gradient.addColorStop(0.38, 'rgba(83, 56, 166, 0.16)');
+      gradient.addColorStop(0.58, 'rgba(59, 68, 154, 0.18)');
+      gradient.addColorStop(0.82, 'rgba(89, 48, 145, 0.12)');
+      gradient.addColorStop(1, 'rgba(52, 35, 106, 0)');
 
       context.save();
-      context.globalCompositeOperation = 'screen';
-      curve();
-      context.lineCap = 'round';
-      context.lineJoin = 'round';
-      context.lineWidth = Math.max(34, Math.min(70, width * 0.055));
-      context.strokeStyle = gradient;
-      context.shadowColor = 'rgba(126, 63, 255, 0.42)';
-      context.shadowBlur = 42;
-      context.stroke();
-
-      curve();
-      context.lineWidth = Math.max(12, Math.min(27, width * 0.022));
-      context.strokeStyle = gradient;
-      context.shadowColor = 'rgba(80, 121, 255, 0.38)';
-      context.shadowBlur = 18;
-      context.stroke();
-
-      curve(-5);
-      context.lineWidth = 1.5;
-      context.strokeStyle = 'rgba(231, 222, 255, 0.62)';
-      context.shadowColor = 'rgba(209, 190, 255, 0.72)';
-      context.shadowBlur = 8;
-      context.stroke();
+      context.globalCompositeOperation = 'source-over';
+      context.globalAlpha = 0.78;
+      band();
+      context.fillStyle = gradient;
+      context.shadowColor = 'rgba(73, 51, 150, 0.2)';
+      context.shadowBlur = 54;
+      context.fill();
       context.restore();
 
     };
