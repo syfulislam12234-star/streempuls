@@ -62,10 +62,12 @@ export const SilkWaveBackground: React.FC = () => {
       };
       const gradient = context.createLinearGradient(0, centerY - bandHalfWidth, 0, centerY + bandHalfWidth);
       gradient.addColorStop(0, 'rgba(52, 35, 106, 0)');
-      gradient.addColorStop(0.14, 'rgba(64, 44, 132, 0.07)');
-      gradient.addColorStop(0.38, 'rgba(83, 56, 166, 0.16)');
-      gradient.addColorStop(0.58, 'rgba(59, 68, 154, 0.18)');
-      gradient.addColorStop(0.82, 'rgba(89, 48, 145, 0.12)');
+      gradient.addColorStop(0.12, 'rgba(91, 48, 164, 0.1)');
+      gradient.addColorStop(0.3, 'rgba(126, 62, 196, 0.23)');
+      gradient.addColorStop(0.47, 'rgba(101, 67, 190, 0.3)');
+      gradient.addColorStop(0.58, 'rgba(71, 91, 184, 0.22)');
+      gradient.addColorStop(0.76, 'rgba(153, 55, 166, 0.28)');
+      gradient.addColorStop(0.9, 'rgba(112, 51, 162, 0.15)');
       gradient.addColorStop(1, 'rgba(52, 35, 106, 0)');
 
       const edgeFade = context.createLinearGradient(0, 0, width, 0);
@@ -81,11 +83,11 @@ export const SilkWaveBackground: React.FC = () => {
 
       context.save();
       context.globalCompositeOperation = 'source-over';
-      context.globalAlpha = 0.78;
+      context.globalAlpha = 0.94;
       band();
       context.fillStyle = gradient;
-      context.shadowColor = 'rgba(73, 51, 150, 0.2)';
-      context.shadowBlur = 54;
+      context.shadowColor = 'rgba(105, 66, 190, 0.3)';
+      context.shadowBlur = 68;
       context.fill();
       context.globalCompositeOperation = 'destination-in';
       context.shadowBlur = 0;
