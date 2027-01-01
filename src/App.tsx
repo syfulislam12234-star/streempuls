@@ -6,6 +6,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import streamPulseLogo from './assets/images/streempulse-logo.png';
+import mascotTicketImage from './assets/images/mascot-ticket.png';
 import { Navbar } from './components/Navbar';
 import { SilkWaveBackground } from './components/SilkWaveBackground';
 import { StreamingDashboard } from './components/StreamingDashboard';
@@ -389,6 +390,7 @@ function MainApp() {
           <main>
             <section className="relative z-10 mx-auto flex min-h-[760px] max-w-6xl flex-col items-center justify-center px-5 pb-24 pt-32 text-center sm:min-h-[820px] sm:pt-28">
               <SilkWaveBackground />
+              <img src={mascotTicketImage} alt="" aria-hidden="true" className="pointer-events-none absolute right-0 top-1/2 z-[1] hidden h-auto w-[clamp(13rem,24vw,22rem)] -translate-y-1/2 object-contain opacity-90 drop-shadow-[0_0_42px_rgba(126,63,255,0.2)] xl:block" />
               <div className="relative z-10 flex items-center gap-2 rounded-full border border-violet-300/15 bg-white/[0.035] px-3.5 py-2 text-[11px] text-violet-100/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl sm:text-xs"><span className="h-2 w-2 animate-pulse rounded-full bg-violet-400 shadow-[0_0_14px_5px_rgba(168,85,247,0.5)]" />3-Day Free Trial <span className="text-violet-300/60">•</span> Direct RTMP</div>
               <h1 className="relative z-10 mt-7 max-w-4xl text-5xl font-semibold leading-[0.98] tracking-[-0.055em] text-white sm:text-7xl lg:text-[5.5rem]">Your Channel. Always Live.</h1>
               <div className="relative z-10 mt-8 flex w-full items-center justify-center">
