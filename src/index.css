@@ -230,10 +230,11 @@
 .landing-beam-left {
   left: -19rem;
   transform: rotate(-43deg);
+  opacity: 0.42;
   background:
-    linear-gradient(90deg, transparent 16%, rgba(96, 41, 163, 0.16) 53%, rgba(151, 91, 226, 0.5) 68%, rgba(237, 217, 255, 0.96) 72%, rgba(184, 130, 251, 0.64) 76%, rgba(111, 56, 190, 0.18) 87%, transparent 100%);
+    linear-gradient(90deg, transparent 16%, rgba(96, 41, 163, 0.08) 53%, rgba(151, 91, 226, 0.24) 68%, rgba(237, 217, 255, 0.42) 72%, rgba(184, 130, 251, 0.3) 76%, rgba(111, 56, 190, 0.09) 87%, transparent 100%);
   clip-path: polygon(0 5%, 100% 42%, 100% 58%, 0 95%);
-  box-shadow: 0 0 26px rgba(204, 164, 255, 0.52), 0 0 92px rgba(139, 72, 223, 0.32);
+  box-shadow: 0 0 26px rgba(204, 164, 255, 0.24), 0 0 92px rgba(139, 72, 223, 0.16);
 }
 
 .landing-beam-left::after,
@@ -246,7 +247,7 @@
 }
 
 .landing-beam-left::after {
-  background: linear-gradient(90deg, transparent 34%, rgba(178, 123, 255, 0.06) 61%, rgba(237, 217, 255, 0.28) 72%, rgba(157, 95, 235, 0.1) 78%, transparent 94%);
+  background: linear-gradient(90deg, transparent 34%, rgba(178, 123, 255, 0.035) 61%, rgba(237, 217, 255, 0.12) 72%, rgba(157, 95, 235, 0.055) 78%, transparent 94%);
   transform: translate(-1.5rem, -1.1rem);
 }
 
