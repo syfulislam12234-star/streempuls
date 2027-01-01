@@ -335,7 +335,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <button type="button" disabled={isLoading || !resetToken} onClick={() => { void handleCompletePasswordReset(); }} className="auth-glossy-submit relative w-full overflow-hidden rounded-2xl border border-rose-200/30 py-3 text-sm font-semibold text-white disabled:cursor-wait disabled:opacity-70">{isLoading ? <Loader2 className="mx-auto h-4 w-4 animate-spin" /> : 'Reset password / পাসওয়ার্ড পরিবর্তন করুন'}</button>
             <button type="button" disabled={isLoading} onClick={() => { setResetStep(2); setResetToken(''); setResetPassword(''); setResetConfirmPassword(''); setIsResetPasswordVisible(false); setIsResetConfirmPasswordVisible(false); setErrorMsg(null); setNoticeMsg(null); }} className="w-full text-left text-xs text-slate-400 hover:text-white">Back to code / কোডে ফিরে যান</button>
           </div>
-        ) : <form onSubmit={handleSubmit} className="relative z-10 space-y-4">
+        ) : <form onSubmit={handleSubmit} className={`relative z-10 ${mode === 'login' ? 'space-y-3' : 'space-y-4'}`}>
           {mode === 'register' && (
             <div className="space-y-1">
               <label className="text-xs font-semibold text-slate-300 block">Full Name</label>
@@ -384,48 +384,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           </div>
 
-          {/* Secure Token Authentication Indicator */}
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center space-x-2.5 text-xs text-slate-300">
-            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-            <div className="leading-snug">
-              <span className="font-semibold text-white block">Secure Account Access</span>
-              <span className="text-[11px] text-slate-400">Authenticated session management with token verification</span>
-            </div>
-          </div>
-
-          {/* Legal Compliance Terms Agreement Note */}
-          <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800/80 text-[11px] text-slate-400 space-y-1">
-            <div className="flex items-start space-x-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-              <div className="leading-relaxed">
-                By {mode === 'register' ? 'registering' : 'signing in'}, you agree to StreamPulse&apos;s{' '}
-                <button
-                  type="button"
-                  onClick={() => handleOpenLegalClick('terms')}
-                  className="text-red-400 hover:text-red-300 underline font-semibold cursor-pointer"
-                >
-                  Terms of Service
-                </button>
-                ,{' '}
-                <button
-                  type="button"
-                  onClick={() => handleOpenLegalClick('privacy')}
-                  className="text-red-400 hover:text-red-300 underline font-semibold cursor-pointer"
-                >
-                  Privacy Policy
-                </button>
-                , and{' '}
-                <button
-                  type="button"
-                  onClick={() => handleOpenLegalClick('terms', 'aup')}
-                  className="text-amber-400 hover:text-amber-300 underline font-semibold cursor-pointer"
-                >
-                  Acceptable Use Policy (AUP)
-                </button>
-                .
+          {mode === 'register' && <>
+            {/* Secure Token Authentication Indicator */}
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center space-x-2.5 text-xs text-slate-300">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              <div className="leading-snug">
+                <span className="font-semibold text-white block">Secure Account Access</span>
+                <span className="text-[11px] text-slate-400">Authenticated session management with token verification</span>
               </div>
             </div>
-          </div>
+
+            {/* Legal Compliance Terms Agreement Note */}
+            <div className="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800/80 text-[11px] text-slate-400 space-y-1">
+              <div className="flex items-start space-x-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  By registering, you agree to StreamPulse&apos;s{' '}
+                  <button type="button" onClick={() => handleOpenLegalClick('terms')} className="text-red-400 hover:text-red-300 underline font-semibold cursor-pointer">Terms of Service</button>
+                  ,{' '}
+                  <button type="button" onClick={() => handleOpenLegalClick('privacy')} className="text-red-400 hover:text-red-300 underline font-semibold cursor-pointer">Privacy Policy</button>
+                  , and{' '}
+                  <button type="button" onClick={() => handleOpenLegalClick('terms', 'aup')} className="text-amber-400 hover:text-amber-300 underline font-semibold cursor-pointer">Acceptable Use Policy (AUP)</button>.
+                </div>
+              </div>
+            </div>
+          </>}
 
           <button
             type="submit"
