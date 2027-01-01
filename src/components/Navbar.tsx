@@ -12,7 +12,6 @@ export interface NavbarProps {
   onNavigateVideoStore: () => void;
   onNavigateGameStore: () => void;
   onOpenPlanModal: () => void;
-  onOpenReferralModal?: () => void;
   onOpenTutorials?: () => void;
   onOpenNotificationsModal?: () => void;
   onOpenSettings: () => void;
@@ -28,7 +27,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   onNavigateGameStore,
   isPlanModalOpen = false,
   onOpenPlanModal,
-  onOpenReferralModal,
   onOpenTutorials,
   onOpenNotificationsModal,
   onOpenSettings,
@@ -45,7 +43,6 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button type="button" onClick={onNavigateVideoStore} aria-current={currentView === 'video-store' ? 'page' : undefined} className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 font-semibold leading-none transition hover:bg-violet-400/10 hover:text-white ${currentView === 'video-store' ? 'bg-violet-400/15 text-white' : 'text-slate-200'}`}><ShoppingBag className="h-3.5 w-3.5 shrink-0" />Videos</button>
           <button type="button" onClick={onNavigateGameStore} aria-current={currentView === 'game-store' ? 'page' : undefined} className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 font-semibold leading-none transition hover:bg-violet-400/10 hover:text-white ${currentView === 'game-store' ? 'bg-violet-400/15 text-white' : 'text-slate-200'}`}><Gamepad2 className="h-3.5 w-3.5 shrink-0" />Games</button>
           <button type="button" onClick={onOpenPlanModal} aria-current={isPlanModalOpen ? 'page' : undefined} className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 font-semibold leading-none transition hover:bg-violet-400/10 hover:text-white ${isPlanModalOpen ? 'bg-violet-400/15 text-white' : 'text-slate-200'}`}><CreditCard className="h-3.5 w-3.5 shrink-0" />Pricing</button>
-          <button type="button" onClick={onOpenReferralModal} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 font-semibold leading-none text-slate-200 transition hover:bg-violet-400/10 hover:text-white">Refer</button>
           <button type="button" onClick={onOpenNotificationsModal} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 font-semibold leading-none text-slate-200 transition hover:bg-violet-400/10 hover:text-white"><Bell className="h-3.5 w-3.5 shrink-0" />Alerts{unreadNotificationsCount > 0 ? ` (${unreadNotificationsCount})` : ''}</button>
           <button type="button" onClick={onOpenSettings} className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 font-semibold leading-none text-slate-200 transition hover:bg-violet-400/10 hover:text-white"><Settings className="h-3.5 w-3.5 shrink-0" />Settings</button>
         </div>
