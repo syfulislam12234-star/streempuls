@@ -38,8 +38,8 @@ export const Navbar: React.FC<NavbarProps> = ({
   const isPlanActive = hasActiveSubscription(currentUser);
 
   return (
-    <header className="authenticated-topbar sticky top-0 z-40 mx-auto mb-3 w-[min(96%,1140px)] shrink-0 rounded-full border border-violet-200/15 bg-[#100b19]/90 px-1.5 py-0.5 shadow-[0_12px_36px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-xl transition-all sm:px-2">
-      <div className="flex min-h-8 flex-nowrap items-center justify-between gap-1 sm:gap-1.5">
+    <header className="authenticated-topbar sticky top-5 z-40 mx-auto mb-3 w-[min(98%,1260px)] shrink-0 rounded-full border border-violet-200/15 bg-[#0d0813]/75 px-3 py-2 shadow-[0_12px_42px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.1),0_0_32px_rgba(139,92,246,0.08)] backdrop-blur-[18px] transition-all sm:px-4">
+      <div className="flex min-h-10 flex-nowrap items-center justify-between gap-2 sm:gap-3">
         <button type="button" onClick={onNavigateStudio} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-1 py-0.5 text-sm font-semibold tracking-tight text-white transition hover:bg-violet-400/10 sm:gap-1.5 sm:px-1.5">
           <span className="flex h-6 w-6 items-center justify-center rounded-full bg-violet-500/15 text-violet-300"><Radio className="h-3 w-3" /></span>
           <span className="hidden sm:inline">StreamPulse</span>
