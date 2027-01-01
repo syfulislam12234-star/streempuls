@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Bell, CreditCard, Gamepad2, LogOut, Plus, Radio, Settings, ShoppingBag } from 'lucide-react';
-import streamPulseLogo from '../assets/images/streampulse_logo_1791782499836.jpg';
+import streamPulseLogo from '../assets/images/streempulse-logo.png';
 import { UserProfile } from '../services/apiClient';
 
 export interface NavbarProps {
