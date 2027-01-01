@@ -1,5 +1,57 @@
 @import "tailwindcss";
 
+.billing-modal-shell {
+  isolation: isolate;
+  border: 1px solid rgba(221, 204, 255, 0.14);
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(133, 83, 190, 0.08), transparent 48%),
+    linear-gradient(145deg, rgba(20, 14, 27, 0.98), rgba(10, 7, 15, 0.98) 58%, rgba(17, 12, 23, 0.98));
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.billing-modal-shell::before {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(132deg, rgba(255, 255, 255, 0.07), transparent 17%, transparent 78%, rgba(184, 145, 224, 0.025));
+  content: "";
+  pointer-events: none;
+}
+
+.billing-modal-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(173, 145, 205, 0.42) rgba(8, 6, 12, 0.72);
+}
+
+.billing-modal-scroll::-webkit-scrollbar {
+  width: 9px;
+}
+
+.billing-modal-scroll::-webkit-scrollbar-track {
+  margin-block: 0.5rem;
+  border: 1px solid rgba(221, 204, 255, 0.06);
+  border-radius: 999px;
+  background: rgba(8, 6, 12, 0.72);
+}
+
+.billing-modal-scroll::-webkit-scrollbar-thumb {
+  min-height: 2rem;
+  border: 2px solid rgba(8, 6, 12, 0.72);
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(185, 155, 220, 0.48), rgba(111, 83, 145, 0.5));
+}
+
+.billing-modal-scroll::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, rgba(205, 178, 237, 0.62), rgba(132, 101, 166, 0.62));
+}
+
+.billing-modal-scroll::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 .auth-glass-backdrop {
   animation: auth-backdrop-in 220ms ease-out both;
 }

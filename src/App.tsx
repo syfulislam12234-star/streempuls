@@ -655,7 +655,7 @@ function MainApp() {
       {/* Plans & Billing Management Modal (Pop-up overlay with zero dead clicks) */}
       {isPlanModalOpen && createPortal(
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/85 backdrop-blur-md p-3 sm:p-6 overflow-y-auto animate-in fade-in duration-200" onClick={() => setIsPlanModalOpen(false)}>
-          <div role="dialog" aria-modal="true" aria-labelledby="plans-modal-title" className="relative w-full max-w-6xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl p-5 sm:p-7 my-auto max-h-[92vh] flex flex-col overflow-hidden" onClick={(event) => event.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-labelledby="plans-modal-title" className="billing-modal-shell relative w-full max-w-6xl rounded-3xl p-5 sm:p-7 my-auto max-h-[92vh] flex flex-col overflow-hidden" onClick={(event) => event.stopPropagation()}>
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-4 border-b border-slate-800 shrink-0 mb-4 sm:mb-6">
               <div className="flex items-center space-x-3 min-w-0">
@@ -679,7 +679,7 @@ function MainApp() {
             </div>
 
             {/* Modal Scrollable Content */}
-      <div className="flex-1 overflow-y-auto pr-1">
+      <div className="billing-modal-scroll flex-1 overflow-y-auto pr-1">
               <PlanSelectionScreen
                 currentUser={
                   currentUser || {
