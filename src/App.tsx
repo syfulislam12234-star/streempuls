@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import streamPulseLogo from './assets/images/streempulse-logo.png';
 import { Navbar } from './components/Navbar';
 import { StreamingDashboard } from './components/StreamingDashboard';
 import { countConfirmedLiveStreams } from './components/liveStreamStatus';
@@ -103,6 +104,7 @@ function MainApp() {
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [subscriptionCheckNow, setSubscriptionCheckNow] = useState(() => Date.now());
   const [isLoadingUser, setIsLoadingUser] = useState<boolean>(true);
+  const [landingLogoLoadFailed, setLandingLogoLoadFailed] = useState(false);
   const [activeStreamsCount, setActiveStreamsCount] = useState<number>(0);
   const liveCountRequestRef = useRef(0);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState<number>(0);
@@ -358,9 +360,14 @@ function MainApp() {
           <div aria-hidden="true" className="landing-beam landing-beam-left" />
           <div aria-hidden="true" className="landing-beam landing-beam-right" />
           <nav className="landing-nav fixed left-1/2 top-5 z-40 flex w-[min(94vw,760px)] -translate-x-1/2 items-center justify-between gap-2 rounded-full border border-white/10 bg-white/[0.045] px-3 py-2 shadow-[0_12px_40px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-[18px] sm:px-4">
-            <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} className="flex shrink-0 items-center gap-2 text-sm font-semibold tracking-tight text-white hover:text-violet-200">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-violet-500/15 text-violet-300 shadow-[0_0_20px_rgba(168,85,247,0.3)]"><Radio className="h-4 w-4" /></span>
-              <span className="hidden sm:inline">StreamPulse</span>
+            <button type="button" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} aria-label="StreamPulse" className="flex shrink-0 items-center whitespace-nowrap text-sm font-semibold tracking-tight text-white hover:text-violet-200">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-violet-300/20 bg-[#100b19]/90 shadow-[0_0_20px_rgba(168,85,247,0.3)]">
+                {landingLogoLoadFailed ? (
+                  <Radio aria-hidden="true" className="h-4 w-4 text-violet-200" />
+                ) : (
+                  <img src={streamPulseLogo} alt="" onError={() => setLandingLogoLoadFailed(true)} className="h-8 w-8 shrink-0 object-cover" />
+                )}
+              </span>
             </button>
             <div className="flex min-w-0 items-center justify-center gap-1 overflow-x-auto text-[11px] text-slate-300 sm:gap-2 sm:text-xs">
               <button type="button" onClick={() => currentUser ? handleNavigateToStudio() : openAuthModal('login')} className="whitespace-nowrap rounded-full border border-violet-300/20 bg-violet-400/[0.07] px-2.5 py-2 font-medium text-violet-100 transition hover:border-violet-300/40 hover:bg-violet-400/15 sm:px-3">Live Studio</button>

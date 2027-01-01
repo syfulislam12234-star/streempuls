@@ -40,11 +40,11 @@ export const Navbar: React.FC<NavbarProps> = ({
     <header className="authenticated-topbar sticky top-5 z-40 mx-auto mb-3 w-[min(98%,1260px)] shrink-0 rounded-full border border-violet-200/15 bg-[#0d0813]/75 px-3 py-2 shadow-[0_12px_42px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.1),0_0_32px_rgba(139,92,246,0.08)] backdrop-blur-[18px] transition-all sm:px-4">
       <div className="flex min-h-10 flex-nowrap items-center justify-between gap-2 sm:gap-3">
         <button type="button" onClick={onNavigateStudio} aria-label="StreamPulse" className="flex shrink-0 items-center whitespace-nowrap rounded-full px-1 py-0.5 text-sm font-semibold tracking-tight text-white transition hover:bg-violet-400/10 sm:px-1.5">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-violet-300/20 bg-[#100b19]/90 shadow-[0_0_18px_rgba(139,92,246,0.2)]">
+          <span className="flex h-[42px] w-[42px] max-h-full max-w-full shrink-0 items-center justify-center overflow-hidden rounded-xl border border-violet-300/20 bg-[#100b19]/90 shadow-[0_0_18px_rgba(139,92,246,0.2)]">
             {logoLoadFailed ? (
               <Radio aria-hidden="true" className="h-4 w-4 text-violet-200" />
             ) : (
-              <img src={streamPulseLogo} alt="" onError={() => setLogoLoadFailed(true)} className="h-8 w-8 shrink-0 object-cover" />
+              <img src={streamPulseLogo} alt="" onError={() => setLogoLoadFailed(true)} className="h-[42px] w-[42px] max-h-full max-w-full shrink-0 object-cover" />
             )}
           </span>
         </button>
