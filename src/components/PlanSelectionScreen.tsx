@@ -215,9 +215,9 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
 
       {/* Account Guard / Plan Management Banner */}
       {!isVisitor && <div
-        className={`mb-8 p-4 sm:p-5 rounded-3xl border shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+        className={`relative isolate overflow-hidden mb-8 p-4 sm:p-5 rounded-3xl border shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
           isPlanActive
-            ? 'bg-emerald-950/30 border-emerald-800/40 text-emerald-200'
+            ? 'bg-[#100b19]/90 border-violet-200/15 text-emerald-200 shadow-[0_18px_50px_rgba(0,0,0,0.42),inset_0_1px_0_rgba(255,255,255,0.1)] before:pointer-events-none before:absolute before:inset-x-8 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-violet-200/35 before:to-transparent'
             : isPlanExpired
             ? 'bg-red-950/40 border-red-600/30 text-red-200'
             : 'bg-amber-950/40 border-amber-600/30 text-amber-200'
@@ -269,7 +269,7 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
             >
               {isPlanActive ? (
                 <>
-                  Logged in as <span className="font-semibold text-white">{currentUser.email}</span>. You can switch or upgrade your broadcasting limits below anytime.
+                  Logged in as <span className="font-semibold text-white">{currentUser.email}</span>.
                 </>
               ) : isPlanExpired ? (
                 <>
@@ -285,26 +285,6 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
         </div>
 
         <div className="flex items-center space-x-2 self-end sm:self-center">
-          {isPlanActive && onClose && (
-            <button
-              onClick={onClose}
-              className="flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs text-white font-bold transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-lg hover:shadow-emerald-500/20 cursor-pointer"
-            >
-              <span>Return to Studio</span>
-            </button>
-          )}
-          <div className="flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 font-medium">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-            <span>Instant Gateway Verification</span>
-          </div>
-          <button
-            onClick={onLogout}
-            className="flex items-center space-x-1 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-red-950/60 text-xs text-slate-400 hover:text-red-300 border border-slate-800 transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] hover:shadow-md cursor-pointer"
-            title="Sign out or switch user"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Switch</span>
-          </button>
           {isPlanActive && subscriptionPeriodEnd !== null && remainingPlanSeconds > 0 && (
             <div className="rounded-xl border border-emerald-800/60 bg-emerald-950/50 px-3 py-1.5 text-right">
               <div className="font-mono text-xs font-bold text-emerald-300">{remainingPlanCountdown}</div>

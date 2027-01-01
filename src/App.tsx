@@ -666,9 +666,6 @@ function MainApp() {
                   <h3 id="plans-modal-title" className="text-base sm:text-lg font-bold text-white tracking-tight truncate">
                     Subscription Plans &amp; Billing
                   </h3>
-                  <p className="text-xs text-slate-400 truncate">
-                    Configure your live broadcast channels, video storage, and streaming quotas
-                  </p>
                 </div>
               </div>
               <button
