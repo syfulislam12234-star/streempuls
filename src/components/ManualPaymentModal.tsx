@@ -74,6 +74,17 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const MAX_SCREENSHOT_FILE_BYTES = 20 * 1024 * 1024;
   const ACCEPTED_SCREENSHOT_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isOpen]);
+
   const fallbackPlan = DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier);
   const basePriceBdt = Number.isFinite(priceBdt) ? priceBdt : fallbackPlan?.discounted_price_bdt ?? fallbackPlan?.price_bdt ?? 0;
   const planOriginalPriceBdt = originalPriceBdt ?? DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier)?.price_bdt ?? basePriceBdt;
@@ -339,7 +350,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
     : null;
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.055)_0%,rgba(5,6,8,0.96)_38%,#050608_100%)] backdrop-blur-md p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-[9999] isolate flex items-center justify-center bg-[rgba(4,3,8,0.96)] backdrop-blur-md p-4 overflow-y-auto">
       <div className="checkout-glass-scrollbar relative w-full max-w-3xl rounded-3xl border border-violet-200/15 bg-[linear-gradient(145deg,rgba(20,14,27,0.98),rgba(10,7,15,0.98)_58%,rgba(17,12,23,0.98))] p-4 sm:p-5 space-y-3.5 text-slate-100 shadow-[0_28px_90px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-[20px] [-webkit-backdrop-filter:blur(20px)] my-4 max-h-[94vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-800">
