@@ -133,6 +133,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .payment-confetti-piece {
+    animation: none !important;
+    display: none;
+  }
+
   .auth-glass-backdrop,
   .auth-glass-card {
     animation: none;
@@ -143,6 +148,27 @@
   .auth-glossy-submit::before {
     transition: none;
   }
+}
+
+.payment-confetti-piece {
+  position: absolute;
+  width: 8px;
+  height: 13px;
+  border-radius: 2px;
+  opacity: 0;
+  animation: payment-confetti-fall 4.2s cubic-bezier(0.15, 0.65, 0.35, 1) forwards;
+}
+
+.payment-confetti-piece:nth-child(3n) {
+  width: 5px;
+  height: 18px;
+  border-radius: 999px;
+}
+
+@keyframes payment-confetti-fall {
+  0% { opacity: 0; translate: 0 -10px; rotate: 0deg; }
+  8% { opacity: 1; }
+  100% { opacity: 0; translate: 20px 440px; rotate: 620deg; }
 }
 
 .checkout-glass-scrollbar {

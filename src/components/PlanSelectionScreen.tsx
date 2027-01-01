@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Check,
   Lock,
+  Clock,
   ArrowRight,
   Loader2,
   LogOut,
@@ -132,7 +133,12 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
           || latestUser.expires_at !== currentUser.expires_at
           || latestUser.updated_at !== currentUser.updated_at;
         if (profileChanged) {
-          if (hasActiveSubscription(latestUser)) setMyPaymentRequests([]);
+          if (hasActiveSubscription(latestUser)) {
+            setMyPaymentRequests([]);
+            try {
+              window.localStorage.removeItem(`streampulse:pending-payment:${currentUser.id}`);
+            } catch {}
+          }
           onPlanActivated(latestUser);
         }
       } catch {
@@ -299,13 +305,22 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
         const pendingPayment = myPaymentRequests.find((p) => p.status === 'pending');
         if (!pendingPayment) return null;
 
-        const createdMs = pendingPayment.created_at ? new Date(pendingPayment.created_at).getTime() : now;
+        let storedCreatedAt = '';
+        try {
+          const storedPayment = JSON.parse(window.localStorage.getItem(`streampulse:pending-payment:${currentUser.id}`) || 'null');
+          if (storedPayment?.id === pendingPayment.id && typeof storedPayment.created_at === 'string') {
+            storedCreatedAt = storedPayment.created_at;
+          }
+        } catch {}
+        const parsedCreatedAt = Date.parse(pendingPayment.created_at || storedCreatedAt);
+        const createdMs = Number.isFinite(parsedCreatedAt) ? parsedCreatedAt : now;
         // 60-minute review window
         const deadlineMs = createdMs + 60 * 60 * 1000;
         const remainingSeconds = Math.max(0, Math.floor((deadlineMs - now) / 1000));
-        const mins = Math.floor(remainingSeconds / 60);
+        const hours = Math.floor(remainingSeconds / 3600);
+        const mins = Math.floor((remainingSeconds % 3600) / 60);
         const secs = remainingSeconds % 60;
-        const countdownStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        const countdownStr = `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
         return (
           <div className="mb-8 p-5 rounded-3xl bg-gradient-to-r from-amber-950/60 via-slate-900 to-amber-950/50 border border-amber-500/50 shadow-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-5 ring-1 ring-amber-500/20">
@@ -445,6 +460,9 @@ export const PlanSelectionScreen: React.FC<PlanSelectionScreenProps> = ({
           onPaymentSubmitted={(payment) => {
             if (payment.status === 'pending') {
               setMyPaymentRequests((previous) => [payment, ...previous.filter((item) => item.id !== payment.id)]);
+              try {
+                window.localStorage.setItem(`streampulse:pending-payment:${currentUser.id}`, JSON.stringify({ id: payment.id, created_at: payment.created_at }));
+              } catch {}
             }
           }}
           onOpenLegal={onOpenLegal}

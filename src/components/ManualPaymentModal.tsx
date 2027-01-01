@@ -34,6 +34,34 @@ interface ManualPaymentModalProps {
   onRequestSignIn?: () => void;
 }
 
+class PaymentSuccessBoundary extends React.Component<
+  { children: React.ReactNode; onClose: () => void },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error('[Payment] Success view failed to render:', error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div role="alert" className="rounded-3xl border border-amber-300/20 bg-slate-950/80 p-6 text-center text-slate-100">
+          <h4 className="text-lg font-bold">Your payment was submitted</h4>
+          <p className="mt-2 text-sm text-slate-300">We could not display the confirmation details. Your submission remains recorded and your account status will keep syncing.</p>
+          <button type="button" onClick={this.props.onClose} className="mt-5 rounded-xl border border-white/15 bg-white/[0.06] px-4 py-2 text-sm font-semibold hover:bg-white/10">Close and view status</button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   isOpen,
   onClose,
@@ -60,6 +88,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const [submittedPayment, setSubmittedPayment] = useState<PaymentRequest | null>(null);
   const [activatedUser, setActivatedUser] = useState<UserProfile | null>(null);
   const [countdownSeconds, setCountdownSeconds] = useState<number>(3600); // 60-minute countdown
+  const [confettiPieces, setConfettiPieces] = useState<Array<{ id: number; left: number; delay: number; color: string; rotation: number }>>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const MAX_SCREENSHOT_FILE_BYTES = 20 * 1024 * 1024;
@@ -92,6 +121,23 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
       updateCountdown();
     }, 1000);
     return () => clearInterval(interval);
+  }, [submittedPayment]);
+
+  useEffect(() => {
+    if (!submittedPayment || submittedPayment.status !== 'pending' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      setConfettiPieces([]);
+      return;
+    }
+    const colors = ['#34d399', '#a78bfa', '#fbbf24', '#fb7185', '#38bdf8'];
+    setConfettiPieces(Array.from({ length: 54 }, (_, id) => ({
+      id,
+      left: 3 + Math.random() * 94,
+      delay: Math.random() * 900,
+      color: colors[id % colors.length],
+      rotation: Math.round(Math.random() * 360),
+    })));
+    const timer = window.setTimeout(() => setConfettiPieces([]), 5200);
+    return () => window.clearTimeout(timer);
   }, [submittedPayment]);
 
   // Real-Time auto-sync & fail-safe background invalidation on modal open
@@ -251,20 +297,28 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
         screenshotUrl: uploadedScreenshotUrl,
       });
 
-      if (!res?.paymentRequest || res.paymentRequest.status !== 'pending') {
-        throw new Error('The receipt uploaded, but the payment request was not confirmed as pending. Please contact support before retrying.');
+      const payment = res?.paymentRequest;
+      if (!payment || typeof payment.id !== 'string' || !['pending', 'approved'].includes(payment.status)
+        || !Number.isFinite(Number(payment.amount_bdt)) || typeof payment.payment_method !== 'string') {
+        throw new Error('The receipt uploaded, but the payment request response was incomplete. Please contact support before retrying.');
       }
-      setSubmittedPayment(res.paymentRequest);
-      if (res.updatedUser) {
+      setSubmittedPayment(payment);
+      if (payment.status === 'approved' && res.updatedUser) {
         setActivatedUser(res.updatedUser);
       }
-      onPaymentSubmitted(res.paymentRequest);
-      if (res.autoActivated && res.updatedUser && onPlanActivated) {
+      try {
+        onPaymentSubmitted(payment);
+      } catch (callbackError) {
+        console.error('[Payment] Submitted payment could not be synchronized to the parent view:', callbackError);
+      }
+      if (payment.status === 'approved' && res.updatedUser && onPlanActivated) {
         // Automatically sync updated user session
         onPlanActivated(res.updatedUser);
       }
-    } catch (err: any) {
-      const message = err.message || 'Failed to submit payment request. Please check details or reach out on WhatsApp.';
+    } catch (err: unknown) {
+      const message = err instanceof Error && err.message
+        ? err.message
+        : 'Failed to submit payment request. Please check details or reach out on WhatsApp.';
       setErrorMessage(message);
     } finally {
       setIsSubmitting(false);
@@ -272,7 +326,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   };
 
   const whatsappMessage = encodeURIComponent(
-    `Hello StreamPulse Support,\n\nI have submitted a manual payment for StreamPulse 24/7 Live:\n- Plan: ${planTier.toUpperCase()} Plan (${finalAmountToPay} BDT)\n- Payment Method: ${paymentMethod.toUpperCase()} (${accountType})\n- Sender Mobile: ${senderPhone.trim() || '[Receipt Screenshot Attached]'}\n- User Email: ${currentUser.email}\n\nPlease verify and activate my subscription.`
+    `Hello StreamPulse Support,\n\nI have submitted a manual payment for StreamPulse 24/7 Live:\n- Plan: ${String(planTier || 'selected').toUpperCase()} Plan (${finalAmountToPay} BDT)\n- Payment Method: ${paymentMethod.toUpperCase()} (${accountType})\n- Sender Mobile: ${senderPhone.trim() || '[Receipt Screenshot Attached]'}\n- User Email: ${currentUser?.email || 'Not available'}\n\nPlease verify and activate my subscription.`
   );
   const whatsappDigits = WHATSAPP_NUMBER.replace(/[^0-9]/g, '');
   const whatsappUrl = whatsappDigits
@@ -310,19 +364,21 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
           </button>
         </div>
 
-        {submittedPayment ? (
+        {submittedPayment?.id ? (
           /* ==================================================================== */
           /* AUTONOMOUS SUCCESS / INSTANT ACTIVATION CONFIRMATION VIEW             */
           /* ==================================================================== */
-          <div className="space-y-6 py-2 text-center animate-in fade-in zoom-in-95 duration-200">
-            <div className="w-16 h-16 rounded-full bg-white/[0.06] border border-white/15 text-white flex items-center justify-center mx-auto shadow-lg shadow-black/30">
-              <CheckCircle2 className="w-8 h-8" />
+          <PaymentSuccessBoundary onClose={onClose}>
+          <div className="relative isolate overflow-hidden rounded-3xl border border-violet-200/15 bg-white/[0.025] px-4 py-8 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_20px_60px_rgba(0,0,0,0.3)] animate-in fade-in zoom-in-95 duration-200 sm:px-8">
+            {confettiPieces.length > 0 && <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">{confettiPieces.map((piece) => <span key={piece.id} className="payment-confetti-piece" style={{ left: `${piece.left}%`, top: '-12px', animationDelay: `${piece.delay}ms`, backgroundColor: piece.color, transform: `rotate(${piece.rotation}deg)` }} />)}</div>}
+            <div className="relative mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-emerald-300/25 bg-emerald-400/15 text-emerald-300 shadow-[0_0_36px_rgba(52,211,153,0.18)]">
+              <CheckCircle2 className="h-8 w-8" />
             </div>
 
             <div className="space-y-2">
               <h4 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
                 {submittedPayment.status === 'approved' || activatedUser
-                  ? 'Plan Activated Successfully'
+                  ? 'Studio quotas updated - ready for live broadcasting'
                   : 'Payment Submitted for Verification'}
               </h4>
               <p className="text-xs sm:text-sm text-slate-300 max-w-md mx-auto leading-relaxed">
@@ -333,7 +389,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                   </>
                 ) : (
                   <>
-                    Your transaction details for the <strong className="text-white uppercase">{planTier} Plan</strong> have been recorded and are being verified.
+                    Your transaction details for the <strong className="text-white uppercase">{planTier} Plan</strong> have been recorded and are being verified. Your plan will unlock after approval.
                   </>
                 )}
               </p>
@@ -346,15 +402,17 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                 <span className="text-xs font-semibold tracking-wide">
                   {submittedPayment.status === 'approved' || activatedUser
                     ? 'Subscription Active'
-                    : 'Verification In Progress'}
+                    : 'Payment Pending Approval'}
                 </span>
               </div>
               <div className="text-xs text-slate-400">
-                Studio quotas updated &middot; Ready for live broadcasting
+                {submittedPayment.status === 'approved' || activatedUser
+                  ? 'Studio quotas updated · Ready for live broadcasting'
+                  : 'Your receipt is queued for administrator approval'}
               </div>
             </div>
 
-            {submittedPayment.status === 'pending' && (
+            {submittedPayment.status !== 'approved' && !activatedUser && (
               <div role="timer" aria-live="polite" className="mx-auto max-w-md rounded-2xl border border-white/10 bg-slate-950/60 p-4 text-center shadow-inner">
                 <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-300">Estimated Approval Time</span>
                 <span className="mt-1 block font-mono text-2xl font-black tracking-widest text-white">{formatCountdown(countdownSeconds)}</span>
@@ -408,18 +466,18 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
             </div>
 
             {/* Direct Action Buttons */}
-            <div className="pt-2 max-w-md mx-auto space-y-3">
+            <div className="relative pt-2 max-w-md mx-auto space-y-3">
               <button
                 type="button"
                 onClick={() => {
-                  if (activatedUser && onPlanActivated) {
+                  if (submittedPayment.status === 'approved' && activatedUser && onPlanActivated) {
                     onPlanActivated(activatedUser);
                   }
                   onClose();
                 }}
                 className="w-full py-3.5 px-4 rounded-2xl bg-white text-slate-950 hover:bg-slate-200 font-bold text-xs sm:text-sm flex items-center justify-center space-x-2 transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] shadow-lg shadow-black/40 cursor-pointer"
               >
-                <span>Launch 24/7 Live Studio</span>
+                <span>{submittedPayment.status === 'approved' ? 'Launch 24/7 Live Studio' : 'Close and View Payment Status'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
 
@@ -437,6 +495,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
               )}
             </div>
           </div>
+          </PaymentSuccessBoundary>
         ) : (
           /* ==================================================================== */
           /* FORM VIEW: INSTRUCTIONS, ACCOUNTS, TRXID & SCREENSHOT                */

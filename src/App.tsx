@@ -704,6 +704,8 @@ function MainApp() {
                 onPlanActivated={(updatedUser) => {
                   setCurrentUser(updatedUser);
                   setIsPlanModalOpen(false);
+                  setCurrentView('studio');
+                  if (window.location.pathname !== '/') window.history.pushState({}, '', '/');
                 }}
                 onLogout={handleLogout}
                 onClose={() => setIsPlanModalOpen(false)}
