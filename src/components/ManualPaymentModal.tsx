@@ -340,7 +340,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-[radial-gradient(ellipse_at_top,rgba(255,255,255,0.055)_0%,rgba(5,6,8,0.96)_38%,#050608_100%)] backdrop-blur-md p-4 overflow-y-auto">
-      <div className="checkout-glass-scrollbar relative w-full max-w-xl rounded-3xl border border-x-white/12 border-t-white/25 border-b-white/5 bg-[rgba(16,18,24,0.82)] p-5 sm:p-7 space-y-6 text-slate-100 shadow-[0_24px_80px_rgba(0,0,0,0.7),0_0_36px_rgba(255,255,255,0.04),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-[20px] [-webkit-backdrop-filter:blur(20px)] my-8 max-h-[92vh] overflow-y-auto">
+      <div className="checkout-glass-scrollbar relative w-full max-w-3xl rounded-3xl border border-violet-200/15 bg-[linear-gradient(145deg,rgba(20,14,27,0.98),rgba(10,7,15,0.98)_58%,rgba(17,12,23,0.98))] p-4 sm:p-5 space-y-3.5 text-slate-100 shadow-[0_28px_90px_rgba(0,0,0,0.62),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-[20px] [-webkit-backdrop-filter:blur(20px)] my-4 max-h-[94vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-800">
           <div className="flex items-center space-x-3">
@@ -500,14 +500,14 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
           /* ==================================================================== */
           /* FORM VIEW: INSTRUCTIONS, ACCOUNTS, TRXID & SCREENSHOT                */
           /* ==================================================================== */
-          <form noValidate onSubmit={handleSubmit} className="space-y-5">
+          <form noValidate onSubmit={handleSubmit} className="space-y-3">
             {/* 1. Price Summary & Promo Code Application */}
-            <div className="rounded-2xl border border-x-white/12 border-t-white/25 border-b-white/5 bg-[rgba(16,18,24,0.72)] p-4 space-y-3 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_28px_rgba(0,0,0,0.28)] backdrop-blur-[20px] [-webkit-backdrop-filter:blur(20px)]">
+            <div className="grid gap-2 rounded-2xl border border-violet-200/10 bg-white/[0.025] p-3 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.24)] backdrop-blur-[18px] sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] sm:items-center">
               <div className="flex justify-between items-center">
                 <span className="text-slate-400">Plan Selected:</span>
                 <span className="text-white font-extrabold uppercase">{planTier} Plan (30 Days)</span>
               </div>
-              <div className="flex justify-between items-center text-slate-300">
+              <div className="flex justify-between items-center gap-2 text-slate-300">
                 <span>Standard Price:</span>
                 <span className="font-mono">
                   {planOriginalPriceBdt > basePriceBdt && <span className="text-slate-500 line-through mr-2">{planOriginalPriceBdt.toLocaleString()} BDT</span>}
@@ -540,11 +540,11 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
 
               {/* Promo Code Input Block */}
               {planTier === 'business' && !appliedPromo ? (
-                <p className="pt-2 border-t border-slate-800/80 text-[11px] text-slate-400">
+                <p className="text-[11px] text-slate-400">
                   Business receives no buyer discount. A valid referral code can still credit the creator commission.
                 </p>
               ) : !appliedPromo ? (
-                <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-[11px] font-semibold text-slate-300 flex items-center space-x-1.5">
                       <Gift className="w-3.5 h-3.5 text-slate-300" />
@@ -608,7 +608,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                 )
               )}
 
-              <div className="pt-2 border-t border-slate-800 flex justify-between items-center text-sm rounded-xl bg-white/[0.035] px-3 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
+              <div className="flex justify-between items-center gap-2 text-sm rounded-xl border border-white/10 bg-white/[0.035] px-3 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
                 <span className="text-slate-200 font-bold">Total Payable:</span>
                 <div className="text-right">
                   {planOriginalPriceBdt > finalAmountToPay && (
@@ -624,78 +624,78 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
             </div>
 
             {/* 2. Payment Method Selector (bKash vs Nagad vs Rocket) */}
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <label className="text-xs font-bold text-slate-300 block">
                 1. Select Payment Channel:
               </label>
-              <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+              <div className="grid grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => setPaymentMethod('bkash')}
-                  className={`p-3 sm:p-3.5 rounded-2xl border text-left cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] ${
+                  className={`px-3 py-2 rounded-xl border text-left cursor-pointer transition-colors ${
                     paymentMethod === 'bkash'
                       ? 'bg-white/[0.12] border-white/35 ring-1 ring-white/20 text-white shadow-[0_8px_24px_rgba(255,255,255,0.07),inset_0_1px_0_rgba(255,255,255,0.2)] font-bold backdrop-blur-[18px]'
                       : 'bg-[rgba(16,18,24,0.72)] text-slate-400 border-x-white/10 border-t-white/15 border-b-white/5 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-[18px] hover:border-white/20 hover:text-white'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-100">bKash</span>
                     {paymentMethod === 'bkash' && (
                       <span className="w-2 h-2 rounded-full bg-white" />
                     )}
                   </div>
-                  <span className="text-[10px] sm:text-[11px] text-slate-300 block mt-1">Send Money / Pay</span>
+                  <span className="text-[10px] text-slate-400 block mt-0.5">Send Money / Pay</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setPaymentMethod('nagad')}
-                  className={`p-3 sm:p-3.5 rounded-2xl border text-left cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] ${
+                  className={`px-3 py-2 rounded-xl border text-left cursor-pointer transition-colors ${
                     paymentMethod === 'nagad'
                       ? 'bg-white/[0.12] border-white/35 ring-1 ring-white/20 text-white shadow-[0_8px_24px_rgba(255,255,255,0.07),inset_0_1px_0_rgba(255,255,255,0.2)] font-bold backdrop-blur-[18px]'
                       : 'bg-[rgba(16,18,24,0.72)] text-slate-400 border-x-white/10 border-t-white/15 border-b-white/5 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-[18px] hover:border-white/20 hover:text-white'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-100">Nagad</span>
                     {paymentMethod === 'nagad' && (
                       <span className="w-2 h-2 rounded-full bg-white" />
                     )}
                   </div>
-                  <span className="text-[10px] sm:text-[11px] text-slate-300 block mt-1">Send Money / Pay</span>
+                  <span className="text-[10px] text-slate-400 block mt-0.5">Send Money / Pay</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setPaymentMethod('rocket')}
-                  className={`p-3 sm:p-3.5 rounded-2xl border text-left cursor-pointer transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] ${
+                  className={`px-3 py-2 rounded-xl border text-left cursor-pointer transition-colors ${
                     paymentMethod === 'rocket'
                       ? 'bg-white/[0.12] border-white/35 ring-1 ring-white/20 text-white shadow-[0_8px_24px_rgba(255,255,255,0.07),inset_0_1px_0_rgba(255,255,255,0.2)] font-bold backdrop-blur-[18px]'
                       : 'bg-[rgba(16,18,24,0.72)] text-slate-400 border-x-white/10 border-t-white/15 border-b-white/5 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-[18px] hover:border-white/20 hover:text-white'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-100">Rocket</span>
                     {paymentMethod === 'rocket' && (
                       <span className="w-2 h-2 rounded-full bg-white" />
                     )}
                   </div>
-                  <span className="text-[10px] sm:text-[11px] text-slate-300 block mt-1">Send Money / Pay</span>
+                  <span className="text-[10px] text-slate-400 block mt-0.5">Send Money / Pay</span>
                 </button>
               </div>
             </div>
 
             {/* 3. Account Type (Personal vs Merchant) & Official Numbers */}
-            <div className="rounded-2xl border border-x-white/12 border-t-white/25 border-b-white/5 bg-[rgba(16,18,24,0.72)] p-4 space-y-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_28px_rgba(0,0,0,0.28)] backdrop-blur-[20px] [-webkit-backdrop-filter:blur(20px)]">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-slate-300">
+            <div className="rounded-2xl border border-violet-200/10 bg-white/[0.025] p-3 space-y-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.24)] backdrop-blur-[18px]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="hidden sm:block text-[11px] font-bold text-slate-300">
                   2. StreamPulse Official Account Details:
                 </label>
-                <div className="flex items-center space-x-1 text-[11px]">
+                <div className="flex items-center rounded-xl border border-white/10 bg-black/20 p-0.5 text-[10px]">
                   <button
                     type="button"
                     onClick={() => setAccountType('personal')}
-                    className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                       accountType === 'personal'
                         ? 'bg-white/[0.12] text-white border border-white/35 shadow-[0_4px_14px_rgba(255,255,255,0.06),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-[18px]'
                         : 'text-slate-400 hover:text-white'
@@ -706,7 +706,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setAccountType('merchant')}
-                    className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-lg font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                       accountType === 'merchant'
                         ? 'bg-white/[0.12] text-white border border-white/35 shadow-[0_4px_14px_rgba(255,255,255,0.06),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-[18px]'
                         : 'text-slate-400 hover:text-white'
@@ -718,12 +718,12 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
               </div>
 
               {/* Number display box with 1-click copy */}
-              <div className="rounded-xl border border-x-white/10 border-t-white/20 border-b-white/5 bg-[rgba(16,18,24,0.72)] p-3.5 flex items-center justify-between shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-[18px] [-webkit-backdrop-filter:blur(18px)]">
-                <div>
+              <div className="rounded-xl border border-white/10 bg-black/20 px-3 py-2 flex items-center justify-between gap-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                <div className="min-w-0">
                   <span className="text-[10px] text-slate-400 block uppercase font-medium">
                     {paymentMethod === 'bkash' ? 'bKash' : paymentMethod === 'nagad' ? 'Nagad' : 'Rocket'} {accountType === 'personal' ? 'Personal Number' : 'Merchant Number'}:
                   </span>
-                  <span className="text-base sm:text-lg font-black font-mono text-white tracking-wider">
+                  <span className="block truncate text-sm sm:text-base font-black font-mono text-white tracking-wider">
                     {configsLoading ? (
                       <span className="inline-flex items-center gap-2 text-sm text-slate-400 font-sans font-semibold tracking-normal">
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -736,7 +736,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                   type="button"
                   onClick={() => handleCopyNumber(rawCopyNumber)}
                   disabled={!currentAccountNumber || configsLoading}
-                  className="px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-slate-100 border border-white/15 hover:border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] flex items-center space-x-1.5 transition-all duration-300 ease-in-out hover:scale-[1.02] active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 backdrop-blur-[18px]"
+                  className="shrink-0 px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-slate-100 border border-white/15 hover:border-white/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] flex items-center space-x-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed backdrop-blur-[18px]"
                   title={currentAccountNumber ? 'Copy account number' : 'No active account number is available'}
                 >
                   {copiedNumber === rawCopyNumber ? (
@@ -761,38 +761,17 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
               )}
 
               {/* Quick Instructions list */}
-              <div className="text-[11px] text-slate-400 space-y-1.5 pt-1 leading-relaxed">
+              <div className="text-[10px] text-slate-400 leading-relaxed">
                 {paymentMethod === 'rocket' ? (
-                  <>
-                    <p>
-                      &bull; Open your <strong>Rocket App</strong> or dial <strong className="text-slate-200 font-mono">*322#</strong> &rarr; Select{' '}
-                      <strong>{accountType === 'personal' ? 'Send Money' : 'Merchant Pay'}</strong>.
-                    </p>
-                    <p>
-                      &bull; Enter number <strong className="text-white font-mono">{currentAccountNumber}</strong> and send exactly{' '}
-                      <strong className="text-slate-200 font-mono">{finalAmountToPay} BDT</strong>. Use reference:{' '}
-                      <strong className="text-slate-300">{currentUser.email.split('@')[0]}</strong>.
-                    </p>
-                    <p>&bull; Take a screenshot of the payment confirmation screen or SMS receipt and upload it below.</p>
-                  </>
+                  <p>Open Rocket or dial <strong className="text-slate-200 font-mono">*322#</strong>, choose {accountType === 'personal' ? 'Send Money' : 'Merchant Pay'}, send <strong className="text-white font-mono">{finalAmountToPay} BDT</strong> to <strong className="text-white font-mono">{currentAccountNumber}</strong>, and use reference <strong className="text-slate-300">{currentUser.email.split('@')[0]}</strong>. Upload the payment confirmation.</p>
                 ) : (
-                  <>
-                    <p>
-                      &bull; Open your <strong>{paymentMethod === 'bkash' ? 'bKash' : 'Nagad'} App</strong> &rarr; Select{' '}
-                      <strong>{accountType === 'personal' ? 'Send Money' : 'Make Payment'}</strong>.
-                    </p>
-                    <p>
-                      &bull; Send exactly <strong className="text-slate-200 font-mono">{finalAmountToPay} BDT</strong> to <strong className="text-white font-mono">{currentAccountNumber}</strong>. Use reference:{' '}
-                      <strong className="text-slate-300">{currentUser.email.split('@')[0]}</strong>.
-                    </p>
-                    <p>&bull; Take a screenshot of the successful transfer receipt and upload it below for verification.</p>
-                  </>
+                  <p>Open {paymentMethod === 'bkash' ? 'bKash' : 'Nagad'}, choose {accountType === 'personal' ? 'Send Money' : 'Make Payment'}, send <strong className="text-slate-200 font-mono">{finalAmountToPay} BDT</strong> to <strong className="text-white font-mono">{currentAccountNumber}</strong>, and use reference <strong className="text-slate-300">{currentUser.email.split('@')[0]}</strong>. Upload the payment receipt.</p>
                 )}
               </div>
             </div>
 
             {/* Streamlined Verification: Screenshot Upload (Primary) & Sender Mobile (Tracking) */}
-            <div className="space-y-4">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <label className="text-xs font-bold text-slate-200 block">
                   3. Payment Verification Proof:
@@ -803,7 +782,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
               </div>
 
               {/* 1. Primary Verification: Payment Receipt Screenshot Upload */}
-              <div className="space-y-2">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <label className="text-[11px] font-semibold text-slate-300 flex items-center space-x-1.5">
                     <ImageIcon className="w-3.5 h-3.5 text-slate-300" />
@@ -859,20 +838,20 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={handleDrop}
                     onClick={() => fileInputRef.current?.click()}
-                    className="p-5 rounded-2xl border-2 border-dashed border-white/25 hover:border-white/45 bg-[rgba(16,18,24,0.72)] hover:bg-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_28px_rgba(0,0,0,0.28)] backdrop-blur-[20px] [-webkit-backdrop-filter:blur(20px)] flex flex-col items-center justify-center text-center cursor-pointer transition-all duration-200 space-y-2 group"
+                    className="min-h-16 px-3 py-2 rounded-xl border border-dashed border-violet-200/20 hover:border-violet-200/40 bg-white/[0.025] hover:bg-white/[0.05] flex items-center justify-center gap-3 text-left cursor-pointer transition-colors group"
                   >
-                    <div className="w-12 h-12 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-center text-slate-200 group-hover:scale-105 transition-transform shadow-inner">
-                      <Upload className="w-6 h-6" />
+                    <div className="w-9 h-9 rounded-xl bg-white/[0.04] border border-white/10 flex items-center justify-center text-slate-200 shrink-0 shadow-inner">
+                      <Upload className="w-4 h-4" />
                     </div>
-                    <div>
-                      <span className="text-xs sm:text-sm text-white font-bold block">
+                    <div className="min-w-0 flex-1">
+                      <span className="text-xs text-white font-bold block">
                         Click to upload receipt screenshot or drag &amp; drop
                       </span>
-                      <span className="text-[11px] text-slate-400 block mt-0.5">
+                      <span className="text-[10px] text-slate-400 block mt-0.5">
                         Upload your bKash, Nagad, or Rocket confirmation screen or SMS screenshot
                       </span>
                     </div>
-                    <span className="text-[10px] text-slate-300 font-medium px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/10">
+                    <span className="hidden sm:inline text-[10px] text-slate-300 font-medium px-2 py-0.5 rounded-full bg-white/[0.04] border border-white/10 whitespace-nowrap">
                       PNG, JPG, JPEG, WebP, or GIF up to 20MB
                     </span>
                   </div>
@@ -942,7 +921,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
             )}
 
             {/* Submit Action Button */}
-            <div className="pt-2 space-y-3">
+              <div className="pt-1 space-y-2">
               <button
                 type="submit"
                 disabled={isSubmitting || configsLoading || !currentAccountNumber}

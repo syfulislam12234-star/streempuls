@@ -147,28 +147,35 @@
 
 .checkout-glass-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.18) rgba(5, 6, 8, 0.35);
+  scrollbar-color: rgba(173, 145, 205, 0.42) rgba(8, 6, 12, 0.72);
 }
 
 .checkout-glass-scrollbar::-webkit-scrollbar {
-  width: 8px;
+  width: 9px;
 }
 
 .checkout-glass-scrollbar::-webkit-scrollbar-track {
-  background: rgba(5, 6, 8, 0.35);
+  margin-block: 0.5rem;
+  border: 1px solid rgba(221, 204, 255, 0.06);
   border-radius: 999px;
+  background: rgba(8, 6, 12, 0.72);
 }
 
 .checkout-glass-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.18);
-  border: 2px solid transparent;
+  min-height: 2rem;
+  border: 2px solid rgba(8, 6, 12, 0.72);
   border-radius: 999px;
-  background-clip: padding-box;
+  background: linear-gradient(180deg, rgba(185, 155, 220, 0.48), rgba(111, 83, 145, 0.5));
 }
 
 .checkout-glass-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.32);
-  background-clip: padding-box;
+  background: linear-gradient(180deg, rgba(205, 178, 237, 0.62), rgba(132, 101, 166, 0.62));
+}
+
+.checkout-glass-scrollbar::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .landing-shell {
