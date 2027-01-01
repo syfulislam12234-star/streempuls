@@ -17,10 +17,8 @@ import {
   Smartphone,
   Clock,
   ArrowRight,
-  Tag,
-  Gift,
 } from 'lucide-react';
-import { apiClient, DEFAULT_PLAN_CATALOG, UserProfile, SubscriptionTier, PaymentRequest, PaymentGatewayConfig, ApplyPromoCodeResult } from '../services/apiClient';
+import { apiClient, DEFAULT_PLAN_CATALOG, UserProfile, SubscriptionTier, PaymentRequest, PaymentGatewayConfig } from '../services/apiClient';
 import { useRealtimeSync, useConfigInvalidation } from '../context/RealtimeSyncContext';
 
 interface ManualPaymentModalProps {
@@ -63,13 +61,6 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const [activatedUser, setActivatedUser] = useState<UserProfile | null>(null);
   const [countdownSeconds, setCountdownSeconds] = useState<number>(3600); // 60-minute countdown
 
-  // Promocode / Referral Discount State
-  const [promoCodeInput, setPromoCodeInput] = useState<string>('');
-  const [appliedPromo, setAppliedPromo] = useState<ApplyPromoCodeResult | null>(null);
-  const [isApplyingPromo, setIsApplyingPromo] = useState<boolean>(false);
-  const [promoError, setPromoError] = useState<string | null>(null);
-  const [promoSuccessMsg, setPromoSuccessMsg] = useState<string | null>(null);
-
   const fileInputRef = useRef<HTMLInputElement>(null);
   const MAX_SCREENSHOT_FILE_BYTES = 20 * 1024 * 1024;
   const ACCEPTED_SCREENSHOT_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
@@ -88,66 +79,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
   const fallbackPlan = DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier);
   const basePriceBdt = Number.isFinite(priceBdt) ? priceBdt : fallbackPlan?.discounted_price_bdt ?? fallbackPlan?.price_bdt ?? 0;
   const planOriginalPriceBdt = originalPriceBdt ?? DEFAULT_PLAN_CATALOG.find((plan) => plan.tier === planTier)?.price_bdt ?? basePriceBdt;
-  const discountBdt = appliedPromo && planTier !== 'business'
-    ? Math.min(appliedPromo.discountBdt, basePriceBdt)
-    : 0;
-  const finalAmountToPay = Math.max(0, basePriceBdt - discountBdt);
-  const totalDiscountBdt = Math.max(0, planOriginalPriceBdt - finalAmountToPay);
-
-  const handleApplyPromo = async (codeOverride?: string) => {
-    const rawCode = codeOverride !== undefined ? codeOverride : promoCodeInput;
-    const code = rawCode.trim().toUpperCase();
-    if (!code) {
-      setPromoError('Please enter a promo code');
-      return;
-    }
-    setIsApplyingPromo(true);
-    setPromoError(null);
-    setPromoSuccessMsg(null);
-    try {
-      const result = await apiClient.applyPromoCode({
-        code,
-        planTier,
-        buyerUserId: currentUser.id,
-      });
-      if (result.valid) {
-        setAppliedPromo(result);
-        const canonicalCode = result.code.trim().toUpperCase();
-        setPromoCodeInput(canonicalCode);
-        setPromoSuccessMsg(
-          `Code applied! ${Number(result.discountPercent ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}% off${result.discountBdt > 0 ? `, saved ${result.discountBdt.toLocaleString()} BDT` : ''}`,
-        );
-      } else {
-        setAppliedPromo(null);
-        setPromoError(result.message || 'Promo code is invalid or expired.');
-      }
-    } catch (err: any) {
-      setAppliedPromo(null);
-      setPromoError(err.message || 'Failed to apply promo code.');
-    } finally {
-      setIsApplyingPromo(false);
-    }
-  };
-
-  const handleRemovePromo = () => {
-    setAppliedPromo(null);
-    setPromoCodeInput('');
-    setPromoError(null);
-    setPromoSuccessMsg(null);
-  };
-
-  // Auto-detect referral code from URL search parameters on modal open
-  useEffect(() => {
-    try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const refCode = urlParams.get('ref') || urlParams.get('promo') || urlParams.get('coupon');
-      if (refCode && !appliedPromo) {
-        if (planTier === 'business') return;
-        setPromoCodeInput(refCode.toUpperCase());
-        handleApplyPromo(refCode.toUpperCase());
-      }
-    } catch {}
-  }, []);
+  const finalAmountToPay = basePriceBdt;
 
   // 60-minute countdown timer effect upon submission
   useEffect(() => {
@@ -311,14 +243,12 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
         planTier: planTier as any,
         amountBdt: finalAmountToPay,
         originalPriceBdt: planOriginalPriceBdt,
-        discountAmountBdt: totalDiscountBdt,
+        discountAmountBdt: Math.max(0, planOriginalPriceBdt - finalAmountToPay),
         paidAmountBdt: finalAmountToPay,
         paymentMethod,
         accountNumber: currentAccountNumber,
         senderPhone: senderPhone.trim() || undefined,
         screenshotUrl: uploadedScreenshotUrl,
-        couponCode: appliedPromo?.code.trim().toUpperCase(),
-        discountBdt,
       });
 
       if (!res?.paymentRequest || res.paymentRequest.status !== 'pending') {
@@ -512,7 +442,7 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
           /* FORM VIEW: INSTRUCTIONS, ACCOUNTS, TRXID & SCREENSHOT                */
           /* ==================================================================== */
           <form noValidate onSubmit={handleSubmit} className="space-y-3">
-            {/* 1. Price Summary & Promo Code Application */}
+            {/* 1. Compact Plan Price Summary */}
             <div className="grid gap-2 rounded-2xl border border-violet-200/10 bg-white/[0.025] p-3 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_10px_28px_rgba(0,0,0,0.24)] backdrop-blur-[18px] sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] sm:items-center">
               <div className="flex justify-between items-center">
                 <span className="text-slate-400">Plan Selected:</span>
@@ -525,99 +455,6 @@ export const ManualPaymentModal: React.FC<ManualPaymentModalProps> = ({
                   {basePriceBdt.toLocaleString()} BDT
                 </span>
               </div>
-
-              {appliedPromo && (
-                <div className="flex justify-between items-center text-slate-200 bg-white/[0.03] border border-white/10 px-3 py-2 rounded-xl text-xs">
-                  <div className="flex items-center space-x-1.5 min-w-0">
-                    <Tag className="w-3.5 h-3.5 shrink-0 text-slate-200" />
-                    <span className="font-mono font-bold">{appliedPromo.code}</span>
-                    <span className="text-slate-400">
-                      ({Number(appliedPromo.discountPercent ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}% off{discountBdt > 0 ? ` · Saved ${discountBdt.toLocaleString()} BDT` : ' · creator commission applies'})
-                    </span>
-                  </div>
-                  <div className="flex items-center space-x-2 shrink-0">
-                    <span className="font-mono font-bold">-{discountBdt.toLocaleString()} BDT</span>
-                    <button
-                      type="button"
-                      onClick={handleRemovePromo}
-                      className="text-slate-400 hover:text-red-400 p-0.5 transition-colors cursor-pointer"
-                      title="Remove promo code"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Promo Code Input Block */}
-              {planTier === 'business' && !appliedPromo ? (
-                <p className="text-[11px] text-slate-400">
-                  Business receives no buyer discount. A valid referral code can still credit the creator commission.
-                </p>
-              ) : !appliedPromo ? (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <label className="text-[11px] font-semibold text-slate-300 flex items-center space-x-1.5">
-                      <Gift className="w-3.5 h-3.5 text-slate-300" />
-                      <span>Have a Promo Code or Referral?</span>
-                    </label>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <input
-                        type="text"
-                        value={promoCodeInput}
-                        disabled={isApplyingPromo}
-                        onChange={(e) => {
-                          setPromoCodeInput(e.target.value.toUpperCase());
-                          if (promoError) setPromoError(null);
-                        }}
-                        placeholder="e.g. PULSE-PRO-VIP / PULSE-PRO-XXXX"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-800 text-white font-mono text-xs uppercase placeholder:normal-case placeholder:text-slate-500 focus:border-white/30 focus:outline-none transition-colors"
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleApplyPromo();
-                          }
-                        }}
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={isApplyingPromo || !promoCodeInput.trim()}
-                      onClick={() => handleApplyPromo()}
-                      className="px-3.5 py-2 rounded-xl bg-white/[0.12] hover:bg-white/[0.18] border border-white/25 hover:border-white/35 shadow-[0_4px_14px_rgba(255,255,255,0.05),inset_0_1px_0_rgba(255,255,255,0.16)] disabled:opacity-40 text-white text-xs font-bold transition-all duration-200 cursor-pointer flex items-center space-x-1.5 shrink-0 backdrop-blur-[18px]"
-                    >
-                      {isApplyingPromo ? (
-                        <>
-                          <Loader2 className="w-3 h-3 animate-spin" />
-                          <span>Checking...</span>
-                        </>
-                      ) : (
-                        <span>Apply</span>
-                      )}
-                    </button>
-                  </div>
-                  {promoError && (
-                    <div className="text-[11px] text-red-400 flex items-center space-x-1">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{promoError}</span>
-                    </div>
-                  )}
-                  {promoSuccessMsg && (
-                    <div className="text-[11px] text-slate-200 flex items-center space-x-1">
-                      <Check className="w-3.5 h-3.5 shrink-0" />
-                      <span>{promoSuccessMsg}</span>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                promoSuccessMsg && (
-                  <p className="text-[11px] text-slate-200 font-medium">
-                    {promoSuccessMsg}
-                  </p>
-                )
-              )}
 
               <div className="flex justify-between items-center gap-2 text-sm rounded-xl border border-white/10 bg-white/[0.035] px-3 py-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
                 <span className="text-slate-200 font-bold">Total Payable:</span>
