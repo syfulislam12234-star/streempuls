@@ -372,12 +372,13 @@ function MainApp() {
                 )}
               </span>
             </button>
-            <div className="flex min-w-0 items-center justify-center gap-1 overflow-x-auto text-[11px] text-slate-300 sm:gap-2 sm:text-xs">
-              <button type="button" onClick={() => currentUser ? handleNavigateToStudio() : openAuthModal('login')} className="whitespace-nowrap rounded-full border border-violet-300/20 bg-violet-400/[0.07] px-2.5 py-2 font-medium text-violet-100 transition hover:border-violet-300/40 hover:bg-violet-400/15 sm:px-3">Live Studio</button>
-              <button type="button" onClick={() => scrollToLandingSection('features')} className="whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Features</button>
-              <button type="button" onClick={() => scrollToLandingSection('resources')} className="whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Resources</button>
-              <button type="button" onClick={() => scrollToLandingSection('company')} className="whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Company</button>
-              <button type="button" onClick={() => scrollToLandingSection('pricing')} className="whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Pricing</button>
+            <div className="flex min-w-0 flex-1 flex-nowrap items-center justify-start gap-1 overflow-x-auto whitespace-nowrap text-[11px] text-slate-300 sm:gap-2 sm:text-xs md:justify-center">
+              <button type="button" onClick={() => currentUser ? handleNavigateToStudio() : openLandingSignup()} className="shrink-0 whitespace-nowrap rounded-full border border-violet-300/20 bg-violet-400/[0.07] px-3 py-2 font-medium text-violet-100 transition hover:border-violet-300/40 hover:bg-violet-400/15">Studio</button>
+              <button type="button" onClick={() => currentUser ? handleNavigateToStudio() : openAuthModal('login')} className="shrink-0 whitespace-nowrap rounded-full border border-violet-300/20 bg-violet-400/[0.07] px-2.5 py-2 font-medium text-violet-100 transition hover:border-violet-300/40 hover:bg-violet-400/15 sm:px-3">Live Studio</button>
+              <button type="button" onClick={() => scrollToLandingSection('features')} className="shrink-0 whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Features</button>
+              <button type="button" onClick={() => scrollToLandingSection('resources')} className="shrink-0 whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Resources</button>
+              <button type="button" onClick={() => scrollToLandingSection('company')} className="shrink-0 whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Company</button>
+              <button type="button" onClick={() => scrollToLandingSection('pricing')} className="shrink-0 whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Pricing</button>
             </div>
             <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
               <button type="button" onClick={() => setIsCommunityOpen(true)} className="rounded-full border border-violet-300/25 bg-white/[0.04] px-3 py-2 text-[11px] font-medium text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition hover:border-violet-300/50 hover:bg-violet-400/10 sm:px-4 sm:text-xs">Contact</button>
