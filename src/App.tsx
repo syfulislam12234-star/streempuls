@@ -374,7 +374,6 @@ function MainApp() {
             </button>
             <div className="flex min-w-0 flex-1 flex-nowrap items-center justify-start gap-1 overflow-x-auto whitespace-nowrap text-[11px] text-slate-300 sm:gap-2 sm:text-xs md:justify-center">
               <button type="button" onClick={() => currentUser ? handleNavigateToStudio() : openLandingSignup()} className="shrink-0 whitespace-nowrap rounded-full border border-violet-300/20 bg-violet-400/[0.07] px-3 py-2 font-medium text-violet-100 transition hover:border-violet-300/40 hover:bg-violet-400/15">Studio</button>
-              <button type="button" onClick={() => currentUser ? handleNavigateToStudio() : openAuthModal('login')} className="shrink-0 whitespace-nowrap rounded-full border border-violet-300/20 bg-violet-400/[0.07] px-2.5 py-2 font-medium text-violet-100 transition hover:border-violet-300/40 hover:bg-violet-400/15 sm:px-3">Live Studio</button>
               <button type="button" onClick={() => scrollToLandingSection('features')} className="shrink-0 whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Features</button>
               <button type="button" onClick={() => scrollToLandingSection('resources')} className="shrink-0 whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Resources</button>
               <button type="button" onClick={() => scrollToLandingSection('company')} className="shrink-0 whitespace-nowrap rounded-full px-2 py-2 hover:text-white sm:px-3">Company</button>
